@@ -1,0 +1,7 @@
+node_modules/
+.bun-cache/
+.vercel/
+*.tsbuildinfo
+*.tsbuildinfo.*
+app.db
+/tmp/

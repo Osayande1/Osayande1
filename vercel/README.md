@@ -1,0 +1,105 @@
+# ARCHSPHERE on Vercel
+
+AI-powered architecture, engineering and construction (AEC) platform —
+one connected ecosystem for planning, design, engineering, costing,
+procurement, construction and building operations. This directory is the
+**Vercel port** of the Hatch TypeScript Space of the same name. The
+Hatch Space remains the source of truth for the app; this port adapts
+it to run on Vercel without changing what the app does.
+
+Seven divisions: Intelligence (AI agents + chat), Site (land/GIS/
+feasibility, real Open-Meteo weather), Studio (plans, elevations,
+sections, BIM explorer), Engineering (calculation sheets, clash/
+setback checks), Build (BOQ, cost, schedule, procurement), Connect
+(firms, suppliers, marketplace), Twin (digital twins, assets,
+maintenance).
+
+## Commercial model (live in the app)
+
+- Individual plans: Explorer free, Student ₦2,500/user/month, Individual
+  Professional ₦15,000/user/month.
+- Company plans: Professional Team ₦12,000/paid seat/month (min 5 seats),
+  Business ₦25,000/paid seat/month (min 10 seats), Enterprise custom.
+- Supplier listings: Basic free, Professional Supplier ₦10,000/month,
+  Premium Supplier ₦30,000/month.
+- Marketplace commissions: materials 1–3%, equipment rental 2–4%,
+  professional services 3–5%.
+- **Annual discount is 15%, not 50%.** Annual totals: Student ₦25,500,
+  Professional ₦153,000, Team ₦612,000, Business ₦2,550,000,
+  Professional Supplier ₦102,000, Premium Supplier ₦306,000.
+- Billing stays in NGN until regional prices are published. No payment
+  provider is connected: paid plans are invoice-first and activate only
+  when payment is confirmed. Paystack (primary, NGN) and Flutterwave are
+  built in; connecting one needs the founder's own publishable key
+  (`pk_test_`/`pk_live_` or `FLWPUBK_TEST-`/`FLWPUBK-`) pasted in
+  Billing/Administration. Secret keys are rejected and never stored.
+
+## How the port works
+
+The Hatch Space cannot run on Vercel unchanged, for three reasons, and
+each is handled here:
+
+1. **Server actions use `@hatch/space-sdk`.** `server/src/vercel-shim.ts`
+   provides the same surface (action definitions, context, zod) on
+   Vercel. `api/actions.ts` is a single serverless function that speaks
+   the same `{ action, args }` → `{ data }` / `{ error }` wire format
+   the client already uses, so the client is unchanged. All 167 actions
+   run through it, unmodified apart from the import line and one
+   founder rule (below).
+2. **Database is a local SQLite file.** Vercel functions are stateless,
+   so the SQLite file lives in a private Vercel Blob store
+   (`archsphere/app.db`). The function downloads it to `/tmp` on each
+   invocation and uploads it back after writes
+   (`server/src/vercel-db.ts`). Migrations 0001–0014 are applied once by
+   `scripts/setup-db.mjs`. Honest limit: two writes at the exact same
+   moment can race (last upload wins). A busy production deployment
+   should move to a hosted libsql/Turso database instead.
+3. **Client build is Bun + the Hatch SDK.** The client is prebuilt here
+   (`bun ./scripts/build-client.mjs`) and committed as `client/dist/`,
+   so Vercel serves it as a static site with no build step. The 5
+   cover images (`client/src/assets/*.webp`) are bundled with it.
+
+Other port pieces:
+
+- **Blobs (document uploads):** `server/src/vercel-blobs.ts` stores
+  files in the same private Blob store; download links are short-lived
+  signed URLs.
+- **AI (Intelligence chat, briefs):** the Hatch runtime's managed model
+  does not exist on Vercel. `server/src/vercel-inference.ts` uses
+  OpenAI when `OPENAI_API_KEY` is set in the project environment, and
+  otherwise answers deterministically from the question and the project
+  facts already in the prompt — a real programme-level answer, never
+  invented prices, codes or approvals, and labelled guidance, never
+  certification.
+- **Founder:** on Hatch the founder is recognised by the viewer. On
+  Vercel there is no viewer, so the account whose email matches
+  `FOUNDER_EMAIL` (fataiogianalu@gmail.com) is treated as the platform
+  owner, with full access and no plan limits, exactly as on Hatch.
+  Everyone else signs up as a normal user on their own workspace.
+
+## Environment variables (Vercel project settings)
+
+- `BLOB_READ_WRITE_TOKEN` — injected automatically when the Blob store
+  is linked to the project. Required for the database and documents.
+- `FOUNDER_EMAIL` — `fataiogianalu@gmail.com`. Required for founder access.
+- `OPENAI_API_KEY` — optional. Without it the chat uses the
+  deterministic fallback. Never commit a key; set it in Vercel only.
+- `BLOB_DB_PATHNAME` — optional, default `archsphere/app.db`.
+
+## What is NOT in this repo
+
+- Any secret or publishable payment key. None is connected; none is
+  stored in this code. Only placeholder patterns (`pk_test_…`) and
+  validation rules appear in the payments code.
+- `node_modules/`, `.vercel/`, build caches.
+- The live database file — it lives in the Blob store, never in git.
+
+## Deploying
+
+Vercel project `archsphere` (team ODJ) is linked to this repo's
+`vercel/` directory. Pushing to `main` deploys it. The client is
+prebuilt: after changing client code, run
+`bun ./scripts/build-client.mjs` in this directory and commit
+`client/dist/` with the change. After changing migrations, run
+`scripts/setup-db.mjs` only for a fresh database — never against a
+live database with user data.

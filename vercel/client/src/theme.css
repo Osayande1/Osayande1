@@ -1,0 +1,302 @@
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+/* The workspace is a dark professional application even when the phone or
+   desktop around it is in light mode. The public launch page still follows
+   the visitor's system setting. */
+@custom-variant dark {
+  @media (prefers-color-scheme: dark) {
+    & {
+      @slot;
+    }
+  }
+  &:where(.archsphere-app, .archsphere-app *) {
+    @slot;
+  }
+}
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+  --font-sans: "Archivo", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+:root {
+  color-scheme: light dark;
+  --bg: #f4f6f9;
+  --surface: #ffffff;
+  --text: #10202f;
+  --dim: #5b6a7d;
+  --border: #d8dee7;
+  --accent: #0e7ea3;
+  --on-accent: #ffffff;
+  --ink: #0c1a2e;
+  --ink-2: #12263f;
+  --cyan: #2fb6d9;
+  --amber: #e8a13a;
+  --graphite: #151a21;
+  --graphite-2: #1c232e;
+  --bronze: #c19a5b;
+  --bronze-bright: #dcb87a;
+  --radius: 10px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0a141f;
+    --surface: #111f2f;
+    --text: #e8eef5;
+    --dim: #93a5ba;
+    --border: #22374d;
+    --accent: #2fb6d9;
+    --on-accent: #06222e;
+  }
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2rem;
+  }
+  body { font-family: var(--font-sans); }
+  /* Nothing may widen the page past the phone screen: a single over-wide
+     header row once pushed panels and the sign-in form half off-screen.
+     `clip` (not `hidden`) avoids creating a scroll container, so sticky
+     headers keep working. */
+  html, body { overflow-x: clip; max-width: 100%; }
+  img, svg, video, canvas { max-width: 100%; }
+}
+
+.blueprint-grid {
+  background-color: var(--ink);
+  background-image:
+    linear-gradient(rgba(47, 182, 217, 0.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(47, 182, 217, 0.07) 1px, transparent 1px),
+    linear-gradient(rgba(47, 182, 217, 0.14) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(47, 182, 217, 0.14) 1px, transparent 1px);
+  background-size: 28px 28px, 28px 28px, 140px 140px, 140px 140px;
+}
+
+/* ------------------------------------------------------------------ */
+/* ARCHSPHERE application frame                                        */
+/* Dense graphite/navy professional software: model viewport, project  */
+/* tree, properties, ribbon tools and a permanent status bar.          */
+/* ------------------------------------------------------------------ */
+
+.archsphere-app {
+  color-scheme: dark;
+  --bg: #060c14;
+  --surface: #0d1622;
+  --surface-2: #111e2e;
+  --surface-3: #16263a;
+  --text: #e9f0f7;
+  --dim: #91a6bc;
+  --faint: #647b93;
+  --border: #22364d;
+  --border-strong: #31506f;
+  --accent: #2fb6d9;
+  --on-accent: #03202b;
+  --radius: 8px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+  background:
+    radial-gradient(900px 520px at 72% -10%, rgba(47, 182, 217, 0.13), transparent 62%),
+    radial-gradient(700px 460px at -10% 105%, rgba(193, 154, 91, 0.08), transparent 58%),
+    linear-gradient(180deg, #08111d 0%, #060c14 52%, #050a11 100%);
+}
+
+.archsphere-app .app-scroll {
+  background-image:
+    linear-gradient(rgba(47, 182, 217, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(47, 182, 217, 0.025) 1px, transparent 1px);
+  background-size: 32px 32px;
+  scrollbar-color: #2b435e #08111d;
+  scrollbar-width: thin;
+}
+.archsphere-app .app-scroll::-webkit-scrollbar,
+.archsphere-app .app-thin-scroll::-webkit-scrollbar { width: 9px; height: 9px; }
+.archsphere-app .app-scroll::-webkit-scrollbar-thumb,
+.archsphere-app .app-thin-scroll::-webkit-scrollbar-thumb {
+  background: #263d55;
+  border: 2px solid #08111d;
+  border-radius: 999px;
+}
+.archsphere-app .app-scroll::-webkit-scrollbar-track,
+.archsphere-app .app-thin-scroll::-webkit-scrollbar-track { background: #08111d; }
+
+.archsphere-app ::selection { background: rgba(47, 182, 217, 0.38); color: #ffffff; }
+.archsphere-app :focus-visible {
+  outline: 2px solid rgba(47, 182, 217, 0.9);
+  outline-offset: 2px;
+}
+.archsphere-app button { -webkit-tap-highlight-color: transparent; }
+.archsphere-app button:not(:disabled) { cursor: pointer; }
+.archsphere-app button:disabled { cursor: not-allowed; }
+
+.archsphere-app [class~="max-w-6xl"] { max-width: 1680px; }
+.archsphere-app [class~="pb-20"] { padding-bottom: 2.25rem; }
+.archsphere-app [class~="rounded-xl"] { border-radius: 8px; }
+.archsphere-app [class~="rounded-2xl"] { border-radius: 10px; }
+.archsphere-app [class~="bg-red-50"] { background-color: rgba(127, 29, 29, 0.28); }
+.archsphere-app [class~="border-red-300"] { border-color: rgba(248, 113, 113, 0.45); }
+.archsphere-app [class~="text-red-600"] { color: #fca5a5; }
+.archsphere-app [class~="text-emerald-700"] { color: #6ee7b7; }
+.archsphere-app [class~="text-slate-600"] { color: #a8bdd2; }
+.archsphere-app [class~="text-[#8a5a06]"] { color: #f2c14e; }
+.archsphere-app [class~="text-[#9a6208]"] { color: #f2c14e; }
+.archsphere-app [class~="text-[#8a6a35]"] { color: #dcb87a; }
+.archsphere-app [class~="text-[#0b5a73]"] { color: #7fd4ec; }
+
+.archsphere-app input:not([type="checkbox"], [type="radio"], [type="file"]),
+.archsphere-app select,
+.archsphere-app textarea {
+  color-scheme: dark;
+}
+.archsphere-app input::placeholder,
+.archsphere-app textarea::placeholder { color: #647b93; }
+.archsphere-app select option { background: #101c2b; color: #e9f0f7; }
+
+.archsphere-app table { font-variant-numeric: tabular-nums; }
+.archsphere-app th {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.archsphere-app td { font-size: 13px; }
+
+.app-panel {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(70, 105, 140, 0.42);
+  border-radius: 8px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0) 42%),
+    linear-gradient(180deg, #101c2b 0%, #0c1623 100%);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.035);
+}
+.app-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 42px;
+  height: 2px;
+  background: linear-gradient(90deg, #2fb6d9, rgba(47, 182, 217, 0));
+  pointer-events: none;
+}
+.app-panel-head {
+  border-bottom: 1px solid rgba(70, 105, 140, 0.34);
+  background: linear-gradient(90deg, rgba(47, 182, 217, 0.07), rgba(193, 154, 91, 0.035) 58%, transparent);
+}
+
+.model-viewport {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(47, 182, 217, 0.34);
+  border-radius: 8px;
+  background:
+    radial-gradient(620px 340px at 50% 38%, rgba(47, 182, 217, 0.18), transparent 66%),
+    linear-gradient(rgba(47, 182, 217, 0.055) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(47, 182, 217, 0.055) 1px, transparent 1px),
+    linear-gradient(180deg, #0a1728 0%, #07111e 58%, #050b13 100%);
+  background-size: auto, 28px 28px, 28px 28px, auto;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.025), inset 0 -46px 70px rgba(0, 0, 0, 0.34), 0 18px 44px rgba(0, 0, 0, 0.3);
+}
+.model-viewport svg {
+  filter: drop-shadow(0 0 7px rgba(47, 182, 217, 0.28));
+  touch-action: pan-y;
+}
+.model-viewport::after {
+  content: "";
+  position: absolute;
+  inset: auto 8% 7% 8%;
+  height: 34px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(47, 182, 217, 0.24), transparent 68%);
+  filter: blur(8px);
+  pointer-events: none;
+}
+
+.app-ribbon {
+  border: 1px solid rgba(70, 105, 140, 0.42);
+  border-radius: 8px;
+  background: linear-gradient(180deg, #132235, #0c1726);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 10px 26px rgba(0, 0, 0, 0.22);
+}
+.app-tool {
+  display: inline-flex;
+  min-height: 2.5rem;
+  align-items: center;
+  gap: 0.45rem;
+  border: 1px solid rgba(96, 128, 160, 0.34);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.035);
+  padding: 0.45rem 0.7rem;
+  color: #dbe7f2;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.1;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease, transform 140ms ease;
+}
+.app-tool:hover { border-color: rgba(47, 182, 217, 0.72); background: rgba(47, 182, 217, 0.1); color: #ffffff; }
+.app-tool:active { transform: translateY(1px); }
+.app-tool[aria-pressed="true"] {
+  border-color: rgba(220, 184, 122, 0.82);
+  background: rgba(193, 154, 91, 0.16);
+  color: #f7e3c0;
+}
+
+.app-splash {
+  animation: app-splash-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.app-splash-ring {
+  animation: app-splash-spin 7s linear infinite;
+  transform-origin: center;
+}
+.app-live-dot {
+  box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.55);
+  animation: app-live-pulse 2.2s ease-out infinite;
+}
+@keyframes app-splash-in {
+  from { opacity: 0; transform: scale(0.985); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes app-splash-spin { to { transform: rotate(360deg); } }
+@keyframes app-live-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.5); }
+  70% { box-shadow: 0 0 0 7px rgba(52, 211, 153, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-splash, .app-splash-ring, .app-live-dot { animation: none; }
+  .archsphere-app *, .archsphere-app *::before, .archsphere-app *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,722 @@
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, type ApiResponse } from "./api";
+import { DIVISIONS, divisionById, fmtDate } from "./data";
+import type { Detail } from "./analysis";
+import {
+  DeleteBtn, Empty, ErrorLine, FIELDS, Field, Panel, SeverityChip,
+  errMsg, ghostBtn, inputCls, primaryBtn,
+} from "./ui";
+
+export type Record_ = ApiResponse<typeof api, "getProjectRecord">;
+export type Revision = Record_["revisions"][number];
+export type Approval = Record_["approvals"][number];
+export type Issue = Record_["issues"][number];
+
+export function useProjectRecord(projectId: number) {
+  return useQuery({
+    queryKey: ["record", projectId],
+    queryFn: () => api.getProjectRecord({ projectId }),
+  });
+}
+export function useRecordInvalidate(projectId: number, invalidate: () => void) {
+  const qc = useQueryClient();
+  return () => {
+    qc.invalidateQueries({ queryKey: ["record", projectId] });
+    qc.invalidateQueries({ queryKey: ["admin"] });
+    invalidate();
+  };
+}
+
+export const REV_STATUS: Record<Revision["status"], [string, string]> = {
+  draft: ["Draft", "bg-slate-500/12 text-slate-600 dark:text-slate-300"],
+  for_review: ["In review", "bg-[#e8a13a]/15 text-[#8a5a06] dark:text-[#e8a13a]"],
+  issued: ["Issued", "bg-[#2fb6d9]/15 text-[#0b5a73] dark:text-[#7fd4ec]"],
+  approved: ["Approved", "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"],
+  superseded: ["Superseded", "bg-slate-500/10 text-slate-500 line-through"],
+};
+export const APPR_STATUS: Record<Approval["status"], [string, string]> = {
+  pending: ["In review", "bg-[#e8a13a]/15 text-[#8a5a06] dark:text-[#e8a13a]"],
+  approved: ["Approved", "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"],
+  changes_requested: ["Changes requested", "bg-orange-500/15 text-orange-700 dark:text-orange-300"],
+  rejected: ["Rejected", "bg-red-500/12 text-red-700 dark:text-red-300"],
+};
+
+export function StatusPill({ label, cls }: { label: string; cls: string }) {
+  return <span className={`shrink-0 rounded-full px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-wide ${cls}`}>{label}</span>;
+}
+
+const when = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+
+/* ---------------- The shared project record ---------------- */
+
+const SECTIONS = [
+  ["files", "Files, drawings & models"],
+  ["tasks", "Tasks"],
+  ["revisions", "Revisions"],
+  ["approvals", "Approvals"],
+  ["team", "Team"],
+  ["activity", "Activity"],
+] as const;
+
+export function ProjectRecordTab({ data, invalidate, goTab }: {
+  data: Detail; invalidate: () => void; goTab: (t: string) => void;
+}) {
+  const p = data.project!;
+  const [section, setSection] = useState<string>("files");
+  const record = useProjectRecord(p.id);
+  const rec = record.data;
+  const openTasks = data.tasks.filter((t) => !t.done).length;
+  const pending = rec?.approvals.filter((a) => a.status === "pending").length ?? 0;
+
+  return (
+    <section className="mt-8">
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+        <p className="font-mono text-sm text-[#8a6a35] dark:text-[#dcb87a]">SHARED FOUNDATION</p>
+        <h2 className="text-2xl font-bold tracking-tight">Project record</h2>
+        <p className="font-mono text-xs text-[var(--dim)]">ONE IDENTITY · EVERY DIVISION READS IT</p>
+      </div>
+      <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
+        Files, drawings, the model, tasks, revisions, approvals, the team and the audit trail for{" "}
+        {p.name}, held once rather than copied between divisions. A revision issued here is the
+        revision Engineering reviews and Build prices from.
+      </p>
+
+      <nav className="mt-5 flex flex-wrap gap-1.5" aria-label="Project record sections">
+        {SECTIONS.map(([id, label]) => (
+          <button key={id} type="button" aria-pressed={section === id} onClick={() => setSection(id)}
+            className={`min-h-10 rounded-full px-4 text-sm font-semibold ${
+              section === id ? "bg-[var(--ink)] text-white dark:bg-[#c19a5b] dark:text-[#221806]" : "border border-[var(--border)] bg-[var(--surface)]"
+            }`}>
+            {label}
+            {id === "tasks" && openTasks > 0 ? ` (${openTasks})` : ""}
+            {id === "approvals" && pending > 0 ? ` (${pending})` : ""}
+            {id === "revisions" && rec?.revisions.length ? ` (${rec.revisions.length})` : ""}
+          </button>
+        ))}
+      </nav>
+
+      <div className="mt-6">
+        {section === "files" && <FilesSection data={data} rec={rec} goTab={goTab} onRevisions={() => setSection("revisions")} />}
+        {section === "tasks" && <AllTasks data={data} invalidate={invalidate} goTab={goTab} />}
+        {section === "revisions" && <RevisionsPanel data={data} invalidate={invalidate} />}
+        {section === "approvals" && <ApprovalsPanel data={data} invalidate={invalidate} />}
+        {section === "team" && <TeamSection data={data} goTab={goTab} />}
+        {section === "activity" && <ActivityPanel data={data} rec={rec} loading={record.isPending} />}
+      </div>
+    </section>
+  );
+}
+
+function FilesSection({ data, rec, goTab, onRevisions }: {
+  data: Detail; rec: Record_ | undefined; goTab: (t: string) => void; onRevisions: () => void;
+}) {
+  const drawings = (rec?.revisions ?? []).filter((r) => r.kind === "drawing" || r.kind === "model");
+  const floors = [...new Set(data.rooms.map((r) => r.floor))].sort((a, b) => a - b);
+  return (
+    <div className="grid items-start gap-6 lg:grid-cols-2">
+      <Panel title="Drawings & models"
+        sub="The live Studio model, plus every drawing and model revision on record."
+        action={<button type="button" onClick={() => goTab("studio")} className={ghostBtn}>Open Studio</button>}>
+        <div className="mt-4 rounded-lg bg-[#0c1a2e] px-4 py-3.5 text-white">
+          <p className="font-mono text-[10px] tracking-[0.16em] text-[#dcb87a]">LIVE MODEL · STUDIO</p>
+          <p className="mt-1 font-semibold">
+            {data.rooms.length
+              ? `${data.rooms.length} rooms · ${data.rooms.reduce((s, r) => s + r.width * r.length, 0).toFixed(0)} m² · ${floors.length} floor${floors.length === 1 ? "" : "s"}`
+              : "Nothing modelled yet"}
+          </p>
+          <p className="mt-0.5 text-xs leading-relaxed text-slate-400">
+            {data.rooms.length
+              ? "This is the model Engineering checks and the takeoff measures. Record a revision whenever you issue it, so the team knows which state they're pricing."
+              : "Draw rooms in Studio and the model appears here, checked by Engineering and measured into the BOQ."}
+          </p>
+        </div>
+        {drawings.length === 0 ? (
+          <Empty title="No drawing revisions yet">
+            <p>When a drawing goes out — to a client, an engineer or an authority — record its reference and revision. Issuing a newer one supersedes the old automatically.</p>
+            <button type="button" onClick={onRevisions} className={`${ghostBtn} mt-3`}>Record the first revision</button>
+          </Empty>
+        ) : (
+          <ul className="mt-4 divide-y divide-[var(--border)]">
+            {drawings.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center gap-2.5 py-2.5">
+                <span className="font-mono text-xs font-bold text-[var(--accent)]">{r.reference || r.kind.toUpperCase()}</span>
+                <span className={`min-w-0 flex-1 font-medium ${r.status === "superseded" ? "text-[var(--dim)]" : ""}`}>{r.title}</span>
+                <span className="font-mono text-xs text-[var(--dim)]">rev {r.revision}</span>
+                <StatusPill label={REV_STATUS[r.status][0]} cls={REV_STATUS[r.status][1]} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+
+      <Panel title="Files"
+        sub="Surveys, approvals, quotations, photos — the document register, shared by every division."
+        action={<button type="button" onClick={() => goTab("documents")} className={ghostBtn}>Upload & manage</button>}>
+        {data.documents.length === 0 ? (
+          <Empty title="No files yet">Upload the survey plan or title document first. Agents can cite that a file exists and when it arrived — they never pretend to have read what's inside it.</Empty>
+        ) : (
+          <ul className="mt-4 divide-y divide-[var(--border)]">
+            {data.documents.map((d) => {
+              const rev = rec?.revisions.find((r) => r.documentId === d.id);
+              return (
+                <li key={d.id} className="py-2.5">
+                  <a href={d.url} target="_blank" rel="noreferrer" className="font-medium text-[var(--accent)] underline-offset-4 hover:underline">
+                    {d.name}
+                  </a>
+                  <p className="mt-0.5 font-mono text-[11px] text-[var(--dim)]">
+                    {d.category.toUpperCase()} · {divisionById(d.division).name.toUpperCase()} · {(d.sizeBytes / 1024).toFixed(0)} KB · {when(d.createdAt).toUpperCase()}
+                    {rev ? ` · REV ${rev.revision} (${REV_STATUS[rev.status][0].toUpperCase()})` : ""}
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Panel>
+    </div>
+  );
+}
+
+function AllTasks({ data, invalidate, goTab }: {
+  data: Detail; invalidate: () => void; goTab: (t: string) => void;
+}) {
+  const [filter, setFilter] = useState("open");
+  const toggle = useMutation({
+    mutationFn: (t: Detail["tasks"][number]) => api.toggleTask({ id: t.id, done: !t.done }),
+    onSettled: invalidate,
+  });
+  const tasks = data.tasks.filter((t) =>
+    filter === "all" ? true : filter === "open" ? !t.done
+    : filter === "overdue" ? !t.done && t.dueDate && t.dueDate < data.today
+    : t.division === filter);
+  return (
+    <Panel title="Every task on this project"
+      sub="The same tasks each division shows, gathered into one list. Ticking one here ticks it everywhere.">
+      <div className="mt-4 flex flex-wrap gap-1.5" role="group" aria-label="Task filter">
+        {([["open", "Open"], ["overdue", "Overdue"], ["all", "All"], ...DIVISIONS.map((d) => [d.id, d.name] as [string, string])] as [string, string][]).map(([id, label]) => (
+          <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(id)}
+            className={`min-h-9 rounded-full px-3 text-xs font-semibold ${filter === id ? "bg-[var(--ink)] text-white dark:bg-[#c19a5b] dark:text-[#221806]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {tasks.length === 0 ? (
+        <Empty title="Nothing here">No tasks match this filter. Add work inside the division that owns it, or accept a proposed action from an Intelligence agent.</Empty>
+      ) : (
+        <ul className="mt-4 space-y-2">
+          {tasks.map((t) => {
+            const overdue = !t.done && t.dueDate && t.dueDate < data.today;
+            return (
+              <li key={t.id} className={`flex flex-wrap items-center gap-3 rounded-xl border px-3.5 py-2.5 ${overdue ? "border-red-400/70 bg-red-500/[0.05]" : "border-[var(--border)]"}`}>
+                <input type="checkbox" checked={t.done} onChange={() => toggle.mutate(t)}
+                  aria-label={`Mark “${t.title}” ${t.done ? "open" : "done"}`} className="h-5 w-5 shrink-0 accent-[#0e7ea3]" />
+                <button type="button" onClick={() => goTab(t.division)} className="shrink-0 font-mono text-[11px] font-bold text-[var(--accent)]">
+                  {divisionById(t.division).code} {divisionById(t.division).name.toUpperCase()}
+                </button>
+                <span className={`min-w-0 flex-1 font-medium ${t.done ? "text-[var(--dim)] line-through" : ""}`}>{t.title}</span>
+                <span className={`font-mono text-[11px] ${overdue ? "font-bold text-red-600 dark:text-red-400" : "text-[var(--dim)]"}`}>
+                  {[t.priority === "high" ? "HIGH" : "", t.assignee, t.dueDate ? fmtDate(t.dueDate) : ""].filter(Boolean).join(" · ").toUpperCase()}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+function TeamSection({ data, goTab }: { data: Detail; goTab: (t: string) => void }) {
+  return (
+    <Panel title="Project team"
+      sub="Who's responsible for what. Team members become assignees on tasks and issues, and the named people on approval decisions."
+      action={<button type="button" onClick={() => goTab("connect")} className={ghostBtn}>Manage in Connect</button>}>
+      {data.team.length === 0 ? (
+        <Empty title="No team recorded yet">Add the architect, engineers and client in Connect. Approvals need a named person, and this is where those names come from.</Empty>
+      ) : (
+        <ul className="mt-4 grid gap-3 sm:grid-cols-2">
+          {data.team.map((m) => (
+            <li key={m.id} className="rounded-xl border border-[var(--border)] px-4 py-3">
+              <p className="font-mono text-[10px] font-bold uppercase tracking-wide text-[var(--accent)]">
+                {m.role || "Role not set"} · {divisionById(m.division).name}
+              </p>
+              <p className="mt-0.5 font-bold">{m.name}</p>
+              <p className="text-sm text-[var(--dim)]">{[m.firm, m.contact].filter(Boolean).join(" · ") || "No firm or contact recorded"}</p>
+              <p className="mt-1.5 font-mono text-[11px] text-[var(--dim)]">
+                {data.tasks.filter((t) => t.assignee === m.name && !t.done).length} OPEN TASKS
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="mt-4 text-xs leading-relaxed text-[var(--dim)]">
+        Recording a team doesn't give anyone sign-in access — the workspace is owner-private until
+        invitations and role-based permissions ship. The access register in Administration is
+        where you'll stage who gets which role.
+      </p>
+    </Panel>
+  );
+}
+
+export function ActivityPanel({ data, rec, loading }: {
+  data: Detail; rec: Record_ | undefined; loading?: boolean;
+}) {
+  const p = data.project!;
+  const derived = [
+    { key: "created", at: p.createdAt, action: "Project created", entity: p.name, detail: p.type },
+    ...data.documents.map((d) => ({ key: `d${d.id}`, at: d.createdAt, action: "Document on record", entity: d.name, detail: d.category })),
+    ...data.notes.filter((n) => n.kind === "ai_brief").map((n) => ({
+      key: `n${n.id}`, at: n.createdAt, action: "Intelligence brief written", entity: n.title,
+      detail: "AI guidance — not professional approval",
+    })),
+  ].sort((a, b) => b.at.localeCompare(a.at));
+  const audit = rec?.activity ?? [];
+  return (
+    <Panel title="Activity & audit trail"
+      sub="Important actions on this project, in order. Revisions, approvals, issues, AI questions and reviews are logged as they happen; earlier milestones are read back from the records themselves.">
+      {loading && <p className="mt-4 text-sm text-[var(--dim)]">Reading the trail…</p>}
+      {audit.length > 0 && (
+        <ol className="mt-4 space-y-0">
+          {audit.map((a) => (
+            <li key={a.id} className="relative border-l border-[var(--border)] pb-4 pl-5 last:pb-1">
+              <span className="absolute -left-[5px] top-1.5 h-2.5 w-2.5 rotate-45 border border-[#c19a5b] bg-[var(--surface)]" aria-hidden />
+              <p className="font-mono text-[10px] uppercase tracking-wide text-[var(--dim)]">
+                {new Date(a.createdAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · {a.actor}
+              </p>
+              <p className="text-sm"><span className="font-bold">{a.action}</span>{a.entity ? <> — {a.entity}</> : null}</p>
+              {a.detail && <p className="text-sm text-[var(--dim)]">{a.detail}</p>}
+            </li>
+          ))}
+        </ol>
+      )}
+      <h3 className="mt-6 font-mono text-[11px] font-bold tracking-[0.16em] text-[var(--dim)]">
+        {audit.length ? "EARLIER MILESTONES, FROM THE RECORDS" : "MILESTONES SO FAR, FROM THE RECORDS"}
+      </h3>
+      <ul className="mt-2 divide-y divide-[var(--border)] text-sm">
+        {derived.map((d) => (
+          <li key={d.key} className="flex flex-wrap gap-x-3 gap-y-0.5 py-2">
+            <span className="w-28 shrink-0 font-mono text-[11px] text-[var(--dim)]">{when(d.at).toUpperCase()}</span>
+            <span className="font-semibold">{d.action}</span>
+            <span className="min-w-0 text-[var(--dim)]">{d.entity}{d.detail ? ` · ${d.detail}` : ""}</span>
+          </li>
+        ))}
+      </ul>
+      {audit.length === 0 && (
+        <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
+          The live audit trail starts with your next important action — a revision, an approval
+          decision, an issue, an AI question or a review.
+        </p>
+      )}
+    </Panel>
+  );
+}
+
+/* ---------------- Revisions ---------------- */
+
+export function RevisionsPanel({ data, invalidate, division, title = "Revision register" }: {
+  data: Detail; invalidate: () => void; division?: string; title?: string;
+}) {
+  const p = data.project!;
+  const record = useProjectRecord(p.id);
+  const refresh = useRecordInvalidate(p.id, invalidate);
+  const [editing, setEditing] = useState<Revision | "new" | null>(null);
+  const all = record.data?.revisions ?? [];
+  const revs = division ? all.filter((r) => r.division === division) : all;
+  const remove = useMutation({ mutationFn: (id: number) => api.deleteRevision({ id }), onSettled: refresh });
+
+  return (
+    <Panel title={title}
+      sub="Drawings, models, reports and specifications with a real issue status. Issuing a newer revision of the same reference supersedes the old one — nothing is silently overwritten."
+      action={editing === null ? (
+        <button type="button" onClick={() => setEditing("new")} className={primaryBtn}>Record a revision</button>
+      ) : undefined}>
+      {editing !== null && (
+        <RevisionForm data={data} existing={editing === "new" ? null : editing}
+          defaultDivision={division ?? "studio"}
+          onDone={() => { setEditing(null); refresh(); }} onCancel={() => setEditing(null)} />
+      )}
+      {record.isPending ? <p className="mt-4 text-sm text-[var(--dim)]">Reading revisions…</p>
+      : revs.length === 0 ? (
+        <Empty title="Nothing issued yet">
+          Record the first drawing or model revision when it leaves your desk — reference, revision
+          code, status, and the file it came from. That's what lets an engineer say exactly which
+          state of the design they reviewed.
+        </Empty>
+      ) : (
+        <ol className="mt-5 space-y-0">
+          {revs.map((r) => {
+            const doc = data.documents.find((d) => d.id === r.documentId);
+            return (
+              <li key={r.id} className="relative border-l border-[var(--border)] pb-5 pl-5 last:pb-1">
+                <span className={`absolute -left-[6px] top-1 h-3 w-3 rotate-45 ${r.status === "superseded" ? "border border-[var(--border)] bg-[var(--surface)]" : "bg-[#c19a5b]"}`} aria-hidden />
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-xs font-bold text-[var(--accent)]">{r.reference || "NO REF"}</span>
+                  <span className="rounded bg-[var(--bg)] px-2 py-0.5 font-mono text-xs font-bold">rev {r.revision}</span>
+                  <StatusPill label={REV_STATUS[r.status][0]} cls={REV_STATUS[r.status][1]} />
+                  <span className="font-mono text-[10px] uppercase tracking-wide text-[var(--dim)]">
+                    {r.kind} · {divisionById(r.division).name} · {when(r.createdAt)}
+                  </span>
+                  <span className="ml-auto flex items-center">
+                    <button type="button" onClick={() => setEditing(r)} className="min-h-9 px-2 font-mono text-xs font-bold text-[var(--accent)]">EDIT</button>
+                    <DeleteBtn label={`Delete revision ${r.reference || r.title} ${r.revision}`} onClick={() => remove.mutate(r.id)} />
+                  </span>
+                </div>
+                <p className={`mt-0.5 font-semibold ${r.status === "superseded" ? "text-[var(--dim)]" : ""}`}>{r.title}</p>
+                {r.notes && <p className="text-sm leading-relaxed text-[var(--dim)]">{r.notes}</p>}
+                {doc && (
+                  <a href={doc.url} target="_blank" rel="noreferrer" className="text-sm font-medium text-[var(--accent)] underline-offset-4 hover:underline">
+                    {doc.name} ↗
+                  </a>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </Panel>
+  );
+}
+
+function RevisionForm({ data, existing, defaultDivision, onDone, onCancel }: {
+  data: Detail; existing: Revision | null; defaultDivision: string;
+  onDone: () => void; onCancel: () => void;
+}) {
+  const p = data.project!;
+  const [f, setF] = useState({
+    division: existing?.division ?? defaultDivision,
+    kind: existing?.kind ?? ("drawing" as Revision["kind"]),
+    title: existing?.title ?? "", reference: existing?.reference ?? "",
+    revision: existing?.revision ?? "P01",
+    status: existing?.status ?? ("draft" as Revision["status"]),
+    documentId: existing?.documentId?.toString() ?? "", notes: existing?.notes ?? "",
+  });
+  const [error, setError] = useState("");
+  const save = useMutation({
+    mutationFn: () => api.saveRevision({
+      id: existing?.id ?? null, projectId: p.id, division: f.division, kind: f.kind,
+      title: f.title.trim(), reference: f.reference.trim(), revision: f.revision.trim() || "P01",
+      status: f.status, documentId: f.documentId ? Number(f.documentId) : null, notes: f.notes,
+    }),
+    onSuccess: onDone,
+    onError: (e) => setError(errMsg(e, "Couldn't save the revision.")),
+  });
+  return (
+    <form className="mt-5 rounded-xl bg-[var(--bg)] p-4" onSubmit={(e) => {
+      e.preventDefault();
+      if (!f.title.trim()) { setError("Give the revision a title — what is this drawing or model?"); return; }
+      setError(""); save.mutate();
+    }}>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="Reference"><input value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} placeholder="A-101" className={inputCls} {...FIELDS.saveRevision.reference} /></Field>
+        <Field label="Title" className="sm:col-span-2"><input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="Ground floor plan" className={inputCls} {...FIELDS.saveRevision.title} /></Field>
+        <Field label="Revision"><input value={f.revision} onChange={(e) => setF({ ...f, revision: e.target.value })} placeholder="P01" className={inputCls} {...FIELDS.saveRevision.revision} /></Field>
+        <Field label="Kind">
+          <select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value as Revision["kind"] })} className={inputCls}>
+            {["drawing", "model", "document", "report", "specification"].map((k) => <option key={k} value={k}>{k[0]!.toUpperCase() + k.slice(1)}</option>)}
+          </select>
+        </Field>
+        <Field label="Status">
+          <select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value as Revision["status"] })} className={inputCls}>
+            {(Object.keys(REV_STATUS) as Revision["status"][]).map((s) => <option key={s} value={s}>{REV_STATUS[s][0]}</option>)}
+          </select>
+        </Field>
+        <Field label="Division">
+          <select value={f.division} onChange={(e) => setF({ ...f, division: e.target.value })} className={inputCls}>
+            {DIVISIONS.map((d) => <option key={d.id} value={d.id}>{d.code} {d.name}</option>)}
+          </select>
+        </Field>
+        <Field label="Linked file" className="sm:col-span-2">
+          <select value={f.documentId} onChange={(e) => setF({ ...f, documentId: e.target.value })} className={inputCls}>
+            <option value="">No file linked{data.documents.length ? "" : " — upload one in Documents"}</option>
+            {data.documents.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+          </select>
+        </Field>
+        <Field label="What changed" className="sm:col-span-3">
+          <input value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder="Stair moved, kitchen enlarged, issued to the structural engineer…" className={inputCls} {...FIELDS.saveRevision.notes} />
+        </Field>
+      </div>
+      <ErrorLine error={error} />
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="submit" disabled={save.isPending} className={primaryBtn}>{save.isPending ? "Saving…" : "Save revision"}</button>
+        <button type="button" onClick={onCancel} className={ghostBtn}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+/* ---------------- Approvals ---------------- */
+
+export function ApprovalsPanel({ data, invalidate, division, title = "Approval records" }: {
+  data: Detail; invalidate: () => void; division?: string; title?: string;
+}) {
+  const p = data.project!;
+  const record = useProjectRecord(p.id);
+  const refresh = useRecordInvalidate(p.id, invalidate);
+  const [editing, setEditing] = useState<Approval | "new" | null>(null);
+  const all = record.data?.approvals ?? [];
+  const items = division ? all.filter((a) => a.division === division) : all;
+  const remove = useMutation({ mutationFn: (id: number) => api.deleteApproval({ id }), onSettled: refresh });
+
+  return (
+    <Panel title={title}
+      sub="Decisions by named people — a client sign-off, an engineer's review, a planning authority's answer. ARCHSPHERE Intelligence can propose and flag, but it can never create an approval."
+      action={editing === null ? (
+        <button type="button" onClick={() => setEditing("new")} className={primaryBtn}>Request an approval</button>
+      ) : undefined}>
+      {editing !== null && (
+        <ApprovalForm data={data} existing={editing === "new" ? null : editing}
+          defaultDivision={division ?? "engineering"}
+          onDone={() => { setEditing(null); refresh(); }} onCancel={() => setEditing(null)} />
+      )}
+      {record.isPending ? <p className="mt-4 text-sm text-[var(--dim)]">Reading approvals…</p>
+      : items.length === 0 ? (
+        <Empty title="No approval records yet">
+          Request the first one — say what needs deciding and who owns the decision. When they
+          answer, record who decided and why; that named decision is what makes the trail worth
+          anything later.
+        </Empty>
+      ) : (
+        <ul className="mt-5 space-y-2">
+          {items.map((a) => (
+            <li key={a.id} className={`rounded-xl border px-4 py-3 ${a.status === "pending" && a.dueDate && a.dueDate < data.today ? "border-red-400/70 bg-red-500/[0.04]" : "border-[var(--border)]"}`}>
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusPill label={APPR_STATUS[a.status][0]} cls={APPR_STATUS[a.status][1]} />
+                <span className="font-mono text-[10px] uppercase tracking-wide text-[var(--dim)]">
+                  {divisionById(a.division).name}
+                  {a.dueDate && a.status === "pending" ? ` · due ${fmtDate(a.dueDate)}` : ""}
+                </span>
+                <span className="ml-auto flex items-center">
+                  <button type="button" onClick={() => setEditing(a)} className="min-h-9 px-2 font-mono text-xs font-bold text-[var(--accent)]">
+                    {a.status === "pending" ? "RECORD DECISION" : "EDIT"}
+                  </button>
+                  <DeleteBtn label={`Delete approval ${a.title}`} onClick={() => remove.mutate(a.id)} />
+                </span>
+              </div>
+              <p className="mt-1 font-semibold">{a.title}</p>
+              <p className="text-sm text-[var(--dim)]">
+                {a.status === "pending"
+                  ? a.requestedFrom ? `Waiting on ${a.requestedFrom}.` : "No decision owner named yet."
+                  : `Decided by ${a.decidedBy}${a.decidedAt ? ` on ${when(a.decidedAt)}` : ""}.`}
+                {a.decisionNotes ? ` ${a.decisionNotes}` : ""}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+function ApprovalForm({ data, existing, defaultDivision, onDone, onCancel }: {
+  data: Detail; existing: Approval | null; defaultDivision: string;
+  onDone: () => void; onCancel: () => void;
+}) {
+  const p = data.project!;
+  const [f, setF] = useState({
+    division: existing?.division ?? defaultDivision,
+    title: existing?.title ?? "", requestedFrom: existing?.requestedFrom ?? "",
+    status: existing?.status ?? ("pending" as Approval["status"]),
+    dueDate: existing?.dueDate ?? "", decisionNotes: existing?.decisionNotes ?? "",
+    decidedBy: existing?.decidedBy ?? "",
+  });
+  const [error, setError] = useState("");
+  const save = useMutation({
+    mutationFn: () => api.saveApproval({
+      id: existing?.id ?? null, projectId: p.id, division: f.division, title: f.title.trim(),
+      requestedFrom: f.requestedFrom.trim(), status: f.status, dueDate: f.dueDate || null,
+      decisionNotes: f.decisionNotes, decidedBy: f.decidedBy.trim(),
+    }),
+    onSuccess: onDone,
+    onError: (e) => setError(errMsg(e, "Couldn't save the approval.")),
+  });
+  const people = [...data.team.map((m) => `${m.name}${m.role ? ` (${m.role})` : ""}`), "Local planning authority", "Client"];
+  return (
+    <form className="mt-5 rounded-xl bg-[var(--bg)] p-4" onSubmit={(e) => {
+      e.preventDefault();
+      if (!f.title.trim()) { setError("What needs deciding? Give the approval a title."); return; }
+      if (f.status !== "pending" && !f.decidedBy.trim()) { setError("A decision needs a named person. Who decided this?"); return; }
+      setError(""); save.mutate();
+    }}>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="What needs deciding" className="sm:col-span-2">
+          <input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="Structural review of A-101 rev P02" className={inputCls} {...FIELDS.saveApproval.title} />
+        </Field>
+        <Field label="Decision owner">
+          <input value={f.requestedFrom} onChange={(e) => setF({ ...f, requestedFrom: e.target.value })} list="approval-people" placeholder="Who owns this decision?" className={inputCls} {...FIELDS.saveApproval.requestedFrom} />
+          <datalist id="approval-people">{people.map((x) => <option key={x} value={x} />)}</datalist>
+        </Field>
+        <Field label="Division">
+          <select value={f.division} onChange={(e) => setF({ ...f, division: e.target.value })} className={inputCls}>
+            {DIVISIONS.map((d) => <option key={d.id} value={d.id}>{d.code} {d.name}</option>)}
+          </select>
+        </Field>
+        <Field label="Status">
+          <select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value as Approval["status"] })} className={inputCls}>
+            {(Object.keys(APPR_STATUS) as Approval["status"][]).map((s) => <option key={s} value={s}>{APPR_STATUS[s][0]}</option>)}
+          </select>
+        </Field>
+        {f.status === "pending" ? (
+          <Field label="Needed by"><input type="date" value={f.dueDate} onChange={(e) => setF({ ...f, dueDate: e.target.value })} className={inputCls} /></Field>
+        ) : (
+          <Field label="Decided by (a named person)">
+            <input value={f.decidedBy} onChange={(e) => setF({ ...f, decidedBy: e.target.value })} list="approval-people" placeholder="Name and role" className={inputCls} {...FIELDS.saveApproval.decidedBy} />
+          </Field>
+        )}
+        <Field label="Decision notes" className="sm:col-span-2">
+          <input value={f.decisionNotes} onChange={(e) => setF({ ...f, decisionNotes: e.target.value })} placeholder="Conditions, comments, drawing reference…" className={inputCls} {...FIELDS.saveApproval.decisionNotes} />
+        </Field>
+      </div>
+      <ErrorLine error={error} />
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="submit" disabled={save.isPending} className={primaryBtn}>{save.isPending ? "Saving…" : "Save approval record"}</button>
+        <button type="button" onClick={onCancel} className={ghostBtn}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+/* ---------------- Coordination issues ---------------- */
+
+export const ISSUE_STATUS: Record<Issue["status"], string> = {
+  open: "Open", in_review: "In review", resolved: "Resolved", closed: "Closed",
+};
+
+export function IssuesPanel({ data, invalidate }: { data: Detail; invalidate: () => void }) {
+  const p = data.project!;
+  const record = useProjectRecord(p.id);
+  const refresh = useRecordInvalidate(p.id, invalidate);
+  const [editing, setEditing] = useState<Issue | "new" | null>(null);
+  const [showClosed, setShowClosed] = useState(false);
+  const issues = record.data?.issues ?? [];
+  const visible = showClosed ? issues : issues.filter((i) => i.status !== "closed");
+  const remove = useMutation({ mutationFn: (id: number) => api.deleteIssue({ id }), onSettled: refresh });
+  const setStatus = useMutation({
+    mutationFn: ({ i, status }: { i: Issue; status: Issue["status"] }) => api.saveIssue({
+      id: i.id, projectId: p.id, title: i.title, discipline: i.discipline, severity: i.severity,
+      status, assignee: i.assignee, description: i.description, sourceKey: i.sourceKey,
+    }),
+    onSettled: refresh,
+  });
+
+  return (
+    <Panel title="Coordination issues"
+      sub="Clashes and conflicts that need a person to resolve them, each with a discipline, an owner and a status. Promote a flag from the automated run above, or raise one yourself."
+      action={editing === null ? (
+        <button type="button" onClick={() => setEditing("new")} className={primaryBtn}>Raise an issue</button>
+      ) : undefined}>
+      {editing !== null && (
+        <IssueForm data={data} existing={editing === "new" ? null : editing}
+          onDone={() => { setEditing(null); refresh(); }} onCancel={() => setEditing(null)} />
+      )}
+      {issues.some((i) => i.status === "closed") && (
+        <button type="button" onClick={() => setShowClosed((s) => !s)} className="mt-4 font-mono text-xs font-bold text-[var(--accent)]">
+          {showClosed ? "HIDE" : "SHOW"} {issues.filter((i) => i.status === "closed").length} CLOSED
+        </button>
+      )}
+      {record.isPending ? <p className="mt-4 text-sm text-[var(--dim)]">Reading issues…</p>
+      : visible.length === 0 ? (
+        <Empty title="No open issues">
+          When the coordination run flags a clash you can't fix on the spot, promote it to an issue
+          and give it an owner. It stays here — visible, dated and audited — until someone closes it.
+        </Empty>
+      ) : (
+        <ul className="mt-4 space-y-2">
+          {visible.map((i) => (
+            <li key={i.id} className={`rounded-xl border px-4 py-3 ${i.severity === "high" && i.status !== "resolved" && i.status !== "closed" ? "border-red-400/60 bg-red-500/[0.04]" : "border-[var(--border)]"}`}>
+              <div className="flex flex-wrap items-center gap-2">
+                <SeverityChip severity={i.severity} />
+                <span className="font-mono text-[11px] uppercase tracking-wide text-[var(--accent)]">{i.discipline}</span>
+                {i.sourceKey && <span className="font-mono text-[10px] text-[var(--dim)]">FROM THE CLASH RUN</span>}
+                <span className="ml-auto flex items-center">
+                  <button type="button" onClick={() => setEditing(i)} className="min-h-9 px-2 font-mono text-xs font-bold text-[var(--accent)]">EDIT</button>
+                  <DeleteBtn label={`Delete issue ${i.title}`} onClick={() => remove.mutate(i.id)} />
+                </span>
+              </div>
+              <p className="mt-1 font-semibold">{i.title}</p>
+              {i.description && <p className="text-sm leading-relaxed text-[var(--dim)]">{i.description}</p>}
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <div className="flex gap-1" role="group" aria-label={`Status of ${i.title}`}>
+                  {(Object.keys(ISSUE_STATUS) as Issue["status"][]).map((s) => (
+                    <button key={s} type="button" aria-pressed={i.status === s} disabled={setStatus.isPending}
+                      onClick={() => setStatus.mutate({ i, status: s })}
+                      className={`min-h-9 rounded-full px-3 text-xs font-bold ${i.status === s ? "bg-[var(--ink)] text-white dark:bg-[#c19a5b] dark:text-[#221806]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+                      {ISSUE_STATUS[s]}
+                    </button>
+                  ))}
+                </div>
+                <span className="font-mono text-[11px] text-[var(--dim)]">
+                  {[i.assignee ? `OWNER ${i.assignee.toUpperCase()}` : "NO OWNER YET", when(i.createdAt).toUpperCase()].join(" · ")}
+                </span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+function IssueForm({ data, existing, onDone, onCancel }: {
+  data: Detail; existing: Issue | null; onDone: () => void; onCancel: () => void;
+}) {
+  const p = data.project!;
+  const [f, setF] = useState({
+    title: existing?.title ?? "", discipline: existing?.discipline ?? "Coordination",
+    severity: existing?.severity ?? ("medium" as Issue["severity"]),
+    status: existing?.status ?? ("open" as Issue["status"]),
+    assignee: existing?.assignee ?? "", description: existing?.description ?? "",
+  });
+  const [error, setError] = useState("");
+  const save = useMutation({
+    mutationFn: () => api.saveIssue({
+      id: existing?.id ?? null, projectId: p.id, title: f.title.trim(), discipline: f.discipline,
+      severity: f.severity, status: f.status, assignee: f.assignee,
+      description: f.description, sourceKey: existing?.sourceKey ?? "",
+    }),
+    onSuccess: onDone,
+    onError: (e) => setError(errMsg(e, "Couldn't save the issue.")),
+  });
+  return (
+    <form className="mt-5 rounded-xl bg-[var(--bg)] p-4" onSubmit={(e) => {
+      e.preventDefault();
+      if (!f.title.trim()) { setError("Name the conflict — what clashes with what?"); return; }
+      setError(""); save.mutate();
+    }}>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="Issue" className="sm:col-span-2">
+          <input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="Soil stack lands on a column" className={inputCls} {...FIELDS.saveIssue.title} />
+        </Field>
+        <Field label="Discipline">
+          <select value={f.discipline} onChange={(e) => setF({ ...f, discipline: e.target.value })} className={inputCls}>
+            {["Coordination", "Structural", "Civil & drainage", "Electrical", "Mechanical / HVAC", "Plumbing", "Fire protection", "Regulations", "Site"].map((d) => <option key={d}>{d}</option>)}
+          </select>
+        </Field>
+        <Field label="Severity">
+          <select value={f.severity} onChange={(e) => setF({ ...f, severity: e.target.value as Issue["severity"] })} className={inputCls}>
+            <option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
+          </select>
+        </Field>
+        <Field label="Owner">
+          <input value={f.assignee} onChange={(e) => setF({ ...f, assignee: e.target.value })} list="issue-people" placeholder="Who resolves it?" className={inputCls} {...FIELDS.saveIssue.assignee} />
+          <datalist id="issue-people">{data.team.map((m) => <option key={m.id} value={m.name} />)}</datalist>
+        </Field>
+        <Field label="Status">
+          <select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value as Issue["status"] })} className={inputCls}>
+            {(Object.keys(ISSUE_STATUS) as Issue["status"][]).map((s) => <option key={s} value={s}>{ISSUE_STATUS[s]}</option>)}
+          </select>
+        </Field>
+        <Field label="What a resolution looks like" className="sm:col-span-3">
+          <textarea value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} rows={2} className={inputCls} {...FIELDS.saveIssue.description}
+            placeholder="Affected elements, drawings, and the decision needed…" />
+        </Field>
+      </div>
+      <ErrorLine error={error} />
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="submit" disabled={save.isPending} className={primaryBtn}>{save.isPending ? "Saving…" : "Save issue"}</button>
+        <button type="button" onClick={onCancel} className={ghostBtn}>Cancel</button>
+      </div>
+    </form>
+  );
+}

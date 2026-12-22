@@ -1,0 +1,8 @@
+{
+  "description": "ARCHSPHERE, an AI-powered architecture, engineering and construction platform. A working prototype with a landing page, dashboard and project workspace for building projects.",
+  "entry": "client/dist/index.html",
+  "name": "ARCHSPHERE",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "archsphere"
+}
