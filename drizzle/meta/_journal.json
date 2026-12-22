@@ -1,0 +1,104 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1797869922755,
+      "tag": "0001_initial",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797869922755,
+      "tag": "0002_archsphere_core_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797871543993,
+      "tag": "0003_working_divisions",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797872739425,
+      "tag": "0004_launch_access_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797884294809,
+      "tag": "0005_global_shell_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797885786754,
+      "tag": "0006_competitor_research_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797887840906,
+      "tag": "0007_complete_application_workflows",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797896775950,
+      "tag": "0008_user_accounts_and_workspace_isolation",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797901211018,
+      "tag": "0009_impact_trail_and_rate_provenance",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797903060788,
+      "tag": "0010_master_upgrade_connected_ecosystem",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1797906884615,
+      "tag": "0011_global_project_profile_and_weather",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1797907224074,
+      "tag": "0012_country_code_on_directory_parcels_standards_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1797929769729,
+      "tag": "0013_commercial_model_and_demo_removal",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1797931489152,
+      "tag": "0014_payment_provider_checkout",
+      "breakpoints": true
+    }
+  ]
+}

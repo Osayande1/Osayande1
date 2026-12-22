@@ -1,0 +1,406 @@
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, type ApiResponse } from "./api";
+import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
+import type { Actions } from "../../server/src/actions";
+
+const FIELDS = actionFields<typeof Actions>();
+import { fmtDate } from "./data";
+import { Empty, ErrorLine, Field, Panel, errMsg, ghostBtn, inputCls, primaryBtn } from "./ui";
+
+export type ProviderInfo = ApiResponse<typeof api, "getPaymentProviders">["providers"][number];
+export type PaymentAttempt = ApiResponse<typeof api, "getBilling">["paymentAttempts"][number];
+
+/**
+ * Paystack (primary, NGN) + Flutterwave (alternative) checkout.
+ * The founder connects a provider with its publishable key only; secret
+ * keys are refused by the server and never stored. A checkout callback
+ * never activates a plan — provider verification does.
+ */
+
+declare global {
+  interface Window {
+    PaystackPop?: {
+      setup: (opts: Record<string, unknown>) => { openIframe: () => void };
+    };
+    FlutterwaveCheckout?: (opts: Record<string, unknown>) => void;
+  }
+}
+
+const SCRIPT_URLS: Record<string, string> = {
+  paystack: "https://js.paystack.co/v1/inline.js",
+  flutterwave: "https://checkout.flutterwave.com/v3.js",
+};
+
+function loadProviderScript(provider: string): Promise<void> {
+  const url = SCRIPT_URLS[provider];
+  if (!url) return Promise.reject(new Error("Unknown payment provider."));
+  if (provider === "paystack" && window.PaystackPop) return Promise.resolve();
+  if (provider === "flutterwave" && window.FlutterwaveCheckout) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>(`script[src="${url}"]`);
+    const script = existing ?? document.createElement("script");
+    const timer = window.setTimeout(
+      () => reject(new Error("The provider checkout could not load. Check your connection and try again — the invoice remains open and nothing was charged.")),
+      20_000,
+    );
+    script.addEventListener("load", () => { window.clearTimeout(timer); resolve(); }, { once: true });
+    script.addEventListener("error", () => {
+      window.clearTimeout(timer);
+      reject(new Error("The provider checkout could not load. The invoice remains open and nothing was charged."));
+    }, { once: true });
+    if (!existing) {
+      script.src = url;
+      script.async = true;
+      document.head.appendChild(script);
+    }
+  });
+}
+
+export function usePaymentProviders() {
+  return useQuery({
+    queryKey: ["payment-providers"],
+    queryFn: () => api.getPaymentProviders({}),
+  });
+}
+
+export function ProviderStatusBanner({ providers, isOwner }: { providers: ProviderInfo[]; isOwner: boolean }) {
+  const connected = providers.filter((p) => p.connected);
+  if (connected.length) {
+    return (
+      <p role="status" className="rounded-md border border-emerald-400/40 bg-emerald-500/10 px-4 py-3 text-sm leading-relaxed text-emerald-100">
+        <strong>Provider key saved — checkout enabled, not yet verified:</strong>{" "}
+        {connected.map((p) => `${p.name} (${p.mode} mode, ${p.currencies.join(", ")})`).join(" · ")}.
+        Pay an invoice below by checkout — the exact amount is shown first, and the plan activates
+        only after the provider verifies the payment server-to-server.
+        {connected.some((p) => p.mode === "test") && (
+          <> Test mode takes no real money; switch to the live publishable key when ready.</>
+        )}
+      </p>
+    );
+  }
+  return (
+    <p role="status" className="rounded-md border border-[#c19a5b]/60 bg-[#c19a5b]/10 px-4 py-3 text-sm leading-relaxed text-[#f7e3c0]">
+      <strong>NOT CONNECTED — no payment provider is connected yet.</strong> Paystack is not
+      connected until you paste your own pk_test_… or pk_live_… publishable key below and save
+      it; the Connect button does nothing without that key. Choosing a paid plan issues an invoice
+      showing the exact amount first, and the plan activates when payment is confirmed — ARCHSPHERE
+      never pretends a card was charged.{" "}
+      {isOwner
+        ? "Connect Paystack (primary for NGN) or Flutterwave below with the provider publishable key from your provider dashboard; it takes about two minutes once your provider account is verified."
+        : "Once the founder connects Paystack or Flutterwave, a Pay button appears on each unpaid invoice here."}
+    </p>
+  );
+}
+
+export function ConnectProviderPanel() {
+  const queryClient = useQueryClient();
+  const providers = usePaymentProviders();
+  const [provider, setProvider] = useState<"paystack" | "flutterwave">("paystack");
+  const [publicKey, setPublicKey] = useState("");
+  const [businessName, setBusinessName] = useState("ARCHSPHERE");
+  const [currencies, setCurrencies] = useState("NGN");
+  const [enabled, setEnabled] = useState(true);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const save = useMutation({
+    mutationFn: () => api.savePaymentProvider({ provider, publicKey: publicKey.trim(), businessName, currencies, enabled }),
+    onSuccess: (r) => {
+      setMessage(r.message); setError(""); setPublicKey("");
+      queryClient.invalidateQueries({ queryKey: ["payment-providers"] });
+      queryClient.invalidateQueries({ queryKey: ["billing"] });
+    },
+    onError: (e) => setError(errMsg(e, "Couldn't connect that provider.")),
+  });
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const disconnect = useMutation({
+    mutationFn: () => api.disconnectPaymentProvider({ provider }),
+    onSuccess: (r) => {
+      setMessage(r.message); setError(""); setPublicKey(""); setConfirmDisconnect(false);
+      queryClient.invalidateQueries({ queryKey: ["payment-providers"] });
+      queryClient.invalidateQueries({ queryKey: ["billing"] });
+    },
+    onError: (e) => setError(errMsg(e, "Couldn't disconnect that provider.")),
+  });
+  const current = providers.data?.providers.find((p) => p.provider === provider);
+  const keyLooksValid = provider === "paystack"
+    ? /^pk_(test|live)_[A-Za-z0-9]+$/.test(publicKey.trim())
+    : /^FLWPUBK(_TEST)?-[A-Za-z0-9-]+$/.test(publicKey.trim());
+  const keyIsSecret = /^(sk_|FLWSECK)/.test(publicKey.trim());
+  return (
+    <Panel
+      title="Connect a payment provider"
+      sub="Paystack is the primary provider for NGN payments; Flutterwave is the supported alternative where Paystack does not cover a currency. Only the publishable key is stored — a secret key pasted here is rejected, never saved."
+    >
+      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+        {(providers.data?.providers ?? []).map((p) => (
+          <button key={p.provider} type="button" aria-pressed={provider === p.provider}
+            onClick={() => { setProvider(p.provider as "paystack" | "flutterwave"); setCurrencies(p.currencies.join(", ") || "NGN"); setBusinessName(p.businessName || "ARCHSPHERE"); setEnabled(p.publicKeyMasked ? p.enabled : true); setConfirmDisconnect(false); setError(""); }}
+            className={`rounded-md border px-3.5 py-3 text-left ${provider === p.provider ? "border-[#dcb87a] bg-[#c19a5b]/10" : "border-white/12 bg-white/[0.025]"}`}>
+            <span className="flex items-center justify-between gap-2">
+              <span className="font-bold">{p.name}</span>
+              <span className={`rounded-full border px-2.5 py-1 font-mono text-[11px] font-extrabold tracking-wide ${p.connected ? "border-emerald-400/50 text-emerald-300" : "border-[#f2c14e]/60 bg-[#f2c14e]/10 text-[#f2c14e]"}`}>
+                {p.connected
+                  ? `● KEY SAVED · CHECKOUT ON · ${p.mode.toUpperCase()}${p.mode === "test" ? " · NO REAL MONEY" : ""} · NOT YET VERIFIED`
+                  : p.publicKeyMasked
+                    ? `○ SAVED · CHECKOUT OFF · ${p.mode.toUpperCase()}`
+                    : "○ NOT CONNECTED"}
+              </span>
+            </span>
+            <span className="mt-1 block text-xs leading-relaxed text-slate-400">
+              {p.publicKeyMasked
+                ? `${p.businessName || "ARCHSPHERE"} · ${p.currencies.join(", ")} · key ${p.publicKeyMasked}${p.connected ? "" : " · checkout is off until you enable it below"}`
+                : `Supports ${p.supportedCurrencies.join(", ")}. Connect with your ${p.publicKeyHint} publishable key.`}
+            </span>
+          </button>
+        ))}
+      </div>
+      {providers.isError && <ErrorLine error={errMsg(providers.error, "Provider status couldn't load.")} />}
+
+      {current && (
+        <ol className="mt-4 list-decimal space-y-1.5 pl-5 text-sm leading-relaxed text-slate-300">
+          {current.connectSteps.map((step) => <li key={step}>{step}</li>)}
+        </ol>
+      )}
+
+      <form className="mt-4 grid gap-2 sm:grid-cols-2" onSubmit={(e) => {
+        e.preventDefault();
+        if (!publicKey.trim()) { setError(`Paste the ${current?.name ?? "provider"} publishable key (${current?.publicKeyHint ?? ""}).`); return; }
+        setError(""); save.mutate();
+      }}>
+        <Field label={`${current?.name ?? "Provider"} publishable key`}>
+          <input value={publicKey} onChange={(e) => setPublicKey(e.target.value)} className={inputCls}
+            placeholder={current?.publicKeyHint} autoComplete="off" aria-label="Provider publishable key" {...FIELDS.savePaymentProvider.publicKey} />
+        </Field>
+        <Field label="Business name shown at checkout">
+          <input value={businessName} onChange={(e) => setBusinessName(e.target.value)} className={inputCls}
+            placeholder="ARCHSPHERE" aria-label="Business name shown at checkout" {...FIELDS.savePaymentProvider.businessName} />
+        </Field>
+        <Field label="Billing currencies (comma list)">
+          <input value={currencies} onChange={(e) => setCurrencies(e.target.value)} className={inputCls}
+            placeholder="NGN" aria-label="Billing currencies" {...FIELDS.savePaymentProvider.currencies} />
+        </Field>
+        <label className="flex min-h-11 items-end gap-2 pb-1 text-sm font-semibold">
+          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} className="h-5 w-5" />
+          Enable checkout for customers
+        </label>
+        <div className="sm:col-span-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="submit" disabled={save.isPending || !keyLooksValid}
+              aria-disabled={save.isPending || !keyLooksValid}
+              className={`${primaryBtn} disabled:cursor-not-allowed disabled:opacity-50`}>
+              {save.isPending ? "Connecting…"
+                : !publicKey.trim() ? `Paste your ${current?.name ?? "provider"} publishable key first`
+                : keyIsSecret ? "That's a secret key — paste the publishable key"
+                : !keyLooksValid ? `Key must start with ${provider === "paystack" ? "pk_test_ or pk_live_" : "FLWPUBK"}`
+                : current?.publicKeyMasked ? `Update ${current.name} connection`
+                : `Connect ${current?.name ?? "provider"} with this key`}
+            </button>
+            {current?.publicKeyMasked && (
+              <button type="button" disabled={disconnect.isPending}
+                onClick={() => { if (confirmDisconnect) disconnect.mutate(); else setConfirmDisconnect(true); }}
+                className="min-h-11 rounded-md border border-red-400/50 px-4 text-sm font-bold text-red-200 disabled:opacity-50">
+                {disconnect.isPending ? "Disconnecting…"
+                  : confirmDisconnect ? `Tap again to disconnect ${current.name} & delete its key`
+                  : `Disconnect ${current.name}`}
+              </button>
+            )}
+          </div>
+          <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
+            {current?.connected
+              ? `${current.name} key is SAVED and checkout is on (${current.mode} mode), but it is not verified until a real checkout payment is confirmed by ${current.name} server-to-server. Pasting a new publishable key replaces the saved one.`
+              : `${current?.name ?? "This provider"} is NOT CONNECTED. Nothing is connected, and no checkout can run, until a real publishable key (${provider === "paystack" ? "pk_test_… or pk_live_…" : "FLWPUBK_TEST-… or FLWPUBK-…"}) from your own provider account is pasted above and saved.`}{" "}
+            Test keys connect in test mode and take no real money. Live keys switch checkout to
+            live mode automatically. Secret keys (sk_… / FLWSECK…) are rejected and never stored.
+          </p>
+        </div>
+      </form>
+      {message && <p role="status" className="mt-2 text-sm text-emerald-300">{message}</p>}
+      <ErrorLine error={error} />
+    </Panel>
+  );
+}
+
+export function PayInvoiceButtons({ invoiceId, amount, currency, providers, onDone }: {
+  invoiceId: number; amount: number; currency: string;
+  providers: ProviderInfo[]; onDone: (message: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const usable = providers.filter((p) => p.connected && p.currencies.includes(currency));
+  if (!usable.length) return null;
+
+  const pay = async (provider: ProviderInfo) => {
+    setBusy(provider.provider); setError("");
+    try {
+      const checkout = await api.startCheckout({
+        invoiceId, provider: provider.provider as "paystack" | "flutterwave", email: email.trim(),
+      });
+      await loadProviderScript(checkout.provider);
+      const record = async (outcome: "returned" | "abandoned", txId = "") => {
+        try {
+          const r = await api.recordCheckoutReturn({ reference: checkout.reference, providerTransactionId: txId, outcome });
+          onDone(r.message);
+        } catch (e) {
+          onDone(`Checkout returned with reference ${checkout.reference}, but recording it failed: ${errMsg(e, "unknown error")}. Keep the reference — verification can still confirm it.`);
+        } finally {
+          setBusy("");
+          queryClient.invalidateQueries({ queryKey: ["billing"] });
+          queryClient.invalidateQueries({ queryKey: ["payment-attempts"] });
+        }
+      };
+      if (checkout.provider === "paystack") {
+        if (!window.PaystackPop) throw new Error("Paystack checkout did not initialise. The invoice remains open.");
+        window.PaystackPop.setup({
+          key: checkout.publicKey,
+          email: checkout.email,
+          amount: checkout.amountMinor,
+          currency: checkout.currency,
+          ref: checkout.reference,
+          metadata: { invoice: checkout.invoiceNumber, custom_fields: [
+            { display_name: "Invoice", variable_name: "invoice", value: checkout.invoiceNumber },
+          ] },
+          callback: () => { void record("returned"); },
+          onClose: () => { void record("abandoned"); },
+        }).openIframe();
+      } else {
+        if (!window.FlutterwaveCheckout) throw new Error("Flutterwave checkout did not initialise. The invoice remains open.");
+        window.FlutterwaveCheckout({
+          public_key: checkout.publicKey,
+          tx_ref: checkout.reference,
+          amount: checkout.amount,
+          currency: checkout.currency,
+          customer: { email: checkout.email },
+          customizations: {
+            title: checkout.businessName || "ARCHSPHERE",
+            description: `Invoice ${checkout.invoiceNumber}`,
+          },
+          callback: (response: { transaction_id?: number | string; status?: string }) => {
+            void record("returned", response?.transaction_id != null ? String(response.transaction_id) : "");
+          },
+          onclose: () => { void record("abandoned"); },
+        });
+      }
+    } catch (e) {
+      setBusy("");
+      setError(errMsg(e, "Checkout could not start. The invoice remains open and nothing was charged."));
+    }
+  };
+
+  return (
+    <span className="flex flex-wrap items-center gap-1.5">
+      <input value={email} onChange={(e) => setEmail(e.target.value)} type="email"
+        aria-label="Payer email for provider receipt" placeholder="Payer email (receipt)"
+        className="min-h-10 w-48 rounded-md border border-[#31506f] bg-[#0b1624] px-3 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-[#2fb6d9]"
+        {...FIELDS.startCheckout.email} />
+      {usable.map((p) => (
+        <button key={p.provider} type="button" disabled={!!busy} onClick={() => void pay(p)}
+          className="min-h-10 rounded-md bg-[#2fb6d9] px-3.5 text-xs font-bold text-[#03202b] disabled:opacity-50">
+          {busy === p.provider ? `Opening ${p.name}…` : `Pay ${currency} ${amount.toLocaleString()} with ${p.name}${p.mode === "test" ? " (test)" : ""}`}
+        </button>
+      ))}
+      {error && <span role="alert" className="w-full text-xs text-red-300">{error}</span>}
+    </span>
+  );
+}
+
+const ATTEMPT_LABEL: Record<string, string> = {
+  initiated: "Checkout opened",
+  awaiting_verification: "Paid at provider — awaiting verification",
+  verified: "Verified — plan active",
+  failed: "Verification failed — not activated",
+  abandoned: "Checkout closed — unpaid",
+};
+
+export function PaymentAttemptsPanel({ attempts, founder }: { attempts: PaymentAttempt[]; founder: boolean }) {
+  const queryClient = useQueryClient();
+  const [secrets, setSecrets] = useState<Record<string, string>>({});
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const verify = useMutation({
+    mutationFn: (reference: string) => api.verifyPaymentAttempt({ reference, secretKey: secrets[reference] ?? "" }),
+    onSuccess: (r, reference) => {
+      setMessage(r.message); setError("");
+      setSecrets((s) => ({ ...s, [reference]: "" }));
+      queryClient.invalidateQueries({ queryKey: ["billing"] });
+      queryClient.invalidateQueries({ queryKey: ["payment-attempts"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-ops"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+    },
+    onError: (e) => setError(errMsg(e, "Verification failed. Nothing was activated.")),
+  });
+  return (
+    <Panel
+      title="Provider payments & verification"
+      sub={founder
+        ? "Every checkout attempt. Verify an awaiting payment with the provider secret key supplied once — used server-to-server for that payment only, never stored. Activation happens only when the provider confirms the exact amount, currency and reference."
+        : "Your checkout attempts. A plan activates only after the provider confirms payment server-to-server; an awaiting attempt needs founder verification."}
+    >
+      {attempts.length === 0 ? (
+        <Empty title="No provider payments yet">
+          When a customer pays an invoice by Paystack or Flutterwave checkout, the attempt, reference
+          and verification status appear here. Manual bank-transfer confirmations stay in the invoice record.
+        </Empty>
+      ) : (
+        <ul className="mt-3 space-y-2">
+          {attempts.map((a) => (
+            <li key={a.id} className="rounded-md border border-white/10 bg-white/[0.025] px-3.5 py-3">
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <span className="font-bold">{a.providerName} · {a.currency} {a.amount.toLocaleString()}</span>
+                <span className={`font-mono text-[10px] font-bold tracking-wide ${a.status === "verified" ? "text-emerald-300" : a.status === "failed" ? "text-red-300" : "text-[#dcb87a]"}`}>
+                  {(ATTEMPT_LABEL[a.status] ?? a.status).toUpperCase()}
+                </span>
+                <span className="ml-auto font-mono text-[11px] text-slate-400">{fmtDate(a.createdAt.slice(0, 10))}</span>
+              </div>
+              <p className="mt-0.5 break-all text-xs leading-relaxed text-slate-400">
+                Invoice {a.invoiceNumber || a.invoiceId}{a.organisation ? ` · ${a.organisation}` : ""} · reference {a.reference}
+                {a.providerTransactionId ? ` · provider transaction ${a.providerTransactionId}` : ""}
+                {a.channel ? ` · ${a.channel}` : ""}{a.email ? ` · ${a.email}` : ""}
+                {a.detail ? <><br />{a.detail}</> : null}
+              </p>
+              {founder && a.status !== "verified" && (
+                <form className="mt-2 flex flex-wrap gap-1.5" onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!(secrets[a.reference] ?? "").trim()) {
+                    setError(`Paste the ${a.providerName} secret key for this one verification. It is never stored.`);
+                    return;
+                  }
+                  setError(""); verify.mutate(a.reference);
+                }}>
+                  <input type="password" value={secrets[a.reference] ?? ""} autoComplete="off"
+                    aria-label={`${a.providerName} secret key for one verification`}
+                    placeholder={`${a.providerName} secret key — used once, never stored`}
+                    onChange={(e) => setSecrets({ ...secrets, [a.reference]: e.target.value })}
+                    className="min-h-10 min-w-64 flex-1 rounded-md border border-[#31506f] bg-[#0b1624] px-3 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-[#2fb6d9]"
+                    {...FIELDS.verifyPaymentAttempt.secretKey} />
+                  <button type="submit" disabled={verify.isPending} className={ghostBtn}>
+                    {verify.isPending ? "Verifying with provider…" : `Verify with ${a.providerName} & activate`}
+                  </button>
+                </form>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {message && <p role="status" className="mt-2 text-sm text-emerald-300">{message}</p>}
+      <ErrorLine error={error} />
+      <p className="mt-2 text-xs leading-relaxed text-slate-500">
+        Paystack charges NGN in kobo and Flutterwave in major units; verification compares the
+        provider-confirmed amount against the invoice before anything activates.
+      </p>
+    </Panel>
+  );
+}
+
+export function FounderPaymentAttempts() {
+  const attempts = useQuery({
+    queryKey: ["payment-attempts"],
+    queryFn: () => api.listPaymentAttempts({}),
+  });
+  if (attempts.isPending) return <p className="text-sm text-slate-400">Reading provider payments…</p>;
+  if (attempts.isError)
+    return <ErrorLine error={errMsg(attempts.error, "Provider payments couldn't load.")} />;
+  return <PaymentAttemptsPanel attempts={attempts.data.attempts} founder />;
+}
