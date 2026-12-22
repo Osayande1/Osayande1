@@ -23,7 +23,7 @@ const OWNER = "Osayande1";
 const REPO = "Osayande1";
 // Pinned commit: the port as pushed to main on 2026-12-22. Update this SHA
 // whenever the client is rebuilt or actions.ts changes, then redeploy.
-const COMMIT = process.env.ARCHSPHERE_GITHUB_COMMIT || "562f068969776e55b5e0606cf93dfa78711f1422";
+const COMMIT = process.env.ARCHSPHERE_GITHUB_COMMIT || "0fddcbe09260bc303975cdd6f51140ee9b42e940";
 
 const FILES = [
   "server/src/actions.ts",
