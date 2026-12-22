@@ -25,3 +25,13 @@ Database: the SQLite file lives in a private Vercel Blob store
 (`archsphere/app.db`). Set it up once with
 `BLOB_READ_WRITE_TOKEN=... bun ./scripts/setup-db.mjs`. Never commit a
 live database, a payment key, or any secret.
+
+Two fixes made while deploying (2026-12-22) — keep them:
+- Server imports use explicit `.js` extensions (Node ESM); Bun resolves
+  them to the `.ts` files, so the code still loads under Bun.
+- Private-blob downloads need the token: `fetch(downloadUrl, { headers:
+  { authorization: `Bearer ${BLOB_READ_WRITE_TOKEN}` } })`. A bare fetch
+  of a private blob's downloadUrl returns 403.
+- Redeploy rule: regenerate `/tmp/deploy-args.json` from the upload
+  manifest before EVERY `create_deployment` call, or the deployment
+  silently reuses the old file SHAs.

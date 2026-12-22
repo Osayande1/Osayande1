@@ -48,7 +48,9 @@ export async function syncDbFromBlob(): Promise<void> {
     if (meta.uploadedAt === syncedUploadedAt) return;
     const local = await fs.stat(LOCAL_PATH).catch(() => null);
     if (local && meta.uploadedAt && new Date(meta.uploadedAt).getTime() <= local.mtimeMs && syncedUploadedAt) return;
-    const res = await fetch(meta.downloadUrl);
+    const res = await fetch(meta.downloadUrl, {
+      headers: { authorization: `Bearer ${BLOB_TOKEN}` },
+    });
     if (!res.ok) throw new Error(`Blob download failed: ${res.status}`);
     const buf = Buffer.from(await res.arrayBuffer());
     await fs.writeFile(LOCAL_PATH, buf);
