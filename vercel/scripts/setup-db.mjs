@@ -10,20 +10,35 @@
 //   BLOB_READ_WRITE_TOKEN=... bun ./scripts/setup-db.mjs
 // Re-running it REPLACES the live database — only run it for the first
 // setup, or when a migration must be applied to a fresh database.
+//
+// With --if-missing (used by the Vercel build step, where the token is
+// auto-injected from the linked Blob store), it does nothing when a
+// database is already in the store, so redeploys never wipe live data.
 
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
-import { put } from "@vercel/blob";
+import { put, head } from "@vercel/blob";
 import { promises as fs } from "node:fs";
 
 const DB_PATHNAME = process.env.BLOB_DB_PATHNAME || "archsphere/app.db";
 const TOKEN = process.env.BLOB_READ_WRITE_TOKEN || "";
 const LOCAL = "/tmp/archsphere-setup.db";
+const IF_MISSING = process.argv.includes("--if-missing");
 
 if (!TOKEN) {
   console.error("BLOB_READ_WRITE_TOKEN is not set. Create the Blob store first (see README.md).");
   process.exit(1);
+}
+
+if (IF_MISSING) {
+  try {
+    await head(DB_PATHNAME, { token: TOKEN });
+    console.log(`database already exists in Blob store (${DB_PATHNAME}); leaving it alone.`);
+    process.exit(0);
+  } catch {
+    console.log(`no database in Blob store yet (${DB_PATHNAME}); creating a fresh one.`);
+  }
 }
 
 await fs.rm(LOCAL, { force: true });

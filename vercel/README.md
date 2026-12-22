@@ -96,10 +96,24 @@ Other port pieces:
 
 ## Deploying
 
-Vercel project `archsphere` (team ODJ) is linked to this repo's
-`vercel/` directory. Pushing to `main` deploys it. The client is
-prebuilt: after changing client code, run
+Vercel project `archsphere` (team ODJ, `prj_ey0XLU7Mmi1oZ5bujrNtPQ44RWRs`)
+is deployed from this directory's files, uploaded through the Vercel
+connector (it is **not yet git-linked**: Vercel needs a GitHub Login
+Connection on the account before it can link the repo — add it in
+Vercel Settings → Git, then the project can switch to a git-linked
+deploy from this repo's `vercel/` directory and push-to-`main` will
+deploy). Until then, redeploy by uploading the changed files and
+creating a deployment.
+
+The client is prebuilt: after changing client code, run
 `bun ./scripts/build-client.mjs` in this directory and commit
-`client/dist/` with the change. After changing migrations, run
-`scripts/setup-db.mjs` only for a fresh database — never against a
-live database with user data.
+`client/dist/` to GitHub. The Vercel build step
+(`node scripts/sync-from-github.mjs`, from the `build` script) fetches
+the four files too large for the connector upload — `server/src/actions.ts`
+and the three `client/dist/` files — from raw.githubusercontent.com,
+pinned to the commit SHA in that script; update the SHA there whenever
+the client is rebuilt or `actions.ts` changes. It then runs
+`scripts/setup-db.mjs --if-missing`, which creates the database in the
+Blob store only on the very first deploy and never wipes live data on
+redeploys. After changing migrations, run `scripts/setup-db.mjs` only
+for a fresh database — never against a live database with user data.
