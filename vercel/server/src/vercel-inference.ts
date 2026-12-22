@@ -18,7 +18,7 @@
 // asked for, not a spinner.
 
 import { z } from "zod";
-import { InferenceSchemaError } from "./vercel-shim";
+import { InferenceSchemaError } from "./vercel-shim.js";
 
 export interface InferenceCompleteOptions<T extends z.ZodType = z.ZodType> {
   readonly schema: T;

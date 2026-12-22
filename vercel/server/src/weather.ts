@@ -1,7 +1,7 @@
 import { and, desc, eq } from "drizzle-orm";
-import type { Ctx } from "./vercel-shim";
-import * as schema from "./schema";
-import { projectFamily } from "./projectTypes";
+import type { Ctx } from "./vercel-shim.js";
+import * as schema from "./schema.js";
+import { projectFamily } from "./projectTypes.js";
 
 /**
  * Real weather and typical climate for a project's recorded coordinates.

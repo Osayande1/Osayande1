@@ -16,9 +16,9 @@
 
 import { z } from "zod";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
-import { getDb } from "./vercel-db";
-import { vercelBlobs, type BlobClient } from "./vercel-blobs";
-import { vercelInference, type InferenceClient } from "./vercel-inference";
+import { getDb } from "./vercel-db.js";
+import { vercelBlobs, type BlobClient } from "./vercel-blobs.js";
+import { vercelInference, type InferenceClient } from "./vercel-inference.js";
 
 export { z };
 export type { LibSQLDatabase };

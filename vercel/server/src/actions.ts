@@ -1,16 +1,16 @@
-import { defineAction as baseDefineAction, z, type ActionDefinition, type ActionsModule, type Ctx } from "./vercel-shim";
+import { defineAction as baseDefineAction, z, type ActionDefinition, type ActionsModule, type Ctx } from "./vercel-shim.js";
 import { and, asc, desc, eq, isNull } from "drizzle-orm";
-import * as schema from "./schema";
-import { FAMILY_LABELS, profileSummary, projectFamily } from "./projectTypes";
-import { getProjectWeather, searchPlaces, weatherContextSummary } from "./weather";
+import * as schema from "./schema.js";
+import { FAMILY_LABELS, profileSummary, projectFamily } from "./projectTypes.js";
+import { getProjectWeather, searchPlaces, weatherContextSummary } from "./weather.js";
 import {
   ANNUAL_DISCOUNT_PCT, COMMISSION_RANGES, ECONOMIC_INDICATORS, ILLUSTRATIVE_REVENUE,
   LAUNCH_CURRENCY, MATERIALS, PLANS, REGIONS, planAmount, planByKey,
-} from "./commercial";
+} from "./commercial.js";
 import {
   PROVIDERS, keyMode, providerConfigs, shapeProvider, validatePublicKey, verifyWithProvider,
   type ProviderKey,
-} from "./payments";
+} from "./payments.js";
 
 export const STAGE_NAMES = [
   "Land", "Site", "Feasibility", "Regulations", "Concept", "Design",

@@ -11,9 +11,9 @@
 // SQLite file back to the Blob store, and returns.
 
 import { z } from "zod";
-import { Actions } from "../server/src/actions";
-import { createCtx } from "../server/src/vercel-shim";
-import { syncDbFromBlob, flushDbToBlob, getDb } from "../server/src/vercel-db";
+import { Actions } from "../server/src/actions.js";
+import { createCtx } from "../server/src/vercel-shim.js";
+import { syncDbFromBlob, flushDbToBlob, getDb } from "../server/src/vercel-db.js";
 
 export const config = {
   maxDuration: 60,

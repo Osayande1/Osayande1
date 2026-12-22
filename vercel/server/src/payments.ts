@@ -1,5 +1,5 @@
-import type { Ctx } from "./vercel-shim";
-import * as schema from "./schema";
+import type { Ctx } from "./vercel-shim.js";
+import * as schema from "./schema.js";
 
 /**
  * Real payment-provider checkout: Paystack (primary, NGN first) and
