@@ -4,6 +4,7 @@ import { api } from "./api";
 import { divisionById } from "./data";
 import type { Detail } from "./analysis";
 import { DeleteBtn, Empty, ErrorLine, FIELDS, Panel, errMsg, ghostBtn, primaryBtn } from "./ui";
+import { SkeletonRows } from "./DivisionChrome";
 
 export const AGENT_LIST = [
   { id: "coordinator", name: "Project Coordinator", division: "intelligence", code: "01",
@@ -49,6 +50,10 @@ type Structured = {
   sources?: string[]; confidence?: string; uncertainty?: string;
   requiresProfessionalReview?: boolean; reviewReason?: string;
   proposedActions?: { title: string; division: string }[];
+  /** Staged (progressive) rendering: true while this message is only the
+   * short opening — the full answer with findings replaces it in place. */
+  partial?: boolean;
+  failed?: boolean;
 };
 
 
@@ -127,16 +132,16 @@ export function FirstTakeCard({ take, recovering, agentName }: {
   take: FirstTake; recovering: boolean; agentName: string;
 }) {
   return (
-    <div className="rounded-xl border border-[#2fb6d9]/45 bg-[#2fb6d9]/[0.06] px-4 py-4" role="status">
-      <p className="font-mono text-[9px] font-bold tracking-[0.18em] text-[#7fd4ec]">
+    <div className="rounded-xl border border-[color-mix(in_srgb,var(--accent)_45%,transparent)] bg-[var(--accent)]/[0.06] px-4 py-4" role="status">
+      <p className="text-xs font-semibold text-[var(--accent-soft)]">
         QUICK SKETCH FROM YOUR QUESTION — NOT {agentName.toUpperCase()}'S ANSWER YET
       </p>
       <p className="mt-1.5 font-bold leading-snug">{take.title}</p>
-      <ul className="mt-2 space-y-1.5 text-sm leading-relaxed text-slate-200">
+      <ul className="mt-2 space-y-1.5 text-sm leading-relaxed text-[var(--text)]">
         {take.lines.map((l) => <li key={l}>• {l}</li>)}
       </ul>
       <p className="mt-3 flex items-center gap-2 text-xs text-[var(--dim)]">
-        <span className="app-live-dot inline-block h-2 w-2 rounded-full bg-emerald-400" aria-hidden />
+        <span className="app-live-dot inline-block h-2 w-2 rounded-full bg-[var(--success)]" aria-hidden />
         {recovering
           ? "Connection hiccup — still working on the full answer and checking for it automatically. Nothing is lost."
           : "Writing the full answer now…"}
@@ -235,7 +240,7 @@ export function useAskAgent({ projectId, agentId, conversations: _conversations,
           refreshRef.current();
         })();
       };
-      const finish = (messageId: number | null, answered: boolean) => {
+      const finish = (messageId: number | null, answered: boolean, partial = false) => {
         if (finished || !alive()) return;
         finished = true;
         setPending(false);
@@ -243,13 +248,17 @@ export function useAskAgent({ projectId, agentId, conversations: _conversations,
         setFirstTake(null);
         openRef.current(started.conversationId);
         errorRef.current(answered ? "" :
-          "The agent couldn't generate an answer that time — the notice in the conversation explains, and no credit was charged. Please ask again.");
+          partial
+            ? "The short answer above stands, but the full answer couldn't be generated that time — no credit was charged. Ask again and the agent will pick it up."
+            : "The agent couldn't generate an answer that time — the notice in the conversation explains, and no credit was charged. Please ask again.");
         refreshRef.current();
         if (answered && messageId != null) expand(messageId);
       };
 
       // Parallel poller: the saved answer renders the moment it lands,
-      // without waiting for the generate connection to close.
+      // without waiting for the generate connection to close. A staged
+      // partial opening renders too — but it is not the finish: polling
+      // continues until the full answer replaces it in place.
       const poller = window.setInterval(() => {
         if (!alive() || finished) { window.clearInterval(poller); return; }
         void qc.fetchQuery({
@@ -258,10 +267,14 @@ export function useAskAgent({ projectId, agentId, conversations: _conversations,
           const conv = data.conversations.find((c) => c.id === started.conversationId);
           const landed = conv?.messages.find((m) => m.role === "assistant" && m.id > started.questionId);
           if (landed) {
+            let parsed: { failed?: boolean; partial?: boolean } = {};
+            try { parsed = JSON.parse(landed.structured || "{}") as typeof parsed; } catch { parsed = {}; }
+            if (parsed.partial === true && parsed.failed !== true) {
+              refreshRef.current();
+              return;
+            }
             window.clearInterval(poller);
-            let failed = false;
-            try { failed = (JSON.parse(landed.structured || "{}") as { failed?: boolean }).failed === true; } catch { failed = false; }
-            finish(landed.id, !failed);
+            finish(landed.id, parsed.failed !== true, parsed.partial === true);
           }
         }).catch(() => { /* a failed poll is not a failed answer */ });
       }, 4000);
@@ -275,7 +288,7 @@ export function useAskAgent({ projectId, agentId, conversations: _conversations,
             conversationId: started.conversationId, questionId: started.questionId,
           });
           window.clearInterval(poller);
-          finish(r.messageId, r.answered);
+          finish(r.messageId, r.answered, r.partial);
           return;
         } catch (e) {
           if (!alive() || finished) return;
@@ -345,31 +358,29 @@ export function AgentDirectory({ data, invalidate, goTab }: {
   const submit = (text: string) => submitAsk(text, active?.id ?? null);
 
   return (
-    <div className="space-y-6">
-      <Panel id="intelligence-agents" title="Agent directory"
-        sub="Eleven specialist workflows over one shared record. Each agent has its own method and reads its own slice first — Cost reads BOQ, procurement and recorded market prices; Regulations reads standards and jurisdiction; Engineering reads checks and calculation sheets; Site reads site, weather and constraints. The Coordinator classifies your question by discipline and routes it to the right specialist.">
-        <ul className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+    <div className="space-y-3">
+      <Panel id="intelligence-agents" title="Agents — pick a lens"
+        sub="Eleven specialist workflows over one shared record. Switching agent changes the lens, not the page: Cost reads BOQ and recorded prices, Regulations reads standards and jurisdiction, Engineering reads checks, Site reads site and weather. The Coordinator classifies your question by discipline and routes it to the right specialist.">
+        <ul className="mt-3 flex flex-wrap gap-1.5" aria-label="Choose an agent lens">
           {AGENT_LIST.map((a) => {
             const count = conversations.filter((c) => c.agent === a.id).length;
             const on = a.id === agentId;
             return (
               <li key={a.id}>
-                <button type="button" aria-pressed={on}
+                <button type="button" aria-pressed={on} title={`${a.name} — ${a.remit}`}
                   onClick={() => { setAgentId(a.id); setConversationId(null); }}
-                  className={`h-full w-full rounded-xl border px-4 py-3 text-left ${
-                    on ? "border-[#c19a5b] bg-[#141a23] text-white" : "border-[var(--border)] hover:border-[#c19a5b]"
+                  className={`min-h-10 rounded-full border px-3.5 text-[13px] font-bold transition-colors ${
+                    on ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-[var(--text)]"
+                       : "border-[var(--border)] text-[var(--dim)] hover:border-[var(--accent)] hover:text-[var(--text)]"
                   }`}>
-                  <span className={`font-mono text-[10px] font-bold tracking-[0.14em] ${on ? "text-[#dcb87a]" : "text-[var(--accent)]"}`}>
-                    {a.code} {divisionById(a.division).name.toUpperCase()}{count ? ` · ${count} CONVERSATION${count === 1 ? "" : "S"}` : ""}
-                  </span>
-                  <span className="mt-0.5 block font-bold leading-snug tracking-tight">{a.name}</span>
-                  <span className={`mt-1 block text-xs leading-relaxed ${on ? "text-slate-300" : "text-[var(--dim)]"}`}>{a.remit}</span>
+                  <span className="text-xs font-semibold text-[var(--accent-soft)]">{a.code}</span>{" "}
+                  {a.name}{count ? <span className="ml-1 font-mono text-[11px] text-[var(--dim)]">· {count}</span> : null}
                 </button>
               </li>
             );
           })}
         </ul>
-        <p className="mt-4 rounded-lg border border-[#c19a5b]/50 bg-[#c19a5b]/[0.08] px-4 py-3 text-sm leading-relaxed">
+        <p className="mt-4 rounded-lg border border-[color-mix(in_srgb,var(--bronze)_50%,transparent)] bg-[var(--bronze)]/[0.08] px-4 py-3 text-sm leading-relaxed">
           <span className="font-bold">How to read an answer.</span> Facts come from your records.
           Assumptions are what the agent had to suppose, and estimates show their arithmetic.
           Sources can only be records this workspace holds — a citation it doesn't hold gets
@@ -378,20 +389,20 @@ export function AgentDirectory({ data, invalidate, goTab }: {
         </p>
       </Panel>
 
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)]">
+      <div className="grid items-start gap-3 lg:grid-cols-[264px_minmax(0,1fr)]">
         <Panel title={`${agent.name}`}
           sub={agent.remit}>
           <div className="mt-4 space-y-2">
             <button type="button" onClick={() => setConversationId(null)} aria-pressed={conversationId === null}
-              className={`min-h-11 w-full rounded-lg px-3.5 text-left text-sm font-bold ${conversationId === null ? "bg-[var(--ink)] text-white dark:bg-[#c19a5b] dark:text-[#221806]" : "border border-dashed border-[var(--accent)] text-[var(--accent)]"}`}>
+              className={`min-h-11 w-full rounded-lg px-3.5 text-left text-sm font-bold ${conversationId === null ? "bg-[var(--ink)] text-[var(--text)]" : "border border-dashed border-[var(--accent)] text-[var(--accent)]"}`}>
               + New conversation
             </button>
-            {intelligence.isPending && <p className="text-sm text-[var(--dim)]">Reading conversations…</p>}
+            {intelligence.isPending && <SkeletonRows rows={3} label="Reading conversations" />}
             {mine.map((c) => (
-              <div key={c.id} className={`flex items-start gap-1 rounded-lg border px-3 py-2 ${active?.id === c.id ? "border-[#c19a5b] bg-[#c19a5b]/[0.07]" : "border-[var(--border)]"}`}>
+              <div key={c.id} className={`flex items-start gap-1 rounded-lg border px-3 py-2 ${active?.id === c.id ? "border-[var(--bronze)] bg-[var(--bronze)]/[0.07]" : "border-[var(--border)]"}`}>
                 <button type="button" onClick={() => setConversationId(c.id)} className="min-w-0 flex-1 text-left">
-                  <span className="block truncate text-sm font-semibold">{c.title}</span>
-                  <span className="font-mono text-[10px] text-[var(--dim)]">
+                  <span className="block break-words text-sm font-semibold">{c.title}</span>
+                  <span className="font-mono text-[11px] text-[var(--dim)]">
                     {c.messageTotal} MESSAGES · {c.createdAt.slice(0, 10)}
                     {c.messages.some((m) => m.reviewStatus === "needs_professional") ? " · REVIEW FLAGGED" : ""}
                   </span>
@@ -406,7 +417,7 @@ export function AgentDirectory({ data, invalidate, goTab }: {
               </p>
             )}
           </div>
-          <h3 className="mt-5 font-mono text-[10px] font-bold tracking-[0.16em] text-[var(--dim)]">PROJECT CONTEXT IT CAN SEE</h3>
+          <h3 className="mt-5 text-xs font-semibold text-[var(--dim)]">Project context it can see</h3>
           <ul className="mt-2 space-y-1 text-sm text-[var(--dim)]">
             {[
               [!!data.site, "Site analysis and planning limits", "site"],
@@ -419,7 +430,7 @@ export function AgentDirectory({ data, invalidate, goTab }: {
             ].map(([has, label, tab]) => (
               <li key={label as string}>
                 <button type="button" onClick={() => goTab(tab as string)} className="flex w-full items-center gap-2 py-1 text-left">
-                  <span className={has ? "text-emerald-600 dark:text-emerald-300" : "text-[var(--dim)]"} aria-hidden>{has ? "✓" : "—"}</span>
+                  <span className={has ? "text-[var(--success)]" : "text-[var(--dim)]"} aria-hidden>{has ? "✓" : "—"}</span>
                   <span className={has ? "" : "opacity-70"}>{label as string}</span>
                 </button>
               </li>
@@ -442,8 +453,8 @@ export function AgentDirectory({ data, invalidate, goTab }: {
           {active && active.messages.length === 0 && <Empty title="Empty conversation">Ask the first question below.</Empty>}
           <div className="mt-4 space-y-5">
             {active?.messages.map((m) => m.role === "user" ? (
-              <div key={m.id} className="ml-auto max-w-[88%] rounded-xl bg-[var(--ink)] px-4 py-3 text-white">
-                <p className="font-mono text-[9px] tracking-[0.16em] text-[#dcb87a]">YOU · {m.createdAt.slice(0, 10)}</p>
+              <div key={m.id} className="ml-auto max-w-[88%] rounded-xl bg-[var(--ink)] px-4 py-3 text-[var(--text)]">
+                <p className="text-xs font-semibold text-[var(--bronze-bright)]">YOU · {m.createdAt.slice(0, 10)}</p>
                 <p className="mt-1 whitespace-pre-wrap leading-relaxed">{m.body}</p>
               </div>
             ) : (
@@ -465,7 +476,7 @@ export function AgentDirectory({ data, invalidate, goTab }: {
               <span className="sr-only">Your question for the {agent.name}</span>
               <textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={3}
                 placeholder={`Ask about ${p.name}…`}
-                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-base outline-none focus:border-[#c19a5b]"
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-base outline-none focus:border-[var(--bronze)]"
                 {...FIELDS.askAgent.message} />
             </label>
             <ErrorLine error={error} />
@@ -476,7 +487,7 @@ export function AgentDirectory({ data, invalidate, goTab }: {
               {active && (
                 <button type="button" onClick={() => setConversationId(null)} className={ghostBtn}>Start a new conversation</button>
               )}
-              <span className="font-mono text-[10px] text-[var(--dim)]">GUIDANCE · NOT CERTIFICATION</span>
+              <span className="font-mono text-[11px] text-[var(--dim)]">Guidance · not certification</span>
             </div>
           </form>
         </Panel>
@@ -493,6 +504,8 @@ export function AgentAnswer({ message, agentName, projectId, refresh, onDesignSt
   let s: Structured = {};
   try { s = JSON.parse(message.structured || "{}") as Structured; } catch { s = {}; }
   const [added, setAdded] = useState<Set<string>>(new Set());
+  const isPartial = s.partial === true;
+  const partialFailed = isPartial && s.failed === true;
   const review = useMutation({
     mutationFn: (reviewStatus: "accepted" | "rejected" | "needs_professional" | "pending") =>
       api.setMessageReview({ id: message.id, reviewStatus }),
@@ -514,39 +527,47 @@ export function AgentAnswer({ message, agentName, projectId, refresh, onDesignSt
 
   return (
     <article className={`rounded-xl border px-4 py-4 sm:px-5 ${
-      message.reviewStatus === "needs_professional" ? "border-[#e8a13a]/70 bg-[#e8a13a]/[0.05]"
+      message.reviewStatus === "needs_professional" ? "border-[color-mix(in_srgb,var(--amber)_70%,transparent)] bg-[var(--amber)]/[0.05]"
       : message.reviewStatus === "rejected" ? "border-[var(--border)] opacity-70"
       : "border-[var(--border)] bg-[var(--surface)]"
     }`}>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-mono text-[10px] font-bold tracking-[0.14em] text-[var(--accent)]">
+        <span className="text-xs font-semibold text-[var(--accent)]">
           {agentName.toUpperCase()} · {message.createdAt.slice(0, 10)}
         </span>
-        {s.confidence && (
-          <span className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${
-            s.confidence === "high" ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-            : s.confidence === "medium" ? "bg-[#e8a13a]/15 text-[#8a5a06] dark:text-[#e8a13a]"
-            : "bg-red-500/12 text-red-700 dark:text-red-300"
+        {isPartial && (
+          <span className="rounded-full bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] px-2 py-0.5 font-mono text-[11px] font-bold text-[var(--accent-soft)]" role="status">
+            {partialFailed ? "SHORT ANSWER — FULL ANSWER DIDN'T ARRIVE" : "SHORT ANSWER — FULL ANSWER COMING"}
+          </span>
+        )}
+        {s.confidence && !isPartial && (
+          <span className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${
+            s.confidence === "high" ? "bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]"
+            : s.confidence === "medium" ? "bg-[color-mix(in_srgb,var(--amber)_15%,transparent)] text-[var(--warning-text)]"
+            : "bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] text-[var(--danger)]"
           }`}>
             {s.confidence.toUpperCase()} CONFIDENCE
           </span>
         )}
-        <span className="ml-auto font-mono text-[10px] text-[var(--dim)]">{(reviewLabel[message.reviewStatus] ?? message.reviewStatus).toUpperCase()}</span>
+        <span className="ml-auto font-mono text-[11px] text-[var(--dim)]">{(reviewLabel[message.reviewStatus] ?? message.reviewStatus).toUpperCase()}</span>
       </div>
 
-      <div className="mt-3 space-y-3 leading-relaxed">
-        {message.body.split(/\n{2,}/).map((para, i) => <p key={i} className="whitespace-pre-wrap">{para}</p>)}
-      </div>
+      <section aria-label="Answer" className="mt-3">
+        <h4 className="text-xs font-semibold text-[var(--accent-soft)]">Answer</h4>
+        <div className="mt-1.5 space-y-3 leading-relaxed">
+          {message.body.split(/\n{2,}/).map((para, i) => <p key={i} className="whitespace-pre-wrap">{para}</p>)}
+        </div>
+      </section>
 
       {s.requiresProfessionalReview && (
-        <p className="mt-4 rounded-lg border border-[#e8a13a]/60 bg-[#e8a13a]/10 px-4 py-3 text-sm leading-relaxed">
+        <p className="mt-4 rounded-lg border border-[color-mix(in_srgb,var(--amber)_60%,transparent)] bg-[color-mix(in_srgb,var(--amber)_10%,transparent)] px-4 py-3 text-sm leading-relaxed">
           <span className="font-bold">A qualified professional must decide this.</span>{" "}
           {s.reviewReason || "This touches safety-critical design or compliance, where AI guidance isn't certification."}
         </p>
       )}
 
       {(s.disciplineLabel || s.contextUsed?.length) && (
-        <p className="mt-3 font-mono text-[10px] leading-relaxed tracking-wide text-[var(--dim)]">
+        <p className="mt-3 font-mono text-[11px] leading-relaxed tracking-wide text-[var(--dim)]">
           {s.disciplineLabel ? `DISCIPLINE: ${s.disciplineLabel.toUpperCase()}` : ""}
           {s.routedAgent && s.requestedAgent && s.routedAgent !== s.requestedAgent
             ? ` · ROUTED TO ${(AGENT_LIST.find((a) => a.id === s.routedAgent)?.name ?? s.routedAgent).toUpperCase()}`
@@ -555,29 +576,63 @@ export function AgentAnswer({ message, agentName, projectId, refresh, onDesignSt
         </p>
       )}
 
-      <div className="mt-4 grid gap-x-6 gap-y-4 sm:grid-cols-2">
-        <FindingList title="Verified information" items={s.verified} tone="text-emerald-700 dark:text-emerald-300" />
-        <FindingList title="From your project records" items={s.facts} tone="text-emerald-700 dark:text-emerald-300" />
-        <FindingList title="Assumptions" items={s.assumptions} tone="text-[#8a5a06] dark:text-[#e8a13a]" />
-        <FindingList title="Estimates, with the working" items={s.estimates} tone="text-[var(--accent)]" />
-        <FindingList title="Recommendations" items={s.recommendations} tone="text-[var(--accent)]" />
-        <FindingList title="Missing — named exactly" items={s.missing} tone="text-red-700 dark:text-red-300" />
-      </div>
+      {!isPartial && (
+        <div className="mt-4 space-y-4 border-t border-[var(--border)] pt-4">
+          <section aria-label="What is verified">
+            <h4 className="text-xs font-semibold text-[var(--success)]">What is verified</h4>
+            <div className="mt-2 grid gap-x-6 gap-y-3 sm:grid-cols-2">
+              <FindingList title="Verified information" items={s.verified} tone="text-[var(--success)]"
+                empty="Nothing independently verified for this answer." />
+              <FindingList title="From your project records" items={s.facts} tone="text-[var(--success)]"
+                empty="No project record was needed — or none is recorded yet." />
+            </div>
+          </section>
+          <section aria-label="Assumptions">
+            <h4 className="text-xs font-semibold text-[var(--warning-text)]">Assumptions</h4>
+            <div className="mt-2 grid gap-x-6 gap-y-3 sm:grid-cols-2">
+              <FindingList title="Assumed, stated plainly" items={s.assumptions} tone="text-[var(--warning-text)]"
+                empty="No assumptions were needed." />
+              <FindingList title="Estimates, with the working" items={s.estimates} tone="text-[var(--accent-soft)]"
+                empty="No estimates in this answer." />
+            </div>
+          </section>
+          <section aria-label="What to check next">
+            <h4 className="text-xs font-semibold text-[var(--accent-soft)]">What to check next</h4>
+            <div className="mt-2 grid gap-x-6 gap-y-3 sm:grid-cols-2">
+              <FindingList title="Recommendations" items={s.recommendations} tone="text-[var(--accent-soft)]"
+                empty="No recommendation beyond the answer above." />
+              <FindingList title="Missing — named exactly" items={s.missing} tone="text-[var(--danger)]"
+                empty="Nothing material is missing." />
+            </div>
+          </section>
+        </div>
+      )}
+      {isPartial && !partialFailed && (
+        <div className="mt-4 border-t border-[var(--border)] pt-4">
+          <SkeletonRows rows={4} label="Full answer generating — verified facts, assumptions and checks" />
+        </div>
+      )}
+      {isPartial && !partialFailed && (
+        <p className="mt-3 flex items-center gap-2 text-xs text-[var(--dim)]" role="status">
+          <span className="app-live-dot inline-block h-2 w-2 rounded-full bg-[var(--success)]" aria-hidden />
+          The full answer with its findings is generating now and replaces this short answer in place.
+        </p>
+      )}
 
       {s.limitations && (
         <p className="mt-4 text-sm leading-relaxed text-[var(--dim)]">
-          <span className="font-mono text-[10px] font-bold tracking-[0.14em]">LIMITATIONS · </span>
+          <span className="text-xs font-semibold">Limitations ·</span>
           {s.limitations}
         </p>
       )}
       {s.uncertainty && (
         <p className="mt-4 text-sm leading-relaxed text-[var(--dim)]">
-          <span className="font-mono text-[10px] font-bold tracking-[0.14em]">UNCERTAINTY · </span>
+          <span className="text-xs font-semibold">Uncertainty ·</span>
           {s.uncertainty}
         </p>
       )}
       <div className="mt-3">
-        <p className="font-mono text-[10px] font-bold tracking-[0.14em] text-[var(--dim)]">SOURCES CITED</p>
+        <p className="text-xs font-semibold text-[var(--dim)]">SOURCES CITED · ANSWER DATED {message.createdAt.slice(0, 10)}</p>
         {s.sources?.length ? (
           <ul className="mt-1 space-y-1 text-sm text-[var(--dim)]">
             {s.sources.map((x) => <li key={x}>• {x}</li>)}
@@ -592,13 +647,11 @@ export function AgentAnswer({ message, agentName, projectId, refresh, onDesignSt
 
       {!!s.proposedActions?.length && (
         <div className="mt-4 border-t border-[var(--border)] pt-3.5">
-          <p className="font-mono text-[10px] font-bold tracking-[0.14em] text-[var(--dim)]">
-            OPTIONAL NEXT STEPS — ONLY WHEN YOU'RE READY
-          </p>
+          <p className="text-xs font-semibold text-[var(--dim)]">Optional next steps — only when you're ready</p>
           <ul className="mt-2 space-y-1.5">
             {s.proposedActions.map((t) => (
               <li key={t.title} className="flex flex-wrap items-center gap-2.5 rounded-lg border border-[var(--border)] px-3 py-2">
-                <span className="font-mono text-[10px] font-bold text-[var(--accent)]">
+                <span className="font-mono text-[11px] font-bold text-[var(--accent)]">
                   {divisionById(t.division).code} {divisionById(t.division).name.toUpperCase()}
                 </span>
                 <span className="min-w-0 flex-1 text-sm font-medium">{t.title}</span>
@@ -618,7 +671,7 @@ export function AgentAnswer({ message, agentName, projectId, refresh, onDesignSt
                     Create project
                   </button>
                 ) : (
-                  <span className="font-mono text-[10px] text-[var(--dim)]">OPTIONAL NEXT STEP</span>
+                  <span className="font-mono text-[11px] text-[var(--dim)]">Optional next step</span>
                 )}
               </li>
             ))}
@@ -637,13 +690,13 @@ export function AgentAnswer({ message, agentName, projectId, refresh, onDesignSt
             onClick={() => review.mutate(id)}
             className={`min-h-10 rounded-lg px-3.5 text-xs font-bold ${
               message.reviewStatus === id
-                ? "bg-[var(--ink)] text-white dark:bg-[#c19a5b] dark:text-[#221806]"
+                ? "bg-[var(--ink)] text-[var(--text)]"
                 : "border border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]"
             }`}>
             {label}
           </button>
         ))}
-        <span className="ml-auto self-center font-mono text-[10px] text-[var(--dim)]">LOGGED IN THE AUDIT TRAIL</span>
+        <span className="ml-auto self-center font-mono text-[11px] text-[var(--dim)]">Logged in the audit trail</span>
       </div>
     </article>
   );
@@ -655,7 +708,7 @@ function FindingList({ title, items, tone, empty }: {
   if (!items?.length && !empty) return null;
   return (
     <div>
-      <p className={`font-mono text-[10px] font-bold tracking-[0.14em] ${tone}`}>{title.toUpperCase()}</p>
+      <p className={`text-xs font-semibold ${tone}`}>{title.toUpperCase()}</p>
       {items?.length ? (
         <ul className="mt-1.5 space-y-1.5 text-sm leading-relaxed text-[var(--dim)]">
           {items.map((x) => <li key={x}>• {x}</li>)}

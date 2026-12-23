@@ -41,9 +41,9 @@ export function ConnectedTab({ data, invalidate, goTab }: {
     invalidate();
   };
   if (connected.isPending)
-    return <p className="app-panel mt-3 px-5 py-8 text-slate-400" role="status">Reading the connected record…</p>;
+    return <p className="app-panel mt-3 px-5 py-8 text-[var(--dim)]" role="status">Reading the connected record…</p>;
   if (connected.isError || !connected.data)
-    return <p className="app-panel mt-3 px-5 py-8 text-red-300" role="alert">The connected view couldn't load. Reload to try again.</p>;
+    return <p className="app-panel mt-3 px-5 py-8 text-[var(--danger-soft)]" role="alert">The connected view couldn't load. Reload to try again.</p>;
   const c = connected.data;
 
   return (
@@ -52,14 +52,12 @@ export function ConnectedTab({ data, invalidate, goTab }: {
       <div className="app-panel overflow-hidden">
         <div className="relative">
           <ProjectCover project={{ ...p, currentStage: undefined }} className="h-44 sm:h-56" />
-          <div className="absolute inset-x-0 bottom-0 px-4 pb-3 sm:px-5">
-            <p className="font-mono text-[9px] font-bold tracking-[0.24em] text-[#dcb87a]">
-              CONNECTED ECOSYSTEM · ONE RECORD · SEVEN DIVISIONS
-            </p>
+          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/45 to-transparent px-4 pb-3 pt-10 sm:px-5">
+            <p className="text-xs font-semibold text-[var(--bronze-bright)]">Connected ecosystem · one record · seven divisions</p>
             <h2 className="mt-1 max-w-2xl text-2xl font-extrabold leading-tight tracking-tight text-white sm:text-3xl">
               Every feature understands every other feature
             </h2>
-            <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-slate-300">
+            <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-white/85">
 "Change a wall and see architecture, engineering, quantities, cost, construction and documentation answer together — before anything is modified, and never silently."
             </p>
           </div>
@@ -88,14 +86,14 @@ function PerformanceCentre({ c, currency, goTab }: {
 }) {
   const perf = c.performance;
   const bars: { label: string; pct: number | null; note: string; tab: string; color: string }[] = [
-    { label: "Design", pct: perf.designPct, note: "Model, finishes, issued revisions", tab: "studio", color: "#2fb6d9" },
-    { label: "Engineering", pct: perf.engineeringPct, note: "Checks passed of applicable", tab: "engineering", color: "#3ec6b8" },
-    { label: "Budget used", pct: perf.budgetPct, note: perf.budgetPct == null ? "Needs a budget and a BOQ" : "BOQ against budget", tab: "build", color: perf.budgetPct != null && perf.budgetPct > 100 ? "#d64545" : "#dcb87a" },
-    { label: "Programme", pct: perf.programmePct, note: perf.programmePct == null ? "No programme yet" : "Average phase progress", tab: "build", color: "#e8a13a" },
-    { label: "Record completeness", pct: perf.recordPct, note: "Site, model, BOQ, docs, team, revisions, decisions, risks", tab: "record", color: "#8f7fe8" },
+    { label: "Design", pct: perf.designPct, note: "Model, finishes, issued revisions", tab: "studio", color: "var(--accent)" },
+    { label: "Engineering", pct: perf.engineeringPct, note: "Checks passed of applicable", tab: "engineering", color: "var(--success)" },
+    { label: "Budget used", pct: perf.budgetPct, note: perf.budgetPct == null ? "Needs a budget and a BOQ" : "BOQ against budget", tab: "build", color: perf.budgetPct != null && perf.budgetPct > 100 ? "var(--danger)" : "var(--bronze-bright)" },
+    { label: "Programme", pct: perf.programmePct, note: perf.programmePct == null ? "No programme yet" : "Average phase progress", tab: "build", color: "var(--amber)" },
+    { label: "Record completeness", pct: perf.recordPct, note: "Site, model, BOQ, docs, team, revisions, decisions, risks", tab: "record", color: "var(--dim)" },
   ];
   return (
-    <DarkPanel kicker="PROJECT PERFORMANCE CENTRE" title="Schedule, cost, design and construction — one profile"
+    <DarkPanel kicker="Project performance centre" title="Schedule, cost, design and construction — one profile"
       sub="Computed from the shared record, so it can never disagree with the divisions. Missing records lower the profile honestly.">
       <div className="grid gap-4 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
         <ul className="space-y-3">
@@ -111,12 +109,12 @@ function PerformanceCentre({ c, currency, goTab }: {
                 <span className="mt-1 block">
                   <ProgressBar pct={b.pct ?? 0} color={b.color} label={`${b.label} ${b.pct ?? 0} percent`} />
                 </span>
-                <span className="mt-0.5 block text-[11px] text-slate-500">{b.note} →</span>
+                <span className="mt-0.5 block text-[11px] text-[var(--dim)]">{b.note} →</span>
               </button>
             </li>
           ))}
         </ul>
-        <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-white/10 bg-white/10">
+        <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-[var(--border)] bg-[var(--surface-3)]">
           {([
             ["Modelled area", perf.gfa ? `${perf.gfa.toLocaleString()} m²` : "No model"],
             ["Cost per m²", perf.costPerM2 ? compactMoney(currency, perf.costPerM2) : "Not priced"],
@@ -125,9 +123,9 @@ function PerformanceCentre({ c, currency, goTab }: {
             ["Standards on file", String(c.standards.length)],
             ["Submittals awaiting", String(c.submittals.filter((s) => ["submitted", "under_review"].includes(s.status)).length)],
           ] as [string, string][]).map(([k, v]) => (
-            <div key={k} className="bg-[#0c1726] px-3 py-2.5">
-              <dt className="font-mono text-[8.5px] font-bold uppercase tracking-[0.14em] text-slate-500">{k}</dt>
-              <dd className="mt-0.5 truncate text-lg font-bold tracking-tight text-slate-100" title={v}>{v}</dd>
+            <div key={k} className="bg-[var(--surface-2)] px-3 py-2.5">
+              <dt className="text-[11px] font-semibold text-[var(--dim)]">{k}</dt>
+              <dd className="mt-0.5 break-words text-lg font-bold tracking-tight text-[var(--text)]" title={v}>{v}</dd>
             </div>
           ))}
         </dl>
@@ -142,23 +140,23 @@ function DivisionFlow({ c, goTab }: { c: Connected; goTab: (t: string) => void }
   const flow = c.divisionCounts.filter((d) => d.division !== "intelligence");
   const intelligence = c.divisionCounts.find((d) => d.division === "intelligence");
   return (
-    <DarkPanel kicker="SHARED PROJECT DATA · ONE IDENTITY"
+    <DarkPanel kicker="Shared project data · one identity"
       title="Site → Studio → Engineering → Build → Connect → Twin"
       sub="The seven divisions share one project record, one permission model, one revision and approval chain, and one event timeline. Intelligence reads across all of them. A change in one division is flagged in the others — never copied, never silently rewritten.">
       <ol className="flex flex-wrap items-stretch gap-1.5" aria-label="Division flow">
         {flow.map((d, i) => (
           <Fragment key={d.division}>
-            {i > 0 && <li className="flex items-center text-[#2fb6d9]" aria-hidden>→</li>}
+            {i > 0 && <li className="flex items-center text-[var(--accent)]" aria-hidden>→</li>}
             <li className="min-w-[104px] flex-1">
               <button type="button" onClick={() => goTab(d.tab)}
-                className="h-full w-full rounded-md border border-white/10 bg-white/[0.03] px-3 py-2.5 text-left hover:border-[#2fb6d9]/60">
-                <span className="block font-mono text-[9px] font-bold tracking-[0.16em] text-[#7fd4ec]">
+                className="h-full w-full rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3 py-2.5 text-left hover:border-[color-mix(in_srgb,var(--accent)_60%,transparent)]">
+                <span className="block text-xs font-semibold text-[var(--accent-soft)]">
                   {d.label.toUpperCase()}
                 </span>
                 <span className="mt-0.5 block text-lg font-extrabold leading-none">{d.records}</span>
-                <span className="mt-1 block text-[11px] leading-tight text-slate-400">
+                <span className="mt-1 block text-[11px] leading-tight text-[var(--dim)]">
                   {d.records === 1 ? "record" : "records"}
-                  {d.pending > 0 && <span className="font-bold text-[#e8a13a]"> · {d.pending} review{d.pending === 1 ? "" : "s"} pending</span>}
+                  {d.pending > 0 && <span className="font-bold text-[var(--amber)]"> · {d.pending} review{d.pending === 1 ? "" : "s"} pending</span>}
                 </span>
               </button>
             </li>
@@ -167,13 +165,13 @@ function DivisionFlow({ c, goTab }: { c: Connected; goTab: (t: string) => void }
       </ol>
       {intelligence && (
         <button type="button" onClick={() => goTab("intelligence")}
-          className="mt-2 flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-[#c19a5b]/40 bg-[#c19a5b]/[0.07] px-3.5 py-2.5 text-left hover:border-[#dcb87a]">
-          <span className="font-mono text-[9px] font-bold tracking-[0.16em] text-[#dcb87a]">INTELLIGENCE · ACROSS ALL DIVISIONS</span>
-          <span className="text-sm text-slate-300">
+          className="mt-2 flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-[color-mix(in_srgb,var(--bronze)_40%,transparent)] bg-[var(--bronze)]/[0.07] px-3.5 py-2.5 text-left hover:border-[var(--bronze-bright)]">
+          <span className="text-xs font-semibold text-[var(--bronze-bright)]">Intelligence · across all divisions</span>
+          <span className="text-sm text-[var(--dim)]">
             {intelligence.records} change, decision, risk and proposal records
             {intelligence.pending > 0
-              ? <span className="font-bold text-[#e8a13a]"> · {intelligence.pending} downstream reviews pending a named person</span>
-              : <span className="text-emerald-300"> · every division reads the current record</span>}
+              ? <span className="font-bold text-[var(--amber)]"> · {intelligence.pending} downstream reviews pending a named person</span>
+              : <span className="text-[var(--success)]"> · every division reads the current record</span>}
           </span>
         </button>
       )}
@@ -356,12 +354,12 @@ function ChangeImpact({ data, c, refresh, goTab }: {
   });
 
   const stateChip = (state: SimReport["sections"][number]["state"]) =>
-    state === "calculated" ? "bg-emerald-500/14 text-emerald-300"
-    : state === "needs_review" ? "bg-[#e8a13a]/16 text-[#f2c14e]"
-    : "bg-slate-500/16 text-slate-300";
+    state === "calculated" ? "bg-[color-mix(in_srgb,var(--success)_14%,transparent)] text-[var(--success)]"
+    : state === "needs_review" ? "bg-[color-mix(in_srgb,var(--amber)_16%,transparent)] text-[var(--warning-text)]"
+    : "bg-[var(--surface-3)] text-[var(--dim)]";
 
   return (
-    <DarkPanel kicker="BUILDING INTELLIGENCE GRAPH · DESIGN CHANGE IMPACT ENGINE"
+    <DarkPanel kicker="Building intelligence graph · design change impact engine"
       title="Change any component. See everything it touches — before it moves."
       sub="Rooms, walls, doors, windows, slabs, columns, services and materials: the engine calculates geometry from this project's record, prices only from recorded BOQ rates, flags what needs a named specialist, and raises a proposal for approval. Approved budgets, issued drawings and the model itself are never silently modified.">
       <form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
@@ -431,7 +429,7 @@ function ChangeImpact({ data, c, refresh, goTab }: {
       </form>
       <ErrorLine error={error} />
       {elements.length === 0 && rooms.length === 0 && (
-        <p className="mt-3 text-xs leading-relaxed text-slate-500">
+        <p className="mt-3 text-[13px] leading-relaxed text-[var(--dim)]">
           No rooms or elements are recorded yet. Draw the plan in Studio and record walls, doors,
           windows, slabs, columns and services in the BIM Explorer — with geometry, material,
           fire/thermal/acoustic values and unit cost — and the graph traces every change through
@@ -441,14 +439,14 @@ function ChangeImpact({ data, c, refresh, goTab }: {
 
       {report && (
         <div className="mt-4">
-          <div className="flex flex-wrap items-center gap-3 rounded-md border border-[#dcb87a]/40 bg-[#c19a5b]/10 px-4 py-3">
-            <AppIcon name="inspector" className="h-6 w-6 text-[#dcb87a]" />
+          <div className="flex flex-wrap items-center gap-3 rounded-md border border-[color-mix(in_srgb,var(--bronze-bright)_40%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_10%,transparent)] px-4 py-3">
+            <AppIcon name="inspector" className="h-6 w-6 text-[var(--bronze-bright)]" />
             <div className="min-w-0 flex-1">
-              <p className="font-mono text-[9px] font-bold tracking-[0.2em] text-[#dcb87a]">IMPACT REPORT</p>
+              <p className="text-xs font-semibold text-[var(--bronze-bright)]">Impact report</p>
               <p className="text-lg font-bold leading-tight">{report.title}</p>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-[var(--dim)]">
                 {report.costImpact != null
-                  ? <>Priced impact <strong className="text-slate-200">{report.currency} {report.costImpact.toLocaleString("en-US", { maximumFractionDigits: 0 })}</strong> from recorded rates · </>
+                  ? <>Priced impact <strong className="text-[var(--text)]">{report.currency} {report.costImpact.toLocaleString("en-US", { maximumFractionDigits: 0 })}</strong> from recorded rates · </>
                   : "Cost not priceable from recorded rates yet · "}
                 Nothing has been modified.
               </p>
@@ -456,23 +454,23 @@ function ChangeImpact({ data, c, refresh, goTab }: {
           </div>
           <div className="mt-3 grid items-start gap-2.5 lg:grid-cols-2">
             {report.sections.map((s) => (
-              <article key={s.area} className="rounded-md border border-white/10 bg-white/[0.025] px-4 py-3">
+              <article key={s.area} className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-4 py-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-sm font-bold">{s.area}</h4>
-                  <span className={`rounded px-2 py-0.5 font-mono text-[9px] font-bold tracking-wide ${stateChip(s.state)}`}>
+                  <span className={`rounded px-2 py-0.5 font-mono text-[11px] font-bold tracking-wide ${stateChip(s.state)}`}>
                     {s.state === "calculated" ? "CALCULATED" : s.state === "needs_review" ? "SPECIALIST REVIEW" : "NOT RECORDED"}
                   </span>
                 </div>
                 <ul className="mt-2 space-y-1.5">
                   {s.lines.map((line) => (
-                    <li key={line} className="flex gap-2 text-[13px] leading-relaxed text-slate-300">
-                      <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rotate-45 bg-[#2fb6d9]" aria-hidden />
+                    <li key={line} className="flex gap-2 text-[13px] leading-relaxed text-[var(--dim)]">
+                      <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rotate-45 bg-[var(--accent)]" aria-hidden />
                       {line}
                     </li>
                   ))}
                 </ul>
                 <button type="button" onClick={() => goTab(s.division)}
-                  className="mt-2 min-h-8 font-mono text-[10px] font-bold tracking-wide text-[#7fd4ec]">
+                  className="mt-2 min-h-8 font-mono text-[11px] font-bold tracking-wide text-[var(--accent-soft)]">
                   OPEN {DIVISIONS.find((d) => d.id === s.division)?.name.toUpperCase() ?? s.division.toUpperCase()} →
                 </button>
               </article>
@@ -480,12 +478,12 @@ function ChangeImpact({ data, c, refresh, goTab }: {
           </div>
           <ul className="mt-3 space-y-1">
             {report.assumptions.map((a) => (
-              <li key={a} className="text-xs leading-relaxed text-slate-500">Assumption — {a}</li>
+              <li key={a} className="text-[13px] leading-relaxed text-[var(--dim)]">Assumption — {a}</li>
             ))}
           </ul>
           {proposed ? (
-            <p className="mt-4 rounded-md border border-emerald-400/35 bg-emerald-500/10 px-4 py-3 text-sm leading-relaxed" role="status">
-              <strong className="text-emerald-300">Change proposal raised.</strong>{" "}
+            <p className="mt-4 rounded-md border border-[color-mix(in_srgb,var(--success)_35%,transparent)] bg-[color-mix(in_srgb,var(--success)_10%,transparent)] px-4 py-3 text-sm leading-relaxed" role="status">
+              <strong className="text-[var(--success)]">Change proposal raised.</strong>{" "}
               It is in the register below, the approval register, the Decision Register and the
               impact trail — architecture, engineering, quantities, construction, the client and
               the Twin each have a named review waiting. The component itself has not moved.
@@ -521,14 +519,14 @@ function ProposalRegister({ c, currency, refresh }: {
   const proposals = c.changeProposals;
   if (!proposals.length)
     return (
-      <p className="mt-5 border-t border-white/8 pt-4 text-sm leading-relaxed text-slate-400">
+      <p className="mt-5 border-t border-[var(--border)] pt-4 text-sm leading-relaxed text-[var(--dim)]">
         No change proposals yet. Run an impact report above and propose the change — it lands here
         with its report attached, waiting for a named approver.
       </p>
     );
   return (
-    <div className="mt-5 border-t border-white/8 pt-4">
-      <p className="font-mono text-[10px] font-bold tracking-[0.18em] text-[#dcb87a]">
+    <div className="mt-5 border-t border-[var(--border)] pt-4">
+      <p className="text-xs font-semibold text-[var(--bronze-bright)]">
         CHANGE PROPOSAL REGISTER · {proposals.filter((x) => x.status === "pending").length} PENDING
       </p>
       <ul className="mt-3 space-y-2.5">
@@ -568,47 +566,47 @@ function ProposalRow({ proposal, currency, refresh }: {
   try { impactSections = JSON.parse(proposal.impactSummary) as SimReport["sections"]; }
   catch { impactSections = []; }
   const chipCls =
-    proposal.status === "pending" ? "bg-[#e8a13a]/16 text-[#f2c14e]"
-    : proposal.status === "applied" ? "bg-emerald-500/16 text-emerald-300"
-    : proposal.status === "approved" ? "bg-[#2fb6d9]/16 text-[#7fd4ec]"
-    : "bg-slate-500/16 text-slate-300";
+    proposal.status === "pending" ? "bg-[color-mix(in_srgb,var(--amber)_16%,transparent)] text-[var(--warning-text)]"
+    : proposal.status === "applied" ? "bg-[color-mix(in_srgb,var(--success)_16%,transparent)] text-[var(--success)]"
+    : proposal.status === "approved" ? "bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-[var(--accent-soft)]"
+    : "bg-[var(--surface-3)] text-[var(--dim)]";
   return (
-    <li className="rounded-md border border-white/10 bg-white/[0.025] px-4 py-3">
+    <li className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-4 py-3">
       <div className="flex flex-wrap items-start gap-2">
         <div className="min-w-0 flex-1">
           <p className="font-bold leading-snug">{proposal.title}</p>
-          <p className="mt-0.5 font-mono text-[10px] tracking-wide text-slate-500">
+          <p className="mt-0.5 font-mono text-[11px] tracking-wide text-[var(--dim)]">
             {fmtDate(proposal.createdAt.slice(0, 10)).toUpperCase()} · PROPOSED BY {proposal.proposedBy.toUpperCase()}
             {proposal.requestedFrom ? ` · WAITING ON ${proposal.requestedFrom.toUpperCase()}` : ""}
             {proposal.costImpact != null ? ` · ${currency} ${proposal.costImpact.toLocaleString("en-US", { maximumFractionDigits: 0 })}` : ""}
             {proposal.daysImpact != null ? ` · ${proposal.daysImpact} DAYS` : ""}
           </p>
           {proposal.decidedBy && (
-            <p className="mt-1 text-xs text-slate-400">
-              {proposal.status} by <strong className="text-slate-200">{proposal.decidedBy}</strong>
+            <p className="mt-1 text-xs text-[var(--dim)]">
+              {proposal.status} by <strong className="text-[var(--text)]">{proposal.decidedBy}</strong>
               {proposal.decidedAt ? ` · ${fmtDate(proposal.decidedAt.slice(0, 10))}` : ""}
               {proposal.decisionNotes ? ` · “${proposal.decisionNotes}”` : ""}
             </p>
           )}
         </div>
-        <span className={`rounded px-2 py-0.5 font-mono text-[9px] font-bold tracking-wide ${chipCls}`}>
+        <span className={`rounded px-2 py-0.5 font-mono text-[11px] font-bold tracking-wide ${chipCls}`}>
           {proposal.status.toUpperCase()}
         </span>
       </div>
       {impactSections.length > 0 && (
         <>
           <button type="button" onClick={() => setShowImpact(!showImpact)}
-            className="mt-2 min-h-8 font-mono text-[10px] font-bold tracking-wide text-[#7fd4ec]">
-            {showImpact ? "HIDE IMPACT REPORT" : "VIEW IMPACT REPORT"}
+            className="mt-2 min-h-8 font-mono text-[11px] font-bold tracking-wide text-[var(--accent-soft)]">
+            {showImpact ? "Hide impact report" : "View impact report"}
           </button>
           {showImpact && (
             <div className="mt-2 grid items-start gap-2 lg:grid-cols-2">
               {impactSections.map((s) => (
-                <article key={s.area} className="rounded-md bg-[#0b1624]/70 px-3.5 py-2.5">
+                <article key={s.area} className="rounded-md bg-[color-mix(in_srgb,var(--surface)_70%,transparent)] px-3.5 py-2.5">
                   <h5 className="text-[13px] font-bold">{s.area}</h5>
                   <ul className="mt-1 space-y-1">
                     {s.lines.map((line) => (
-                      <li key={line} className="text-xs leading-relaxed text-slate-400">{line}</li>
+                      <li key={line} className="text-[13px] leading-relaxed text-[var(--dim)]">{line}</li>
                     ))}
                   </ul>
                 </article>
@@ -639,7 +637,7 @@ function ProposalRow({ proposal, currency, refresh }: {
                   Approve &amp; apply
                 </button>
                 <button type="button" disabled={decide.isPending} onClick={() => submit("rejected")}
-                  className="min-h-11 rounded-md border border-red-400/40 px-3.5 text-sm font-bold text-red-300">
+                  className="min-h-11 rounded-md border border-[color-mix(in_srgb,var(--danger)_40%,transparent)] px-3.5 text-sm font-bold text-[var(--danger-soft)]">
                   Reject
                 </button>
               </>
@@ -651,7 +649,7 @@ function ProposalRow({ proposal, currency, refresh }: {
           </div>
         </form>
       )}
-      {message && <p className="mt-2 text-sm leading-relaxed text-emerald-300" role="status">{message}</p>}
+      {message && <p className="mt-2 text-sm leading-relaxed text-[var(--success)]" role="status">{message}</p>}
       <ErrorLine error={error} />
     </li>
   );
@@ -661,7 +659,7 @@ function ProposalRow({ proposal, currency, refresh }: {
 function Journey({ c, goTab }: { c: Connected; goTab: (t: string) => void }) {
   const done = c.journey.filter((j) => j.done).length;
   return (
-    <DarkPanel kicker="LIFECYCLE JOURNEY · 18 STEPS"
+    <DarkPanel kicker="Lifecycle journey · 18 steps"
       title={`${done} of 18 steps evidenced on this record`}
 sub="The fourteen lifecycle stages, checked end-to-end in eighteen connected steps from land to Twin. Each step shows its evidence or what is still missing. Tap a step to open where its evidence lives.">
       <ol className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
@@ -669,14 +667,14 @@ sub="The fourteen lifecycle stages, checked end-to-end in eighteen connected ste
           <li key={j.step}>
             <button type="button" onClick={() => goTab(j.tab)}
               className={`flex min-h-[64px] w-full items-start gap-2.5 rounded-md border px-3 py-2.5 text-left ${
-                j.done ? "border-emerald-400/30 bg-emerald-500/[0.06]" : "border-white/10 bg-white/[0.02] hover:border-[#2fb6d9]/50"}`}>
+                j.done ? "border-[color-mix(in_srgb,var(--success)_30%,transparent)] bg-[color-mix(in_srgb,var(--success)_6%,transparent)]" : "border-[var(--border)] bg-[var(--surface-3)] hover:border-[color-mix(in_srgb,var(--accent)_50%,transparent)]"}`}>
               <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded font-mono text-[11px] font-bold ${
-                j.done ? "bg-emerald-400 text-[#052e22]" : "border border-white/18 text-slate-400"}`}>
+                j.done ? "bg-[var(--success)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
                 {j.done ? "✓" : j.step}
               </span>
               <span className="min-w-0">
                 <span className="block text-[13px] font-bold leading-tight">{j.title}</span>
-                <span className="mt-0.5 block text-[11px] leading-snug text-slate-400">{j.evidence}</span>
+                <span className="mt-0.5 block text-[11px] leading-snug text-[var(--dim)]">{j.evidence}</span>
               </span>
             </button>
           </li>
@@ -694,12 +692,12 @@ function RegisterShell({ kicker, title, sub, children, action }: {
   return <DarkPanel kicker={kicker} title={title} sub={sub} action={action}>{children}</DarkPanel>;
 }
 
-const chip = (tone: string) => `rounded px-2 py-0.5 font-mono text-[9px] font-bold tracking-wide ${tone}`;
+const chip = (tone: string) => `rounded px-2 py-0.5 font-mono text-[11px] font-bold tracking-wide ${tone}`;
 
 function Decisions({ c, projectId, refresh }: { c: Connected; projectId: number; refresh: () => void }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Decision | null>(null);
-  const [form, setForm] = useState({ title: "", context: "", decision: "", rationale: "", division: "intelligence", status: "proposed" as Decision["status"], decidedBy: "" });
+  const [form, setForm] = useState({ title: "", context: "", decision: "", rationale: "", division: "intelligence", status: "proposed" as Decision["status"], decidedBy: "", responsiblePerson: "", relatedDocuments: "", consequences: "" });
   const [error, setError] = useState("");
   const save = useMutation({
     mutationFn: () => api.saveDecision({ id: editing?.id ?? null, projectId, ...form }),
@@ -713,21 +711,21 @@ function Decisions({ c, projectId, refresh }: { c: Connected; projectId: number;
   });
   const start = (d: Decision | null) => {
     setEditing(d);
-    setForm(d ? { title: d.title, context: d.context, decision: d.decision, rationale: d.rationale, division: d.division, status: d.status, decidedBy: d.decidedBy }
-      : { title: "", context: "", decision: "", rationale: "", division: "intelligence", status: "proposed", decidedBy: "" });
+    setForm(d ? { title: d.title, context: d.context, decision: d.decision, rationale: d.rationale, division: d.division, status: d.status, decidedBy: d.decidedBy, responsiblePerson: d.responsiblePerson, relatedDocuments: d.relatedDocuments, consequences: d.consequences }
+      : { title: "", context: "", decision: "", rationale: "", division: "intelligence", status: "proposed", decidedBy: "", responsiblePerson: "", relatedDocuments: "", consequences: "" });
     setOpen(true);
   };
   const tone = (s: Decision["status"]) =>
-    s === "approved" ? "bg-emerald-500/14 text-emerald-300"
-    : s === "rejected" ? "bg-red-500/14 text-red-300"
-    : s === "superseded" ? "bg-slate-500/16 text-slate-400"
-    : "bg-[#e8a13a]/16 text-[#f2c14e]";
+    s === "approved" ? "bg-[color-mix(in_srgb,var(--success)_14%,transparent)] text-[var(--success)]"
+    : s === "rejected" ? "bg-[color-mix(in_srgb,var(--danger)_14%,transparent)] text-[var(--danger-soft)]"
+    : s === "superseded" ? "bg-[var(--surface-3)] text-[var(--dim)]"
+    : "bg-[color-mix(in_srgb,var(--amber)_16%,transparent)] text-[var(--warning-text)]";
   return (
-    <RegisterShell kicker="DECISION REGISTER" title="Why choices were made, preserved"
+    <RegisterShell kicker="Decision register" title="Why choices were made, preserved"
       sub="Thousands of decisions shape a building. Each one keeps its context, reasoning and named approver — agents respect approved decisions and flag conflicts."
       action={<button type="button" className={bronzeBtn} onClick={() => start(null)}>Record decision</button>}>
       {open && (
-        <form className="mb-4 grid gap-3 rounded-md border border-white/12 bg-white/[0.025] p-3.5"
+        <form className="mb-4 grid gap-3 rounded-md border border-[var(--border)] bg-[var(--surface-3)] p-3.5"
           onSubmit={(e) => { e.preventDefault(); if (!form.title.trim()) { setError("Give the decision a title."); return; } save.mutate(); }}>
           <DarkField label="Decision title">
             <input {...FIELDS.saveDecision.title} aria-label="Decision title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} className={darkInput} placeholder="e.g. External wall build-up for south-west elevation" />
@@ -759,6 +757,17 @@ function Decisions({ c, projectId, refresh }: { c: Connected; projectId: number;
               <input {...FIELDS.saveDecision.decidedBy} aria-label="Decided by" value={form.decidedBy} onChange={(e) => setForm({ ...form, decidedBy: e.target.value })} className={darkInput} placeholder="Required to approve" />
             </DarkField>
           </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <DarkField label="Person responsible for carrying it out">
+              <input {...FIELDS.saveDecision.responsiblePerson} aria-label="Person responsible" value={form.responsiblePerson} onChange={(e) => setForm({ ...form, responsiblePerson: e.target.value })} className={darkInput} />
+            </DarkField>
+            <DarkField label="Related documents (numbers / titles)">
+              <input {...FIELDS.saveDecision.relatedDocuments} aria-label="Related documents" value={form.relatedDocuments} onChange={(e) => setForm({ ...form, relatedDocuments: e.target.value })} className={darkInput} placeholder="e.g. DOC-0003 structural report V2" />
+            </DarkField>
+          </div>
+          <DarkField label="Consequences — what follows from this decision">
+            <textarea {...FIELDS.saveDecision.consequences} aria-label="Decision consequences" rows={2} value={form.consequences} onChange={(e) => setForm({ ...form, consequences: e.target.value })} className={darkInput} />
+          </DarkField>
           <ErrorLine error={error} />
           <div className="flex gap-2">
             <button type="submit" disabled={save.isPending} className={bronzeBtn}>{save.isPending ? "Saving…" : "Save decision"}</button>
@@ -773,24 +782,27 @@ function Decisions({ c, projectId, refresh }: { c: Connected; projectId: number;
           reasoning. Future you, and every agent, will thank present you.
         </DarkEmpty>
       ) : (
-        <ul className="divide-y divide-white/8">
+        <ul className="divide-y divide-[var(--border)]">
           {c.decisions.map((d) => (
             <li key={d.id} className="py-3">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="min-w-0 flex-1 font-bold leading-snug">{d.title}</p>
                 <span className={chip(tone(d.status))}>{d.status.toUpperCase()}</span>
               </div>
-              {d.decision && <p className="mt-1 text-sm leading-relaxed text-slate-200">{d.decision}</p>}
-              {d.rationale && <p className="mt-1 text-[13px] leading-relaxed text-slate-400"><span className="font-semibold text-slate-300">Why:</span> {d.rationale}</p>}
-              {d.context && <p className="mt-1 text-[13px] leading-relaxed text-slate-500">{d.context}</p>}
-              <p className="mt-1.5 font-mono text-[9.5px] uppercase tracking-wide text-slate-500">
+              {d.decision && <p className="mt-1 text-sm leading-relaxed text-[var(--text)]">{d.decision}</p>}
+              {d.rationale && <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]"><span className="font-semibold text-[var(--dim)]">Why:</span> {d.rationale}</p>}
+              {d.context && <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">{d.context}</p>}
+              {d.consequences && <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]"><span className="font-semibold">Consequences:</span> {d.consequences}</p>}
+              <p className="mt-1.5 text-xs font-semibold text-[var(--dim)]">
                 {DIVISIONS.find((x) => x.id === d.division)?.name ?? d.division}
                 {d.decidedBy ? ` · decided by ${d.decidedBy}` : " · awaiting a named approver"}
+                {d.responsiblePerson ? ` · responsible: ${d.responsiblePerson}` : " · no responsible person recorded"}
+                {d.relatedDocuments ? ` · documents: ${d.relatedDocuments}` : ""}
                 {d.decidedAt ? ` · ${fmtDate(d.decidedAt.slice(0, 10))}` : ""}
               </p>
               <div className="mt-1.5 flex gap-2">
-                <button type="button" className="min-h-8 font-mono text-[10px] font-bold text-[#7fd4ec]" onClick={() => start(d)}>EDIT</button>
-                <button type="button" className="min-h-8 font-mono text-[10px] font-bold text-red-300" onClick={() => remove.mutate(d.id)}>REMOVE</button>
+                <button type="button" className="min-h-8 text-xs font-bold text-[var(--accent-soft)]" onClick={() => start(d)}>Edit</button>
+                <button type="button" className="min-h-8 text-xs font-bold text-[var(--danger-soft)]" onClick={() => remove.mutate(d.id)}>Remove</button>
               </div>
             </li>
           ))}
@@ -805,7 +817,7 @@ function Decisions({ c, projectId, refresh }: { c: Connected; projectId: number;
 function Risks({ c, projectId, refresh }: { c: Connected; projectId: number; refresh: () => void }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Risk | null>(null);
-  const [form, setForm] = useState({ title: "", category: "technical" as Risk["category"], likelihood: 3, impact: 3, owner: "", mitigation: "", division: "intelligence", status: "open" as Risk["status"], reviewDate: "" });
+  const [form, setForm] = useState({ title: "", category: "budget" as Risk["category"], likelihood: 3, impact: 3, owner: "", explanation: "", mitigation: "", division: "intelligence", status: "open" as Risk["status"], reviewDate: "" });
   const [error, setError] = useState("");
   const save = useMutation({
     mutationFn: () => api.saveRisk({ id: editing?.id ?? null, projectId, ...form, reviewDate: form.reviewDate || null }),
@@ -819,31 +831,31 @@ function Risks({ c, projectId, refresh }: { c: Connected; projectId: number; ref
   });
   const start = (r: Risk | null) => {
     setEditing(r);
-    setForm(r ? { title: r.title, category: r.category, likelihood: r.likelihood, impact: r.impact, owner: r.owner, mitigation: r.mitigation, division: r.division, status: r.status, reviewDate: r.reviewDate ?? "" }
-      : { title: "", category: "technical", likelihood: 3, impact: 3, owner: "", mitigation: "", division: "intelligence", status: "open", reviewDate: "" });
+    setForm(r ? { title: r.title, category: r.category, likelihood: r.likelihood, impact: r.impact, owner: r.owner, explanation: r.explanation, mitigation: r.mitigation, division: r.division, status: r.status, reviewDate: r.reviewDate ?? "" }
+      : { title: "", category: "budget", likelihood: 3, impact: 3, owner: "", explanation: "", mitigation: "", division: "intelligence", status: "open", reviewDate: "" });
     setOpen(true);
   };
   const scoreTone = (score: number) =>
-    score >= 15 ? "bg-red-500 text-white" : score >= 8 ? "bg-[#e8a13a] text-[#2a1a02]" : "bg-emerald-500/20 text-emerald-300";
+    score >= 15 ? "bg-red-500 text-white" : score >= 8 ? "bg-[var(--amber)] text-[var(--on-bronze)]" : "bg-[color-mix(in_srgb,var(--success)_20%,transparent)] text-[var(--success)]";
   return (
-    <RegisterShell kicker="PROJECT RISK INTELLIGENCE" title="Technical, financial and schedule risk — owned"
-      sub="Likelihood × impact, a named owner and a mitigation. High open risks surface in the Command Centre, validation and every agent automatically."
+    <RegisterShell kicker="Project risk intelligence" title="Budget, schedule, design, procurement, material, site, quality and compliance risk — owned"
+      sub="Likelihood × impact, a named owner, an explanation and a recommended action. The score is a recorded judgement aid, not a prediction. High open risks surface in the Command Centre, validation and every agent automatically."
       action={<button type="button" className={bronzeBtn} onClick={() => start(null)}>Record risk</button>}>
       {/* 5×5 exposure grid */}
       <div className="mb-4 grid grid-cols-[auto_repeat(5,1fr)] items-center gap-1" role="img"
         aria-label={`Risk exposure grid. ${c.risks.filter((r) => r.status === "open").length} open risks.`}>
-        <span className="font-mono text-[8px] text-slate-500">L\I</span>
-        {[1, 2, 3, 4, 5].map((i) => <span key={i} className="text-center font-mono text-[9px] text-slate-500">{i}</span>)}
+        <span className="font-mono text-[11px] text-[var(--dim)]">L\I</span>
+        {[1, 2, 3, 4, 5].map((i) => <span key={i} className="text-center font-mono text-[11px] text-[var(--dim)]">{i}</span>)}
         {[5, 4, 3, 2, 1].map((l) => (
           <Fragment key={l}>
-            <span key={`l${l}`} className="font-mono text-[9px] text-slate-500">{l}</span>
+            <span key={`l${l}`} className="font-mono text-[11px] text-[var(--dim)]">{l}</span>
             {[1, 2, 3, 4, 5].map((i) => {
               const count = c.risks.filter((r) => r.status === "open" && r.likelihood === l && r.impact === i).length;
               const score = l * i;
               return (
                 <span key={`${l}-${i}`} title={`Likelihood ${l}, impact ${i}: ${count} open`}
                   className={`flex h-7 items-center justify-center rounded font-mono text-[11px] font-bold ${
-                    count ? scoreTone(score) : score >= 15 ? "bg-red-500/10 text-red-300/40" : score >= 8 ? "bg-[#e8a13a]/10 text-[#f2c14e]/40" : "bg-white/[0.04] text-slate-600"}`}>
+                    count ? scoreTone(score) : score >= 15 ? "bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] text-[var(--danger-soft)]/40" : score >= 8 ? "bg-[color-mix(in_srgb,var(--amber)_10%,transparent)] text-[color-mix(in_srgb,var(--warning-text)_40%,transparent)]" : "bg-[var(--surface-3)] text-[var(--dim)]"}`}>
                   {count || "·"}
                 </span>
               );
@@ -852,7 +864,7 @@ function Risks({ c, projectId, refresh }: { c: Connected; projectId: number; ref
         ))}
       </div>
       {open && (
-        <form className="mb-4 grid gap-3 rounded-md border border-white/12 bg-white/[0.025] p-3.5"
+        <form className="mb-4 grid gap-3 rounded-md border border-[var(--border)] bg-[var(--surface-3)] p-3.5"
           onSubmit={(e) => { e.preventDefault(); if (!form.title.trim()) { setError("Name the risk."); return; } save.mutate(); }}>
           <DarkField label="Risk">
             <input {...FIELDS.saveRisk.title} aria-label="Risk title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} className={darkInput} placeholder="e.g. Roofing delivery slips into the rains" />
@@ -860,7 +872,7 @@ function Risks({ c, projectId, refresh }: { c: Connected; projectId: number; ref
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <DarkField label="Category">
               <select aria-label="Risk category" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value as Risk["category"] })} className={darkInput}>
-                {["technical", "financial", "schedule", "compliance", "operational"].map((x) => <option key={x} value={x}>{x[0]!.toUpperCase() + x.slice(1)}</option>)}
+                {["budget", "schedule", "design", "procurement", "material", "site", "quality", "compliance", "technical", "financial", "operational"].map((x) => <option key={x} value={x}>{x[0]!.toUpperCase() + x.slice(1)}</option>)}
               </select>
             </DarkField>
             <DarkField label="Likelihood 1–5">
@@ -883,9 +895,16 @@ function Risks({ c, projectId, refresh }: { c: Connected; projectId: number; ref
               <input {...FIELDS.saveRisk.reviewDate} aria-label="Risk review date" type="date" value={form.reviewDate} onChange={(e) => setForm({ ...form, reviewDate: e.target.value })} className={darkInput} />
             </DarkField>
           </div>
-          <DarkField label="Mitigation">
-            <textarea {...FIELDS.saveRisk.mitigation} aria-label="Risk mitigation" rows={2} value={form.mitigation} onChange={(e) => setForm({ ...form, mitigation: e.target.value })} className={darkInput} />
+          <DarkField label="Explanation — why this risk exists and what drives the score">
+            <textarea {...FIELDS.saveRisk.explanation} aria-label="Risk explanation" rows={2} value={form.explanation} onChange={(e) => setForm({ ...form, explanation: e.target.value })} className={darkInput} />
           </DarkField>
+          <DarkField label="Recommended action">
+            <textarea {...FIELDS.saveRisk.mitigation} aria-label="Risk recommended action" rows={2} value={form.mitigation} onChange={(e) => setForm({ ...form, mitigation: e.target.value })} className={darkInput} />
+          </DarkField>
+          <p className="text-[11px] leading-relaxed text-[var(--dim)]">
+            Score basis: likelihood {form.likelihood}/5 × impact {form.impact}/5 = {form.likelihood * form.impact}.
+            A recorded judgement aid — not a prediction, probability or certified assessment.
+          </p>
           <ErrorLine error={error} />
           <div className="flex gap-2">
             <button type="submit" disabled={save.isPending} className={bronzeBtn}>{save.isPending ? "Saving…" : "Save risk"}</button>
@@ -896,27 +915,35 @@ function Risks({ c, projectId, refresh }: { c: Connected; projectId: number; ref
       {!open && <ErrorLine error={error} />}
       {c.risks.length === 0 ? (
         <DarkEmpty title="No risks recorded">
-          Every real project has them. Recording the first three — technical, financial, schedule —
-          with owners is what turns worry into management.
+          Every real project has them. Recording the first three — budget, schedule, material —
+          with owners and explanations is what turns worry into management.
         </DarkEmpty>
       ) : (
-        <ul className="divide-y divide-white/8">
+        <ul className="divide-y divide-[var(--border)]">
           {c.risks.map((r) => (
             <li key={r.id} className="flex gap-3 py-3">
               <span className={`flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded font-mono ${scoreTone(r.score)}`}>
                 <span className="text-sm font-extrabold leading-none">{r.score}</span>
-                <span className="text-[8px] font-bold">{r.likelihood}×{r.impact}</span>
+                <span className="text-[11px] font-bold">{r.likelihood}×{r.impact}</span>
               </span>
               <div className="min-w-0 flex-1">
                 <p className="font-bold leading-snug">{r.title}</p>
-                {r.mitigation && <p className="mt-0.5 text-[13px] leading-relaxed text-slate-400">{r.mitigation}</p>}
-                <p className="mt-1 font-mono text-[9.5px] uppercase tracking-wide text-slate-500">
+                {r.explanation && <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--dim)]"><span className="font-semibold">Why:</span> {r.explanation}</p>}
+                {r.mitigation && <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--dim)]"><span className="font-semibold">Recommended action:</span> {r.mitigation}</p>}
+                <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
                   {r.category} · {r.status} · {r.owner ? `owner ${r.owner}` : "NO OWNER"}
                   {r.reviewDate ? ` · review ${fmtDate(r.reviewDate)}` : ""}
                 </p>
+                <details className="mt-1.5">
+                  <summary className="min-h-8 cursor-pointer font-mono text-[11px] font-bold text-[var(--accent-soft)]">Score basis & limitations</summary>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-5 text-[12px] leading-relaxed text-[var(--dim)]">
+                    {r.scoreFactors.map((f) => <li key={f}>{f}</li>)}
+                  </ul>
+                  <p className="mt-1 text-[12px] leading-relaxed text-[var(--dim)]">{r.scoreLimitation}</p>
+                </details>
                 <div className="mt-1 flex gap-2">
-                  <button type="button" className="min-h-8 font-mono text-[10px] font-bold text-[#7fd4ec]" onClick={() => start(r)}>EDIT</button>
-                  <button type="button" className="min-h-8 font-mono text-[10px] font-bold text-red-300" onClick={() => remove.mutate(r.id)}>REMOVE</button>
+                  <button type="button" className="min-h-8 text-xs font-bold text-[var(--accent-soft)]" onClick={() => start(r)}>Edit</button>
+                  <button type="button" className="min-h-8 text-xs font-bold text-[var(--danger-soft)]" onClick={() => remove.mutate(r.id)}>Remove</button>
                 </div>
               </div>
             </li>
@@ -964,30 +991,30 @@ function JurisdictionAndStandards({ data, c, refresh }: {
     setOpen(true);
   };
   const tone = (s: Standard["status"]) =>
-    s === "verified" ? "bg-emerald-500/14 text-emerald-300"
-    : s === "superseded" ? "bg-slate-500/16 text-slate-400"
-    : "bg-[#e8a13a]/16 text-[#f2c14e]";
+    s === "verified" ? "bg-[color-mix(in_srgb,var(--success)_14%,transparent)] text-[var(--success)]"
+    : s === "superseded" ? "bg-[var(--surface-3)] text-[var(--dim)]"
+    : "bg-[color-mix(in_srgb,var(--amber)_16%,transparent)] text-[var(--warning-text)]";
   const matching = c.standards.filter((s) => s.matchesProject);
   return (
-    <DarkPanel kicker="GLOBAL BUILT ENVIRONMENT INTELLIGENCE"
+    <DarkPanel kicker="Global built environment intelligence"
       title={`${p.jurisdiction ? `${p.jurisdiction}, ` : ""}${p.country || "Country not recorded"} — ${p.currency} · ${p.unitSystem}`}
       sub="Each project reasons with its own country/jurisdiction context — for example Lagos with Nigerian context or Berlin with German, never borrowed blindly. Standards enter the library only from a named, dated source you record — ARCHSPHERE shows which version was used and where uncertainty remains, and never claims compliance because an agent said so."
       action={<button type="button" className={bronzeBtn} onClick={() => start(null)}>Record a standard</button>}>
-      <dl className="mb-4 grid grid-cols-2 gap-px overflow-hidden rounded-md border border-white/10 bg-white/10 lg:grid-cols-4">
+      <dl className="mb-4 grid grid-cols-2 gap-px overflow-hidden rounded-md border border-[var(--border)] bg-[var(--surface-3)] lg:grid-cols-4">
         {([
           ["Country", p.country || "Not recorded"],
           ["Jurisdiction", p.jurisdiction || "Not recorded — add in Edit details"],
           ["Currency & units", `${p.currency} · ${p.unitSystem}`],
           ["Standards for this country", `${matching.length} on file · ${matching.filter((s) => s.status === "verified").length} verified`],
         ] as [string, string][]).map(([k, v]) => (
-          <div key={k} className="bg-[#0c1726] px-3 py-2.5">
-            <dt className="font-mono text-[8.5px] font-bold uppercase tracking-[0.14em] text-slate-500">{k}</dt>
-            <dd className="mt-0.5 text-sm font-bold leading-snug text-slate-100">{v}</dd>
+          <div key={k} className="bg-[var(--surface-2)] px-3 py-2.5">
+            <dt className="text-[11px] font-semibold text-[var(--dim)]">{k}</dt>
+            <dd className="mt-0.5 text-sm font-bold leading-snug text-[var(--text)]">{v}</dd>
           </div>
         ))}
       </dl>
       {open && (
-        <form className="mb-4 grid gap-3 rounded-md border border-white/12 bg-white/[0.025] p-3.5"
+        <form className="mb-4 grid gap-3 rounded-md border border-[var(--border)] bg-[var(--surface-3)] p-3.5"
           onSubmit={(e) => { e.preventDefault(); if (!form.title.trim() || !form.country.trim()) { setError("A standard needs a title and a country."); return; } save.mutate(); }}>
           <div className="grid gap-2 sm:grid-cols-2">
             <DarkField label="Title">
@@ -1040,30 +1067,28 @@ function JurisdictionAndStandards({ data, c, refresh }: {
           official publication and every project in that jurisdiction inherits it.
         </DarkEmpty>
       ) : (
-        <ul className="divide-y divide-white/8">
+        <ul className="divide-y divide-[var(--border)]">
           {c.standards.map((s) => (
             <li key={s.id} className="py-3">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="min-w-0 flex-1 font-bold leading-snug">{s.title}</p>
-                {s.matchesProject && <span className={chip("bg-[#2fb6d9]/16 text-[#7fd4ec]")}>THIS PROJECT</span>}
+                {s.matchesProject && <span className={chip("bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-[var(--accent-soft)]")}>This project</span>}
                 <span className={chip(tone(s.status))}>{s.status.replace("_", " ").toUpperCase()}</span>
               </div>
-              <p className="mt-1 font-mono text-[10px] uppercase tracking-wide text-slate-500">
+              <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
                 {[s.country, s.jurisdiction, s.reference, s.version ? `version ${s.version}` : ""].filter(Boolean).join(" · ")}
               </p>
-              <p className="mt-1 text-[13px] leading-relaxed text-slate-400">
+              <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
                 Source: {s.source || "not recorded"}{s.sourceDate ? ` · ${fmtDate(s.sourceDate)}` : " · no date"}
                 {s.notes ? ` — ${s.notes}` : ""}
               </p>
               <div className="mt-1.5 flex flex-wrap gap-3">
                 {s.sourceUrl && (
                   <a href={s.sourceUrl} target="_blank" rel="noreferrer"
-                    className="flex min-h-8 items-center font-mono text-[10px] font-bold text-[#7fd4ec]">
-                    OPEN SOURCE ↗
-                  </a>
+                    className="flex min-h-8 items-center font-mono text-[11px] font-bold text-[var(--accent-soft)]">Open source ↗</a>
                 )}
-                <button type="button" className="min-h-8 font-mono text-[10px] font-bold text-[#7fd4ec]" onClick={() => start(s)}>EDIT</button>
-                <button type="button" className="min-h-8 font-mono text-[10px] font-bold text-red-300" onClick={() => remove.mutate(s.id)}>REMOVE</button>
+                <button type="button" className="min-h-8 text-xs font-bold text-[var(--accent-soft)]" onClick={() => start(s)}>Edit</button>
+                <button type="button" className="min-h-8 text-xs font-bold text-[var(--danger-soft)]" onClick={() => remove.mutate(s.id)}>Remove</button>
               </div>
             </li>
           ))}
@@ -1105,16 +1130,16 @@ function Submittals({ c, projectId, refresh }: { c: Connected; projectId: number
     setOpen(true);
   };
   const tone = (s: Submittal["status"]) =>
-    s === "approved" ? "bg-emerald-500/14 text-emerald-300"
-    : s === "rejected" || s === "resubmit" ? "bg-red-500/14 text-red-300"
-    : s === "draft" ? "bg-slate-500/16 text-slate-400"
-    : "bg-[#e8a13a]/16 text-[#f2c14e]";
+    s === "approved" ? "bg-[color-mix(in_srgb,var(--success)_14%,transparent)] text-[var(--success)]"
+    : s === "rejected" || s === "resubmit" ? "bg-[color-mix(in_srgb,var(--danger)_14%,transparent)] text-[var(--danger-soft)]"
+    : s === "draft" ? "bg-[var(--surface-3)] text-[var(--dim)]"
+    : "bg-[color-mix(in_srgb,var(--amber)_16%,transparent)] text-[var(--warning-text)]";
   return (
-    <DarkPanel kicker="CENTRAL DOCUMENT & SUBMITTAL CONTROL" title="Submittals — materials and shop drawings"
+    <DarkPanel kicker="Central document & submittal control" title="Submittals — materials and shop drawings"
       sub="Nothing is ordered or built from an unapproved submittal. Awaiting reviews appear in Upcoming Actions with their reviewer and due date."
       action={<button type="button" className={bronzeBtn} onClick={() => start(null)}>New submittal</button>}>
       {open && (
-        <form className="mb-4 grid gap-3 rounded-md border border-white/12 bg-white/[0.025] p-3.5"
+        <form className="mb-4 grid gap-3 rounded-md border border-[var(--border)] bg-[var(--surface-3)] p-3.5"
           onSubmit={(e) => { e.preventDefault(); if (!form.title.trim()) { setError("Name the submittal."); return; } save.mutate(); }}>
           <div className="grid gap-2 sm:grid-cols-2">
             <DarkField label="Submittal">
@@ -1157,21 +1182,21 @@ function Submittals({ c, projectId, refresh }: { c: Connected; projectId: number
           and a named reviewer — before procurement commits money to them.
         </DarkEmpty>
       ) : (
-        <ul className="divide-y divide-white/8">
+        <ul className="divide-y divide-[var(--border)]">
           {c.submittals.map((s) => (
             <li key={s.id} className="py-3">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="min-w-0 flex-1 font-bold leading-snug">{s.title}</p>
                 <span className={chip(tone(s.status))}>{s.status.replace("_", " ").toUpperCase()}</span>
               </div>
-              <p className="mt-1 font-mono text-[10px] uppercase tracking-wide text-slate-500">
+              <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
                 {[s.specSection, s.submittedBy ? `from ${s.submittedBy}` : "", s.reviewer ? `reviewer ${s.reviewer}` : "no reviewer",
                   s.dueDate ? `due ${fmtDate(s.dueDate)}` : ""].filter(Boolean).join(" · ")}
               </p>
-              {s.notes && <p className="mt-1 text-[13px] leading-relaxed text-slate-400">{s.notes}</p>}
+              {s.notes && <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">{s.notes}</p>}
               <div className="mt-1 flex gap-2">
-                <button type="button" className="min-h-8 font-mono text-[10px] font-bold text-[#7fd4ec]" onClick={() => start(s)}>EDIT</button>
-                <button type="button" className="min-h-8 font-mono text-[10px] font-bold text-red-300" onClick={() => remove.mutate(s.id)}>REMOVE</button>
+                <button type="button" className="min-h-8 text-xs font-bold text-[var(--accent-soft)]" onClick={() => start(s)}>Edit</button>
+                <button type="button" className="min-h-8 text-xs font-bold text-[var(--danger-soft)]" onClick={() => remove.mutate(s.id)}>Remove</button>
               </div>
             </li>
           ))}
@@ -1203,12 +1228,12 @@ function Timeline({ c, goTab }: { c: Connected; goTab: (t: string) => void }) {
       .join(" ").toLowerCase().includes(q)));
   const visible = filtered.slice(0, shown);
   const approvalChip = (status: string) =>
-    status === "approved" || status === "applied" ? "bg-emerald-500/16 text-emerald-300"
-    : status === "pending" ? "bg-[#e8a13a]/16 text-[#f2c14e]"
-    : status === "rejected" ? "bg-red-500/16 text-red-300"
-    : "bg-slate-500/16 text-slate-300";
+    status === "approved" || status === "applied" ? "bg-[color-mix(in_srgb,var(--success)_16%,transparent)] text-[var(--success)]"
+    : status === "pending" ? "bg-[color-mix(in_srgb,var(--amber)_16%,transparent)] text-[var(--warning-text)]"
+    : status === "rejected" ? "bg-[color-mix(in_srgb,var(--danger)_16%,transparent)] text-[var(--danger-soft)]"
+    : "bg-[var(--surface-3)] text-[var(--dim)]";
   return (
-    <DarkPanel kicker="PROJECT INTELLIGENCE TIMELINE"
+    <DarkPanel kicker="Project intelligence timeline"
       title="The project's history — who did what, when, and what it replaced"
       sub="Project creation, design changes, document uploads and revisions, AI reports, engineering reviews, approvals, budget changes, procurement, construction progress, inspections and handover — one ordered record from the shared project data.">
       <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_180px_180px]">
@@ -1226,7 +1251,7 @@ function Timeline({ c, goTab }: { c: Connected; goTab: (t: string) => void }) {
           {kinds.map((k) => <option key={k} value={k}>{k}</option>)}
         </select>
       </div>
-      <p className="mt-2 font-mono text-[10px] tracking-wide text-slate-500">
+      <p className="mt-2 font-mono text-[11px] tracking-wide text-[var(--dim)]">
         SHOWING {visible.length} OF {filtered.length} ENTRIES{c.timeline.length >= 160 ? " · LATEST 160 EVENTS LOADED" : ""}
       </p>
       {filtered.length === 0 ? (
@@ -1239,45 +1264,43 @@ function Timeline({ c, goTab }: { c: Connected; goTab: (t: string) => void }) {
           {visible.map((t, i) => (
             <li key={`${t.date}-${t.kind}-${i}`} className="relative flex gap-3.5 pb-4 last:pb-0">
               <span className="relative flex w-5 shrink-0 justify-center" aria-hidden>
-                <span className="mt-1.5 h-2.5 w-2.5 rotate-45 bg-[#dcb87a]" />
-                {i < visible.length - 1 && <span className="absolute bottom-[-4px] top-5 w-px bg-white/12" />}
+                <span className="mt-1.5 h-2.5 w-2.5 rotate-45 bg-[var(--bronze-bright)]" />
+                {i < visible.length - 1 && <span className="absolute bottom-[-4px] top-5 w-px bg-[var(--surface-3)]" />}
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <p className="text-sm font-bold leading-snug">{t.title}</p>
-                  <span className="rounded bg-white/7 px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wide text-slate-400">
+                  <span className="rounded bg-[var(--surface-3)] px-1.5 py-0.5 font-mono text-[11px] font-bold tracking-wide text-[var(--dim)]">
                     {t.division.toUpperCase()}
                   </span>
                   {t.approvalStatus && (
-                    <span className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wide ${approvalChip(t.approvalStatus)}`}>
+                    <span className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-bold tracking-wide ${approvalChip(t.approvalStatus)}`}>
                       {t.approvalStatus.toUpperCase()}
                     </span>
                   )}
                 </div>
-                <p className="font-mono text-[10px] tracking-wide text-slate-500">
+                <p className="font-mono text-[11px] tracking-wide text-[var(--dim)]">
                   {fmtDate(t.date.slice(0, 10)).toUpperCase()} · {t.kind.toUpperCase()} · {t.actor.toUpperCase()}
                   {t.entity ? ` · ${t.entity.toUpperCase()}` : ""}
                 </p>
-                {t.detail && <p className="mt-0.5 text-[13px] leading-relaxed text-slate-400">{t.detail}</p>}
+                {t.detail && <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--dim)]">{t.detail}</p>}
                 {(t.previousValue || t.newValue) && (
                   <p className="mt-1 flex flex-wrap items-center gap-2 text-[13px]">
                     {t.previousValue && (
-                      <span className="rounded bg-red-500/10 px-2 py-0.5 text-red-200 line-through decoration-red-300/50">
+                      <span className="rounded bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] px-2 py-0.5 text-[var(--danger-soft)] line-through decoration-red-300/50">
                         {t.previousValue}
                       </span>
                     )}
-                    {t.previousValue && t.newValue && <span className="text-[#2fb6d9]" aria-hidden>→</span>}
+                    {t.previousValue && t.newValue && <span className="text-[var(--accent)]" aria-hidden>→</span>}
                     {t.newValue && (
-                      <span className="rounded bg-emerald-500/10 px-2 py-0.5 font-semibold text-emerald-200">
+                      <span className="rounded bg-[color-mix(in_srgb,var(--success)_10%,transparent)] px-2 py-0.5 font-semibold text-[var(--success)]">
                         {t.newValue}
                       </span>
                     )}
                   </p>
                 )}
                 <button type="button" onClick={() => goTab(t.tab)}
-                  className="mt-1 min-h-7 font-mono text-[10px] font-bold tracking-wide text-[#7fd4ec]">
-                  OPEN →
-                </button>
+                  className="mt-1 min-h-7 font-mono text-[11px] font-bold tracking-wide text-[var(--accent-soft)]">Open →</button>
               </div>
             </li>
           ))}

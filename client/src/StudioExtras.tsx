@@ -6,7 +6,7 @@ import { gfaOf, siteMetrics, type Detail, type Room } from "./analysis";
 import { ErrorLine, errMsg, FIELDS } from "./ui";
 import {
   DarkEmpty, DarkField, DarkPanel, MeterBar, Model3D, bronzeBtn, darkBtn, darkInput,
-  downloadFile, slugName, useToolsInvalidate,
+  downloadFile, slugName, useTools, useToolsInvalidate,
 } from "./tools";
 
 /**
@@ -62,18 +62,18 @@ export function ProgramSpreadsheet({ data, invalidate }: { data: Detail; invalid
     const mine = rooms.filter((r) => r.kind === kind);
     return { kind, count: mine.length, area: mine.reduce((s, r) => s + r.width * r.length, 0) };
   }).sort((a, b) => b.area - a.area);
-  const cell = "w-full min-w-16 rounded-md border border-transparent bg-transparent px-1.5 py-1.5 text-sm text-slate-100 outline-none focus:border-[#c19a5b] focus:bg-[#1c232e]";
+  const cell = "w-full min-w-16 rounded-md border border-transparent bg-transparent px-1.5 py-1.5 text-sm text-[var(--text)] outline-none focus:border-[var(--bronze)] focus:bg-[var(--surface-3)]";
 
   return (
-    <DarkPanel kicker="PROGRAM · THE SPREADSHEET IS THE MODEL"
+    <DarkPanel kicker="Program · the spreadsheet is the model"
       title="Program spreadsheet"
       sub="Snaptrude's best idea, kept honest: there aren't two documents to reconcile. Type a new width here and the plan, the areas, the materials and the BOQ quantities have already moved — because this table is the rooms themselves."
       action={(
         <div className="text-right">
-          <p className="font-mono text-[10px] tracking-[0.16em] text-slate-400">GROSS FLOOR AREA</p>
-          <p className="text-2xl font-bold text-[#7fd4ec]">{gfa.toFixed(1)} m²</p>
+          <p className="text-xs font-semibold text-[var(--dim)]">Gross floor area</p>
+          <p className="text-2xl font-bold text-[var(--accent-soft)]">{gfa.toFixed(1)} m²</p>
           {targetN > 0 && (
-            <p className={`font-mono text-xs ${gfa > targetN ? "text-red-300" : "text-emerald-300"}`}>
+            <p className={`font-mono text-xs ${gfa > targetN ? "text-[var(--danger-soft)]" : "text-[var(--success)]"}`}>
               {gfa > targetN ? `${(gfa - targetN).toFixed(0)} m² OVER BRIEF` : `${(targetN - gfa).toFixed(0)} m² INSIDE BRIEF`}
             </p>
           )}
@@ -91,15 +91,15 @@ export function ProgramSpreadsheet({ data, invalidate }: { data: Detail; invalid
               <input inputMode="decimal" value={target} onChange={(e) => setTarget(e.target.value)}
                 placeholder="320" className={darkInput} />
             </DarkField>
-            <p className="pb-2 text-xs leading-relaxed text-slate-500">
+            <p className="pb-2 text-[13px] leading-relaxed text-[var(--dim)]">
               Edits save when you leave the cell. Totals react while you type.
             </p>
           </div>
           <ErrorLine error={error} />
-          <div className="max-h-[28rem] overflow-auto rounded-lg border border-white/10">
+          <div className="max-h-[28rem] overflow-auto rounded-lg border border-[var(--border)]">
             <table className="w-full min-w-[760px] border-collapse text-sm">
-              <thead className="sticky top-0 bg-[#1c232e]">
-                <tr className="text-left font-mono text-[10px] uppercase tracking-[0.12em] text-slate-400">
+              <thead className="sticky top-0 bg-[var(--surface-3)]">
+                <tr className="text-left text-xs font-semibold text-[var(--dim)]">
                   <th className="px-2.5 py-2">Room</th><th className="px-2 py-2">Type</th>
                   <th className="px-2 py-2">Floor</th><th className="px-2 py-2">W (m)</th>
                   <th className="px-2 py-2">L (m)</th><th className="px-2 py-2 text-right">Area</th>
@@ -111,7 +111,7 @@ export function ProgramSpreadsheet({ data, invalidate }: { data: Detail; invalid
                 {rooms.map((r) => {
                   const count = rooms.filter((x) => x.kind === r.kind).length;
                   return (
-                    <tr key={r.id} className={`border-t border-white/6 ${drafts[r.id] ? "bg-[#c19a5b]/8" : ""}`}>
+                    <tr key={r.id} className={`border-t border-[var(--border)] ${drafts[r.id] ? "bg-[color-mix(in_srgb,var(--bronze)_8%,transparent)]" : ""}`}>
                       <td className="px-1.5 py-1">
                         <span className="flex items-center gap-1.5">
                           <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: roomColor(r.kind) }} aria-hidden />
@@ -139,19 +139,19 @@ export function ProgramSpreadsheet({ data, invalidate }: { data: Detail; invalid
                         <input {...FIELDS.updateRoom.length} aria-label={`Length of ${r.name} in metres`} inputMode="decimal" value={r.length} className={`${cell} w-20 font-mono`}
                           onChange={(e) => patch(r, { length: Number(e.target.value) || 0 })} onBlur={() => commit(r)} />
                       </td>
-                      <td className="px-2 py-1 text-right font-mono text-[13px] font-bold text-[#aee6f5]">
+                      <td className="px-2 py-1 text-right font-mono text-[13px] font-bold text-[var(--accent-soft)]">
                         {(r.width * r.length).toFixed(1)} m²
                       </td>
-                      <td className="px-2 py-1 text-right font-mono text-xs text-slate-400">
+                      <td className="px-2 py-1 text-right font-mono text-xs text-[var(--dim)]">
                         {gfa ? `${((r.width * r.length / gfa) * 100).toFixed(0)}%` : "—"}
                       </td>
                       <td className="px-2 py-1">
                         <span className="inline-flex items-center gap-1">
                           <button type="button" aria-label={`Remove ${r.name}`} onClick={() => remove.mutate(r.id)}
-                            className="min-h-8 w-8 rounded-md border border-white/15 text-slate-300">−</button>
+                            className="min-h-8 w-8 rounded-md border border-[var(--border)] text-[var(--dim)]">−</button>
                           <span className="w-7 text-center font-mono text-[13px]">{count}</span>
                           <button type="button" aria-label={`Add another ${r.kind}`} onClick={() => duplicate.mutate(r)}
-                            className="min-h-8 w-8 rounded-md border border-white/15 text-slate-300">+</button>
+                            className="min-h-8 w-8 rounded-md border border-[var(--border)] text-[var(--dim)]">+</button>
                         </span>
                       </td>
                       <td className="px-1 py-1">
@@ -163,10 +163,10 @@ export function ProgramSpreadsheet({ data, invalidate }: { data: Detail; invalid
                 })}
               </tbody>
               <tfoot>
-                <tr className="border-t-2 border-[#c19a5b]/60 bg-[#141e2c] font-bold">
+                <tr className="border-t-2 border-[color-mix(in_srgb,var(--bronze)_60%,transparent)] bg-[var(--surface-3)] font-bold">
                   <td className="px-2.5 py-2.5" colSpan={5}>{rooms.length} rooms · {[...new Set(rooms.map((r) => r.floor))].length} floors</td>
-                  <td className="px-2 py-2.5 text-right font-mono text-[#7fd4ec]">{gfa.toFixed(1)} m²</td>
-                  <td colSpan={3} className="px-2 py-2.5 text-right font-mono text-xs text-slate-400">
+                  <td className="px-2 py-2.5 text-right font-mono text-[var(--accent-soft)]">{gfa.toFixed(1)} m²</td>
+                  <td colSpan={3} className="px-2 py-2.5 text-right font-mono text-xs text-[var(--dim)]">
                     {data.site?.buildCostPerM2 ? `≈ ${money(p.currency, gfa * data.site.buildCostPerM2)} AT YOUR BUILD RATE` : ""}
                   </td>
                 </tr>
@@ -175,9 +175,9 @@ export function ProgramSpreadsheet({ data, invalidate }: { data: Detail; invalid
           </div>
           <ul className="mt-3 flex flex-wrap gap-1.5">
             {byKind.map((k) => (
-              <li key={k.kind} className="rounded-full border border-white/12 px-3 py-1.5 text-xs text-slate-300">
+              <li key={k.kind} className="rounded-full border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--dim)]">
                 <span className="mr-1.5 inline-block h-2 w-2 rounded-sm align-middle" style={{ background: roomColor(k.kind) }} aria-hidden />
-                {k.kind} <span className="font-mono text-slate-500">×{k.count} · {k.area.toFixed(0)} m² · {gfa ? ((k.area / gfa) * 100).toFixed(0) : 0}%</span>
+                {k.kind} <span className="font-mono text-[var(--dim)]">×{k.count} · {k.area.toFixed(0)} m² · {gfa ? ((k.area / gfa) * 100).toFixed(0) : 0}%</span>
               </li>
             ))}
           </ul>
@@ -311,7 +311,11 @@ export function generateOptions(
   }).sort((a, b) => b.scores.total - a.scores.total);
 }
 
-export function dxfOf(name: string, rooms: { floor: number; name: string; kind: string; width: number; length: number; x: number; y: number }[]) {
+export function dxfOf(
+  name: string,
+  rooms: { floor: number; name: string; kind: string; width: number; length: number; x: number; y: number }[],
+  elements: { level: number; name: string; elementType: string; xM: number | null; yM: number | null; widthM: number | null; depthM: number | null }[] = [],
+) {
   const lines: string[] = ["0", "SECTION", "2", "HEADER", "9", "$INSUNITS", "70", "6", "0", "ENDSEC",
     "0", "SECTION", "2", "ENTITIES"];
   const line = (layer: string, x1: number, y1: number, x2: number, y2: number) =>
@@ -331,6 +335,17 @@ export function dxfOf(name: string, rooms: { floor: number; name: string; kind: 
         "20", (y - r.length / 2).toFixed(3), "30", "0", "40", "0.35", "1",
         `${r.name} ${(r.width * r.length).toFixed(1)}m2`, "72", "1");
     }
+    for (const e of elements.filter((x) => x.level === f && x.xM != null && x.yM != null)) {
+      const layer = `ELEMENTS-${e.elementType.toUpperCase().replace(/[^\w]+/g, "-")}`;
+      const ex = e.xM! + offset, ey = -e.yM!;
+      const ew = e.widthM ?? 0.6, ed = e.depthM ?? 0.6;
+      line(layer, ex, ey, ex + ew, ey);
+      line(layer, ex + ew, ey, ex + ew, ey - ed);
+      line(layer, ex + ew, ey - ed, ex, ey - ed);
+      line(layer, ex, ey - ed, ex, ey);
+      lines.push("0", "TEXT", "8", "LABELS", "10", (ex + ew / 2).toFixed(3),
+        "20", (ey - ed / 2).toFixed(3), "30", "0", "40", "0.25", "1", e.name, "72", "1");
+    }
     lines.push("0", "TEXT", "8", "TITLE", "10", String(offset), "20", "3", "30", "0", "40", "0.8",
       "1", `${name} - ${floorName(f)} floor - concept draft, not a permit set`);
   });
@@ -341,6 +356,7 @@ export function dxfOf(name: string, rooms: { floor: number; name: string; kind: 
 export function ConceptOptions({ data, invalidate }: { data: Detail; invalidate: () => void }) {
   const p = data.project!;
   const refresh = useToolsInvalidate(p.id, invalidate);
+  const tools = useTools(p.id);
   const metrics = siteMetrics(data.site, p);
   const [brief, setBrief] = useState({
     bedrooms: 4, bathrooms: 3, floors: Math.max(1, p.floors ?? 2),
@@ -365,19 +381,19 @@ export function ConceptOptions({ data, invalidate }: { data: Detail; invalidate:
 
   const stepper = (label: string, value: number, min: number, max: number, applyV: (n: number) => void) => (
     <div>
-      <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">{label}</p>
+      <p className="text-xs font-semibold text-[var(--dim)]">{label}</p>
       <span className="mt-1 inline-flex items-center gap-1">
         <button type="button" aria-label={`Fewer ${label}`} disabled={value <= min}
-          onClick={() => applyV(value - 1)} className="min-h-10 w-10 rounded-md border border-white/15 disabled:opacity-40">−</button>
+          onClick={() => applyV(value - 1)} className="min-h-10 w-10 rounded-md border border-[var(--border)] disabled:opacity-40">−</button>
         <span className="w-9 text-center font-mono font-bold">{value}</span>
         <button type="button" aria-label={`More ${label}`} disabled={value >= max}
-          onClick={() => applyV(value + 1)} className="min-h-10 w-10 rounded-md border border-white/15 disabled:opacity-40">+</button>
+          onClick={() => applyV(value + 1)} className="min-h-10 w-10 rounded-md border border-[var(--border)] disabled:opacity-40">+</button>
       </span>
     </div>
   );
 
   return (
-    <DarkPanel kicker="CONCEPT OPTIONS · RULE-BASED, AFTER FINCH & MAKET"
+    <DarkPanel kicker="Concept options · rule-based, after finch & maket"
       title="Five ways to arrange the brief"
       sub={metrics.envelope
         ? `Generated inside your real envelope — ${metrics.envelope.width.toFixed(1)} × ${metrics.envelope.length.toFixed(1)} m after setbacks${data.site?.maxCoveragePct ? `, ${data.site.maxCoveragePct}% coverage cap` : ""}. Ranked on area fit, daylight and cost shape, with the working visible.`
@@ -393,7 +409,7 @@ export function ConceptOptions({ data, invalidate }: { data: Detail; invalidate:
         <div className="flex flex-wrap gap-1.5">
           {([["dining", "Dining"], ["office", "Office / study"], ["garage", "Garage"]] as ["dining" | "office" | "garage", string][]).map(([k, label]) => (
             <button key={k} type="button" aria-pressed={brief[k]} onClick={() => setBrief({ ...brief, [k]: !brief[k] })}
-              className={`min-h-10 rounded-full px-3.5 text-xs font-bold ${brief[k] ? "bg-[#2fb6d9] text-[#06222e]" : "border border-white/15 text-slate-400"}`}>
+              className={`min-h-10 rounded-full px-3.5 text-xs font-bold ${brief[k] ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
               {brief[k] ? "◉" : "○"} {label}
             </button>
           ))}
@@ -404,30 +420,30 @@ export function ConceptOptions({ data, invalidate }: { data: Detail; invalidate:
         </button>
         {data.rooms.length > 0 && (
           <button type="button" className={darkBtn}
-            onClick={() => downloadFile(`${slugName(p.name)}-model.dxf`, dxfOf(p.name, data.rooms), "application/dxf")}>
+            onClick={() => downloadFile(`${slugName(p.name)}-model.dxf`, dxfOf(p.name, data.rooms, tools.data?.elements ?? []), "application/dxf")}>
             DXF of current model
           </button>
         )}
       </div>
-      {message && <p className="mt-3 rounded-lg bg-[#2fb6d9]/10 px-4 py-2.5 text-sm leading-relaxed text-[#aee6f5]">{message}</p>}
+      {message && <p className="mt-3 rounded-lg bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] px-4 py-2.5 text-sm leading-relaxed text-[var(--accent-soft)]">{message}</p>}
       <ErrorLine error={error} />
 
       {options.length === 0 ? (
-        <p className="mt-4 text-sm leading-relaxed text-slate-400">
+        <p className="mt-4 text-sm leading-relaxed text-[var(--dim)]">
           Set the brief and generate. These are rule-based arrangements — shelf-packed rooms with
           wet rooms kept near the core — not a neural network's opinion, and they'll say so on every card.
         </p>
       ) : (
         <ul className="mt-5 grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">
           {options.map((o, rank) => (
-            <li key={o.key} className={`rounded-lg border px-4 py-4 ${rank === 0 ? "border-[#c19a5b]/70 bg-[#c19a5b]/6" : "border-white/10"}`}>
+            <li key={o.key} className={`rounded-lg border px-4 py-4 ${rank === 0 ? "border-[color-mix(in_srgb,var(--bronze)_70%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_6%,transparent)]" : "border-[var(--border)]"}`}>
               <div className="flex items-start gap-3">
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-[#1c232e] font-mono text-base font-bold text-[#dcb87a]">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-3)] font-mono text-base font-bold text-[var(--bronze-bright)]">
                   {o.scores.total}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block font-bold">#{rank + 1} {o.name}</span>
-                  <span className="block font-mono text-[10px] text-slate-500">
+                  <span className="block font-mono text-[11px] text-[var(--dim)]">
                     {o.gfa.toFixed(0)} M² · FOOTPRINT {o.footprint.toFixed(0)} M²
                     {metrics.plotArea ? ` · ${((o.footprint / metrics.plotArea) * 100).toFixed(0)}% COVERAGE` : ""}
                     {data.site?.buildCostPerM2 ? ` · ≈ ${money(p.currency, o.gfa * data.site.buildCostPerM2).toUpperCase()}` : ""}
@@ -435,26 +451,24 @@ export function ConceptOptions({ data, invalidate }: { data: Detail; invalidate:
                 </span>
               </div>
               <MiniPlan rooms={o.rooms} env={metrics.envelope} />
-              <p className="mt-2.5 text-sm leading-relaxed text-slate-300">{o.idea}</p>
+              <p className="mt-2.5 text-sm leading-relaxed text-[var(--dim)]">{o.idea}</p>
               {o.overflow && (
-                <p className="mt-1.5 rounded bg-red-500/12 px-3 py-2 text-xs leading-relaxed text-red-200">
+                <p className="mt-1.5 rounded bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] px-3 py-2 text-[13px] leading-relaxed text-[var(--danger-soft)]">
                   This one doesn't fit the envelope — rooms spill past the rear setback. It's ranked
                   down for that, and the clash run will flag it if you apply it anyway.
                 </p>
               )}
               <div className="mt-3 space-y-2.5">
-                <MeterBar label="Area fit" pct={o.scores.area} color="#2fb6d9"
+                <MeterBar label="Area fit" pct={o.scores.area} color="var(--accent)"
                   note={brief.target ? `Against your ${brief.target} m² target, less wasteful circulation.` : "Circulation share and envelope fit. Set a target for a sharper score."} />
-                <MeterBar label="Daylight" pct={o.scores.daylight} color="#f2c14e"
+                <MeterBar label="Daylight" pct={o.scores.daylight} color="var(--warning-text)"
                   note="Habitable rooms touching an outside wall. A proxy, not a daylight simulation." />
-                <MeterBar label="Cost shape" pct={o.scores.cost} color="#3ec6b8"
+                <MeterBar label="Cost shape" pct={o.scores.cost} color="var(--success)"
                   note="Compactness — wall length per square metre, and how generous the rooms are." />
               </div>
-              <p className="mt-3 font-mono text-[10px] tracking-[0.12em] text-[#f2c14e]">
-                CONCEPT DRAFT — NOT A PERMIT SET
-              </p>
+              <p className="mt-3 text-xs font-semibold text-[var(--warning-text)]">Concept draft — not a permit set</p>
               {confirmKey === o.key ? (
-                <div className="mt-2.5 rounded-lg border border-[#e8a13a]/60 px-3.5 py-3">
+                <div className="mt-2.5 rounded-lg border border-[color-mix(in_srgb,var(--amber)_60%,transparent)] px-3.5 py-3">
                   <p className="text-sm leading-relaxed">
                     Replace the current {data.rooms.length}-room model with this option? The BOQ,
                     materials and programme stay, but they'll be reading a new plan.
@@ -495,23 +509,23 @@ function MiniPlan({ rooms, env }: {
   return (
     <div className="mt-3 flex gap-2">
       {floors.map((f) => (
-        <svg key={f} viewBox={`-0.5 -1.6 ${W} ${L + 1.6}`} className="h-36 min-w-0 flex-1 rounded bg-[#0b1220]"
+        <svg key={f} viewBox={`-0.5 -1.6 ${W} ${L + 1.6}`} className="h-36 min-w-0 flex-1 rounded bg-[var(--surface-2)]"
           role="img" aria-label={`${floorName(f)} floor concept plan`}>
           {env && <rect x={env.x} y={env.y} width={env.width} height={env.length} fill="none"
-            stroke="#e8a13a" strokeWidth={0.12} strokeDasharray="0.7 0.45" />}
+            stroke="var(--amber)" strokeWidth={0.12} strokeDasharray="0.7 0.45" />}
           {rooms.filter((r) => r.floor === f).map((r, i) => (
             <g key={i}>
               <rect x={r.x} y={r.y} width={r.width} height={r.length}
-                fill={`${roomColor(r.kind)}bb`} stroke="#0b1220" strokeWidth={0.07} rx={0.08} />
+                fill={`${roomColor(r.kind)}bb`} stroke="var(--surface-2)" strokeWidth={0.07} rx={0.08} />
               {r.width > 2.6 && (
                 <text x={r.x + r.width / 2} y={r.y + r.length / 2 + 0.25} textAnchor="middle"
-                  fill="#0b1220" fontSize={Math.min(0.72, r.width * 0.16)} fontWeight={700}>
+                  fill="var(--surface-2)" fontSize={Math.min(0.72, r.width * 0.16)} fontWeight={700}>
                   {r.name.length > 14 ? `${r.name.slice(0, 13)}…` : r.name}
                 </text>
               )}
             </g>
           ))}
-          <text x={0} y={-0.5} fill="#8fa3ba" fontSize={0.8} fontFamily="monospace">
+          <text x={0} y={-0.5} fill="var(--dim)" fontSize={0.8} fontFamily="monospace">
             {floorName(f).toUpperCase()}
           </text>
         </svg>
@@ -588,17 +602,17 @@ export function MassingAndLibrary({ data, invalidate }: { data: Detail; invalida
     apply: (n: number) => void, display: string) => (
     <label className="block">
       <span className="flex items-baseline justify-between gap-2">
-        <span className="text-xs font-semibold text-slate-300">{label}</span>
-        <span className="font-mono text-xs text-[#7fd4ec]">{display}</span>
+        <span className="text-xs font-semibold text-[var(--dim)]">{label}</span>
+        <span className="font-mono text-xs text-[var(--accent-soft)]">{display}</span>
       </span>
       <input type="range" min={min} max={max} step={step} value={value} aria-label={label}
-        onChange={(e) => apply(Number(e.target.value))} className="mt-1 w-full accent-[#2fb6d9]" />
+        onChange={(e) => apply(Number(e.target.value))} className="mt-1 w-full accent-[var(--accent)]" />
     </label>
   );
 
   return (
     <div className="grid items-start gap-6 xl:grid-cols-2">
-      <DarkPanel kicker="QUICK MASSING · BEFORE THE PLAN"
+      <DarkPanel kicker="Quick massing · before the plan"
         title="How big can this be?"
         sub="TestFit's first question, answered with your setbacks and caps. Nothing here writes to the model until you draw it.">
         <Model3D rooms={massRooms} height="h-64" floorHeight={m.floorHeight} interactive status="CONCEPT MASSING"
@@ -612,38 +626,38 @@ export function MassingAndLibrary({ data, invalidate }: { data: Detail; invalida
           {slider("Floor height", m.floorHeight, 2.6, 4.5, 0.1,
             (n) => setM({ ...m, floorHeight: n }), `${m.floorHeight.toFixed(1)} m`)}
         </div>
-        <dl className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-white/10 bg-white/10 sm:grid-cols-4">
+        <dl className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface-3)] sm:grid-cols-4">
           {([
             ["Gross area", `${gfa.toLocaleString()} m²`],
             ["Coverage", coverage != null ? `${coverage.toFixed(0)}%` : "No plot"],
             ["Plot ratio", metrics.plotArea ? (gfa / metrics.plotArea).toFixed(2) : "—"],
             ["Height", `${(m.floors * m.floorHeight).toFixed(1)} m`],
           ] as [string, string][]).map(([k, v]) => (
-            <div key={k} className="bg-[#141e2c] px-3.5 py-3">
-              <dt className="font-mono text-[10px] uppercase tracking-wide text-slate-500">{k}</dt>
+            <div key={k} className="bg-[var(--surface-3)] px-3.5 py-3">
+              <dt className="text-xs font-semibold text-[var(--dim)]">{k}</dt>
               <dd className="mt-0.5 font-bold">{v}</dd>
             </div>
           ))}
         </dl>
         {(overCap || overFloors) && (
-          <p className="mt-3 rounded-lg bg-red-500/12 px-4 py-2.5 text-sm leading-relaxed text-red-200">
+          <p className="mt-3 rounded-lg bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] px-4 py-2.5 text-sm leading-relaxed text-[var(--danger-soft)]">
             {overCap ? `Coverage is ${coverage!.toFixed(0)}% against a recorded ${data.site!.maxCoveragePct}% cap. ` : ""}
             {overFloors ? `${m.floors} floors against a recorded maximum of ${data.site!.maxFloors}.` : ""}
             {" "}Approvals fail on these two before anyone looks at the architecture.
           </p>
         )}
         {data.site?.buildCostPerM2 ? (
-          <p className="mt-3 text-sm leading-relaxed text-slate-400">
+          <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
             At your recorded {money(p.currency, data.site.buildCostPerM2)}/m², this mass is roughly{" "}
-            <span className="font-bold text-[#dcb87a]">{money(p.currency, gfa * data.site.buildCostPerM2)}</span> to build
+            <span className="font-bold text-[var(--bronze-bright)]">{money(p.currency, gfa * data.site.buildCostPerM2)}</span> to build
             {p.budget ? `, against a ${money(p.currency, p.budget)} budget` : ""}. Order-of-magnitude only.
           </p>
         ) : (
-          <p className="mt-3 text-sm text-slate-400">Add a build cost per m² in Site and the mass will price itself as you drag.</p>
+          <p className="mt-3 text-sm text-[var(--dim)]">Add a build cost per m² in Site and the mass will price itself as you drag.</p>
         )}
       </DarkPanel>
 
-      <DarkPanel kicker="COMPONENT LIBRARY"
+      <DarkPanel kicker="Component library"
         title="Rooms that travel together"
         sub="Sensible starting sets, sized in real metres. They land below what's already drawn, and every room stays editable — a library should save typing, not make decisions."
         action={(
@@ -652,19 +666,19 @@ export function MassingAndLibrary({ data, invalidate }: { data: Detail; invalida
             {Array.from({ length: 6 }, (_, i) => <option key={i} value={i}>{floorName(i)} floor</option>)}
           </select>
         )}>
-        {message && <p className="mb-3 rounded-lg bg-[#2fb6d9]/10 px-4 py-2.5 text-sm leading-relaxed text-[#aee6f5]">{message}</p>}
+        {message && <p className="mb-3 rounded-lg bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] px-4 py-2.5 text-sm leading-relaxed text-[var(--accent-soft)]">{message}</p>}
         <ErrorLine error={error} />
         <ul className="grid gap-2.5 sm:grid-cols-2">
           {LIBRARY.map((set) => (
-            <li key={set.key} className="rounded-lg border border-white/10 px-4 py-3.5">
+            <li key={set.key} className="rounded-lg border border-[var(--border)] px-4 py-3.5">
               <p className="font-bold">{set.name}</p>
-              <p className="mt-0.5 text-sm leading-relaxed text-slate-400">{set.note}</p>
-              <p className="mt-2 font-mono text-[10px] text-slate-500">
+              <p className="mt-0.5 text-sm leading-relaxed text-[var(--dim)]">{set.note}</p>
+              <p className="mt-2 font-mono text-[11px] text-[var(--dim)]">
                 {set.rooms.length} ROOMS · {set.rooms.reduce((s, r) => s + r[2] * r[3], 0).toFixed(0)} M²
               </p>
               <div className="mt-2 flex flex-wrap gap-1">
                 {set.rooms.map(([name, kind]) => (
-                  <span key={name} className="rounded px-1.5 py-0.5 text-[10px] font-semibold text-[#10161f]"
+                  <span key={name} className="rounded px-1.5 py-0.5 text-[11px] font-semibold text-[var(--surface-3)]"
                     style={{ background: roomColor(kind) }}>{name}</span>
                 ))}
               </div>

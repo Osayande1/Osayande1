@@ -59,7 +59,7 @@ export function MonitoringPanel() {
                 ["Monitoring events", String(h.eventsTotal), "Failures, slow actions, timings (90 days kept)"],
               ]} />
             </div>
-            <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
+            <p className="mt-3 text-[13px] leading-relaxed text-[var(--dim)]">
               Checked {new Date(h.checkedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.
               Expected refusals (permission, validation, not-found) are recorded as warnings;
               provider, inference, database and timeout failures are errors. Messages are scrubbed
@@ -78,15 +78,15 @@ export function MonitoringPanel() {
               <div className="mt-3 overflow-x-auto">
                 <table className="w-full min-w-[420px] text-left">
                   <thead>
-                    <tr className="border-b border-white/10 text-slate-400">
+                    <tr className="border-b border-[var(--border)] text-[var(--dim)]">
                       <th className="py-2 pr-3">Category</th><th className="py-2 pr-3">Errors</th><th className="py-2">Warnings</th>
                     </tr>
                   </thead>
                   <tbody>
                     {h.last7Days.map((r) => (
-                      <tr key={r.category} className="border-b border-white/6">
+                      <tr key={r.category} className="border-b border-[var(--border)]">
                         <td className="py-2 pr-3 font-semibold capitalize">{r.category}</td>
-                        <td className={`py-2 pr-3 ${r.errors ? "font-bold text-red-300" : ""}`}>{r.errors}</td>
+                        <td className={`py-2 pr-3 ${r.errors ? "font-bold text-[var(--danger-soft)]" : ""}`}>{r.errors}</td>
                         <td className="py-2">{r.warnings}</td>
                       </tr>
                     ))}
@@ -96,10 +96,8 @@ export function MonitoringPanel() {
             )}
             {h.recentFailures.length > 0 && (
               <>
-                <h4 className="mt-5 font-mono text-[10px] font-bold tracking-[0.16em] text-[#7fd4ec]">
-                  RECENT FAILURES · NEWEST FIRST
-                </h4>
-                <ul className="mt-2 divide-y divide-white/8 text-sm">
+                <h4 className="mt-5 text-xs font-semibold text-[var(--accent-soft)]">Recent failures · newest first</h4>
+                <ul className="mt-2 divide-y divide-[var(--border)] text-sm">
                   {h.recentFailures.slice(0, 30).map((e) => (
                     <li key={e.id} className="grid gap-1 py-2.5 sm:grid-cols-[150px_minmax(0,1fr)]">
                       <span className="font-mono text-[11px] text-[var(--dim)]">
@@ -107,7 +105,7 @@ export function MonitoringPanel() {
                       </span>
                       <div className="min-w-0">
                         <p>
-                          <span className={`font-mono text-[10px] font-bold tracking-wide ${e.severity === "error" ? "text-red-300" : "text-[#f2c14e]"}`}>
+                          <span className={`font-mono text-[11px] font-bold tracking-wide ${e.severity === "error" ? "text-[var(--danger-soft)]" : "text-[var(--warning-text)]"}`}>
                             {e.category.toUpperCase()} · {e.severity.toUpperCase()}
                           </span>{" "}
                           <span className="font-bold">{e.action}</span>
@@ -133,7 +131,7 @@ export function MonitoringPanel() {
               <div className="mt-3 overflow-x-auto">
                 <table className="w-full min-w-[640px] text-left">
                   <thead>
-                    <tr className="border-b border-white/10 text-slate-400">
+                    <tr className="border-b border-[var(--border)] text-[var(--dim)]">
                       <th className="py-2 pr-3">Measured</th><th className="py-2 pr-3">Samples</th>
                       <th className="py-2 pr-3">Median</th><th className="py-2 pr-3">Average</th>
                       <th className="py-2 pr-3">Slowest</th><th className="py-2">Last</th>
@@ -141,12 +139,12 @@ export function MonitoringPanel() {
                   </thead>
                   <tbody>
                     {h.timings.map((t) => (
-                      <tr key={t.action} className="border-b border-white/6">
+                      <tr key={t.action} className="border-b border-[var(--border)]">
                         <td className="py-2 pr-3 font-semibold">{t.action}</td>
                         <td className="py-2 pr-3">{t.samples}</td>
                         <td className="py-2 pr-3">{ms(t.medianMs)}</td>
                         <td className="py-2 pr-3">{ms(t.averageMs)}</td>
-                        <td className={`py-2 pr-3 ${t.slowestMs >= 10000 ? "font-bold text-red-300" : t.slowestMs >= 2000 ? "font-bold text-[#f2c14e]" : ""}`}>
+                        <td className={`py-2 pr-3 ${t.slowestMs >= 10000 ? "font-bold text-[var(--danger-soft)]" : t.slowestMs >= 2000 ? "font-bold text-[var(--warning-text)]" : ""}`}>
                           {ms(t.slowestMs)}
                         </td>
                         <td className="py-2">{ms(t.lastMs)}{t.lastAt ? ` · ${fmtDate(t.lastAt.slice(0, 10))}` : ""}</td>
@@ -161,8 +159,8 @@ export function MonitoringPanel() {
                 Slow actions (≥2s): {h.slowActions.map((s) => `${s.action} slowest ${ms(s.slowestMs)} over ${s.runs} measured run${s.runs === 1 ? "" : "s"}`).join(" · ")}.
               </p>
             )}
-            <div className="mt-4 rounded-md border border-[#c19a5b]/45 bg-[#c19a5b]/[0.07] px-4 py-3 text-sm leading-relaxed text-slate-300">
-              <p className="font-mono text-[9px] font-bold tracking-[0.2em] text-[#dcb87a]">
+            <div className="mt-4 rounded-md border border-[color-mix(in_srgb,var(--bronze)_45%,transparent)] bg-[var(--bronze)]/[0.07] px-4 py-3 text-sm leading-relaxed text-[var(--dim)]">
+              <p className="text-xs font-semibold text-[var(--bronze-bright)]">
                 KNOWN LIVE-DEPLOYMENT COST — STATED HONESTLY, NOT MEASURED HERE
               </p>
               <p className="mt-1">
@@ -192,23 +190,23 @@ export function SecurityPanel() {
       {(h) => (
         <Panel title="Security checklist — status with evidence"
           sub="Each item states its actual status and the evidence behind it, including what is not done. A checklist that only says “secure” would be a claim, not a test.">
-          <ul className="mt-3 divide-y divide-white/8">
+          <ul className="mt-3 divide-y divide-[var(--border)]">
             {h.security.map((item) => (
               <li key={item.item} className="py-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <h4 className="min-w-0 flex-1 font-bold tracking-tight">{item.item}</h4>
                   <StatusChip6 status={item.status} />
                 </div>
-                <p className="mt-1.5 text-sm leading-relaxed text-slate-300">
-                  <span className="font-semibold text-emerald-300">Evidence:</span> {item.evidence}
+                <p className="mt-1.5 text-sm leading-relaxed text-[var(--dim)]">
+                  <span className="font-semibold text-[var(--success)]">Evidence:</span> {item.evidence}
                 </p>
-                <p className="mt-1 text-sm leading-relaxed text-slate-400">
-                  <span className="font-semibold text-[#f2c14e]">Limitation:</span> {item.limitation}
+                <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+                  <span className="font-semibold text-[var(--warning-text)]">Limitation:</span> {item.limitation}
                 </p>
               </li>
             ))}
           </ul>
-          <p className="mt-2 text-xs leading-relaxed text-slate-500">
+          <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
             Before customer data at scale: MFA, a hosted database with backups and disaster
             recovery, an email service for recovery, upload malware scanning, edge rate limiting,
             and qualified legal review of data-ownership and liability terms by jurisdiction.
@@ -238,19 +236,19 @@ export function AcceptancePanel() {
   });
   return (
     <div className="space-y-4">
-      <Panel title="Feature acceptance report — Phases 1 to 6"
+      <Panel title="Feature acceptance report — Phases 1 to 8"
         sub="Every major feature with its current status, the problem identified, changes implemented, the test performed, its result, and remaining limitations. The automated run checks live records; a feature is Working only with evidence, and you can override any row after a manual test.">
         <button type="button" disabled={run.isPending} onClick={() => run.mutate()} className={`${primaryBtn} mt-3`}>
           {run.isPending ? "Running acceptance checks…" : "Run acceptance checks now"}
         </button>
-        {message && <p role="status" className="mt-2 text-sm text-emerald-300">{message}</p>}
+        {message && <p role="status" className="mt-2 text-sm text-[var(--success)]">{message}</p>}
         <ErrorLine error={error} />
       </Panel>
       <HealthGate>
         {(h) => h.acceptance.length === 0 ? (
           <Panel title="No acceptance report yet">
             <Empty title="Run the checks to produce the report">
-              The first run writes one row per major feature from Phases 1–6, tested against the
+              The first run writes one row per major feature from Phases 1–8, plus the honestly-not-implemented roadmap row, tested against the
               records that actually exist.
             </Empty>
           </Panel>
@@ -294,14 +292,14 @@ function AcceptanceRow({ a }: { a: Acceptance }) {
       <div className="app-panel-head flex flex-wrap items-start gap-2 px-4 py-3">
         <div className="min-w-0 flex-1">
           <h4 className="text-[15px] font-bold leading-tight tracking-tight">{a.feature}</h4>
-          <p className="mt-0.5 font-mono text-[9px] tracking-[0.14em] text-slate-500">
+          <p className="mt-0.5 text-xs font-semibold text-[var(--dim)]">
             {a.phase.toUpperCase()}
             {a.testedAt ? ` · TESTED ${a.testedAt}${a.testedBy ? ` BY ${a.testedBy.toUpperCase()}` : ""}` : ""}
           </p>
         </div>
         <StatusChip6 status={a.status} />
         <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
-          className="min-h-10 rounded-md border border-white/15 px-3 text-xs font-bold">
+          className="min-h-10 rounded-md border border-[var(--border)] px-3 text-xs font-bold">
           {open ? "Close" : "Edit after manual test"}
         </button>
       </div>
@@ -314,13 +312,13 @@ function AcceptanceRow({ a }: { a: Acceptance }) {
           ["Remaining limitations", a.limitations],
         ] as [string, string][]).map(([k, v]) => (
           <div key={k} className={k === "Remaining limitations" ? "sm:col-span-2" : ""}>
-            <dt className="font-mono text-[9px] font-bold uppercase tracking-[0.14em] text-slate-500">{k}</dt>
-            <dd className="mt-0.5 text-slate-300">{v || "—"}</dd>
+            <dt className="text-xs font-semibold text-[var(--dim)]">{k}</dt>
+            <dd className="mt-0.5 text-[var(--dim)]">{v || "—"}</dd>
           </div>
         ))}
       </dl>
       {open && (
-        <form className="grid gap-3 border-t border-white/8 px-4 py-4"
+        <form className="grid gap-3 border-t border-[var(--border)] px-4 py-4"
           onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
           <Field label="Status">
             <select aria-label={`Status for ${a.feature}`} value={f.status}
@@ -429,15 +427,15 @@ export function DeploymentPanel() {
                 ] as [string, string, string][]).map(([env, label, note]) => {
                   const current = live(env);
                   return (
-                    <div key={env} className="rounded-md border border-white/10 bg-white/[0.025] px-4 py-3">
-                      <p className="font-mono text-[9px] font-bold tracking-[0.16em] text-[#7fd4ec]">{label.toUpperCase()}</p>
+                    <div key={env} className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-4 py-3">
+                      <p className="text-xs font-semibold text-[var(--accent-soft)]">{label.toUpperCase()}</p>
                       <p className="mt-1 font-bold leading-snug">
                         {current ? `${current.version} · live` : "No live version recorded"}
                       </p>
-                      <p className="mt-1 text-[13px] leading-relaxed text-slate-400">{note}</p>
+                      <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">{note}</p>
                       {current?.url && (
                         <a href={current.url} target="_blank" rel="noreferrer"
-                          className="mt-1 flex min-h-9 items-center break-all font-mono text-[10px] font-bold text-[#7fd4ec]">
+                          className="mt-1 flex min-h-9 items-center break-all font-mono text-[11px] font-bold text-[var(--accent-soft)]">
                           {current.url} ↗
                         </a>
                       )}
@@ -446,9 +444,9 @@ export function DeploymentPanel() {
                 })}
               </div>
               <div className="mt-4 grid gap-3 lg:grid-cols-2">
-                <div className="rounded-md bg-white/[0.03] px-4 py-3 text-sm leading-relaxed text-slate-300">
+                <div className="rounded-md bg-[var(--surface-3)] px-4 py-3 text-sm leading-relaxed text-[var(--dim)]">
                   <p className="font-bold">Environment-variable protection</p>
-                  <p className="mt-1 text-slate-400">
+                  <p className="mt-1 text-[var(--dim)]">
                     No secret values are shown anywhere in ARCHSPHERE. The only keys stored are
                     publishable payment keys; provider secret keys are supplied transiently for one
                     verification and never persisted or logged. Hosting environment variables live
@@ -456,9 +454,9 @@ export function DeploymentPanel() {
                     there if one is ever exposed.
                   </p>
                 </div>
-                <div className="rounded-md bg-white/[0.03] px-4 py-3 text-sm leading-relaxed text-slate-300">
+                <div className="rounded-md bg-[var(--surface-3)] px-4 py-3 text-sm leading-relaxed text-[var(--dim)]">
                   <p className="font-bold">Rollback — how to restore a previous version</p>
-                  <ol className="mt-1 list-decimal space-y-1 pl-5 text-slate-400">
+                  <ol className="mt-1 list-decimal space-y-1 pl-5 text-[var(--dim)]">
                     <li>Identify the last known-good version in the records below (superseded, with its commit).</li>
                     <li>On Vercel, open the project's Deployments, choose that deployment, and Promote to Production — or redeploy its GitHub commit.</li>
                     <li>Verify the live URL opens, sign-in works, and Billing still shows the correct provider status.</li>
@@ -473,9 +471,9 @@ export function DeploymentPanel() {
               action={!open
                 ? <button type="button" className={primaryBtn} onClick={() => startEdit(null)}>Record a deployment</button>
                 : undefined}>
-              {message && <p role="status" className="mt-2 text-sm text-emerald-300">{message}</p>}
+              {message && <p role="status" className="mt-2 text-sm text-[var(--success)]">{message}</p>}
               {open && (
-                <form className="mt-4 grid gap-3 rounded-md border border-white/12 bg-white/[0.025] p-3.5"
+                <form className="mt-4 grid gap-3 rounded-md border border-[var(--border)] bg-[var(--surface-3)] p-3.5"
                   onSubmit={(e) => {
                     e.preventDefault();
                     if (!f.version.trim()) { setError("Name the version being recorded."); return; }
@@ -540,20 +538,20 @@ export function DeploymentPanel() {
               ) : (
                 <ul className="mt-4 space-y-2">
                   {h.deployments.map((d) => (
-                    <li key={d.id} className="rounded-md border border-white/10 bg-white/[0.025] px-3.5 py-3">
+                    <li key={d.id} className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3.5 py-3">
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="min-w-0 flex-1 font-bold leading-snug">
                           {d.environment} · {d.version}
                         </p>
-                        <span className={`inline-flex shrink-0 items-center rounded-md px-2.5 py-1 font-mono text-[10px] font-bold tracking-wide ${
-                          d.status === "live" ? "bg-emerald-500/15 text-emerald-300"
-                          : d.status === "failed" ? "bg-red-500/15 text-red-300"
-                          : d.status === "rolled_back" ? "bg-orange-500/15 text-orange-300"
-                          : "bg-slate-500/15 text-slate-300"}`}>
+                        <span className={`inline-flex shrink-0 items-center rounded-md px-2.5 py-1 font-mono text-[11px] font-bold tracking-wide ${
+                          d.status === "live" ? "bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]"
+                          : d.status === "failed" ? "bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] text-[var(--danger-soft)]"
+                          : d.status === "rolled_back" ? "bg-[color-mix(in_srgb,var(--amber)_15%,transparent)] text-[var(--warning-text)]"
+                          : "bg-[var(--surface-3)] text-[var(--dim)]"}`}>
                           {d.status.replace("_", " ").toUpperCase()}
                         </span>
                       </div>
-                      <p className="mt-1 break-words text-[13px] leading-relaxed text-slate-400">
+                      <p className="mt-1 break-words text-[13px] leading-relaxed text-[var(--dim)]">
                         {d.deployedAt ? `Deployed ${fmtDate(d.deployedAt)} · ` : ""}
                         {d.commitRef ? `commit ${d.commitRef} · ` : ""}
                         recorded by {d.recordedBy || "founder"}
@@ -562,19 +560,19 @@ export function DeploymentPanel() {
                       <div className="mt-1.5 flex flex-wrap items-center gap-2">
                         {d.url && (
                           <a href={d.url} target="_blank" rel="noreferrer"
-                            className="flex min-h-9 items-center break-all font-mono text-[10px] font-bold text-[#7fd4ec]">
+                            className="flex min-h-9 items-center break-all font-mono text-[11px] font-bold text-[var(--accent-soft)]">
                             {d.url} ↗
                           </a>
                         )}
                         <button type="button" onClick={() => startEdit(d)}
-                          className="min-h-9 px-2 font-mono text-[10px] font-bold text-[#7fd4ec]">EDIT</button>
+                          className="min-h-9 px-2 font-mono text-[11px] font-bold text-[var(--accent-soft)]">Edit</button>
                         <DeleteBtn label={`Delete deployment record ${d.version}`} onClick={() => remove.mutate(d.id)} />
                       </div>
                     </li>
                   ))}
                 </ul>
               )}
-              <p className="mt-3 text-xs leading-relaxed text-slate-500">
+              <p className="mt-3 text-[13px] leading-relaxed text-[var(--dim)]">
                 Deployment monitoring here is the record above plus the monitoring panel — failed
                 actions and slow runs after a deploy are visible there within minutes. Hosting-side
                 build logs stay in Vercel; GitHub auto-deploy is not linked until a GitHub Login

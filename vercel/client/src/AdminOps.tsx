@@ -73,12 +73,12 @@ export function PermissionMatrix() {
   const groups = [...new Set(CAPABILITIES.map((c) => c.group))];
   return (
     <Panel title="Permission matrix — enforced on the server"
-      sub="Defaults come from section 08 of the overview; every change you make here is stored, audit-logged and enforced on gated writes from the next request. An account an organisation lists as an active internal member holds that role; any other account owns its workspace. Shared-project login for invited team members is still on the roadmap, so a team member's access role also gates who can be recorded as an approver.">
+      sub="Defaults come from section 08 of the overview; every change you make here is stored, audit-logged and enforced on gated writes from the next request. On a shared project an account holds its grant's access level and matrix role; in its own workspace it is Owner. External collaborators reach only their invited project — never billing, roles, export or another project.">
       <nav className="mt-4 flex flex-wrap gap-1.5" aria-label="Roles">
         {MATRIX_ROLES.map((r) => (
           <button key={r} type="button" aria-pressed={role === r} onClick={() => setRole(r)}
             className={`min-h-10 rounded-full px-4 text-sm font-semibold ${
-              role === r ? "bg-[var(--ink)] text-white dark:bg-[#c19a5b] dark:text-[#221806]" : "border border-[var(--border)] bg-[var(--surface)]"
+              role === r ? "bg-[var(--ink)] text-[var(--text)]" : "border border-[var(--border)] bg-[var(--surface)]"
             }`}>
             {r}
           </button>
@@ -86,13 +86,13 @@ export function PermissionMatrix() {
       </nav>
       <p className="mt-3 text-sm text-[var(--dim)]">
         {role === "Owner"
-          ? "The owner holds everything and can't be locked out of their own workspace. These switches are fixed on purpose."
+          ? "The owner holds everything and can't be locked out of their own workspace, so there are no switches to change here."
           : `${role} can do ${CAPABILITIES.filter((c) => allowed(role, c)).length} of ${CAPABILITIES.length} things${overrides.some((o) => o.role === role) ? `, with ${overrides.filter((o) => o.role === role).length} of your own overrides` : " on the defaults"}.`}
       </p>
       <div className="mt-4 space-y-5">
         {groups.map((g) => (
           <div key={g}>
-            <p className="font-mono text-[11px] font-bold tracking-[0.16em] text-[#8a6a35] dark:text-[#dcb87a]">{g.toUpperCase()}</p>
+            <p className="text-xs font-semibold text-[var(--bronze)]">{g}</p>
             <ul className="mt-2 divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] px-4">
               {CAPABILITIES.filter((c) => c.group === g).map((c) => {
                 const on = allowed(role, c);
@@ -101,17 +101,21 @@ export function PermissionMatrix() {
                   <li key={c.id} className="flex flex-wrap items-center gap-3 py-2.5">
                     <span className="min-w-[200px] flex-1 text-sm font-medium">
                       {c.name}
-                      {overridden && <span className="ml-2 font-mono text-[10px] text-[#8a6a35] dark:text-[#dcb87a]">YOUR OVERRIDE</span>}
+                      {overridden && <span className="ml-2 text-xs font-semibold text-[var(--bronze)]">Your override</span>}
                     </span>
-                    <span className="hidden font-mono text-[10px] text-[var(--dim)] sm:block">
-                      {MATRIX_ROLES.filter((r) => allowed(r, c)).length}/{MATRIX_ROLES.length} ROLES
+                    <span className="hidden font-mono text-[11px] text-[var(--dim)] sm:block">
+                      {MATRIX_ROLES.filter((r) => allowed(r, c)).length}/{MATRIX_ROLES.length} roles
                     </span>
-                    <button type="button" role="switch" aria-checked={on} disabled={role === "Owner" || set.isPending}
+                    {role === "Owner" ? (
+                      <span className="shrink-0 rounded-full bg-[color-mix(in_srgb,var(--success)_16%,transparent)] px-3 py-1 text-xs font-bold text-[var(--success)]">Always</span>
+                    ) : (
+                    <button type="button" role="switch" aria-checked={on} disabled={set.isPending}
                       aria-label={`${role}: ${c.name}`}
                       onClick={() => set.mutate({ role, capability: c.id, allowed: !on })}
-                      className={`relative h-8 w-14 shrink-0 rounded-full transition-colors ${on ? "bg-[#1d9e75]" : "bg-[var(--border)]"} ${role === "Owner" ? "opacity-60" : ""}`}>
-                      <span className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all ${on ? "left-7" : "left-1"}`} />
+                      className={`relative h-8 w-14 shrink-0 rounded-full transition-colors ${on ? "bg-[var(--success)]" : "bg-[var(--border)]"}`}>
+                      <span className={`absolute top-1 h-6 w-6 rounded-full bg-[var(--surface)] shadow transition-all ${on ? "left-7" : "left-1"}`} />
                     </button>
+                    )}
                   </li>
                 );
               })}
@@ -209,13 +213,13 @@ function CommercialOverview({ o, refresh }: { o: AdminOps; refresh: () => void }
       <div className="mt-4 grid gap-3 sm:grid-cols-3">
         {byCategory.map((row) => (
           <div key={row.category} className="rounded-xl border border-[var(--border)] px-4 py-3">
-            <p className="font-mono text-[10px] font-bold tracking-[0.14em] text-[var(--dim)]">{row.category.toUpperCase()}</p>
+            <p className="text-xs font-semibold text-[var(--dim)]">{row.category}</p>
             <p className="mt-1 text-2xl font-extrabold">{row.active} active</p>
             <p className="text-xs text-[var(--dim)]">{row.pending} pending payment</p>
           </div>
         ))}
       </div>
-      {message && <p role="status" className="mt-3 rounded-md border border-emerald-400/50 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-700 dark:text-emerald-300">{message}</p>}
+      {message && <p role="status" className="mt-3 rounded-md border border-[color-mix(in_srgb,var(--success)_50%,transparent)] bg-[color-mix(in_srgb,var(--success)_10%,transparent)] px-3 py-2 text-sm text-[var(--success)]">{message}</p>}
       <ErrorLine error={error} />
 
       <h3 className="mt-6 font-bold">Pending invoices — confirm payment to activate</h3>
@@ -226,10 +230,10 @@ function CommercialOverview({ o, refresh }: { o: AdminOps; refresh: () => void }
           {pendingInvoices.map((i) => {
             const sub = o.subscriptions.find((s) => s.id === i.subscriptionId);
             return (
-              <li key={i.id} className="rounded-xl border border-[#c19a5b]/60 bg-[#c19a5b]/[0.05] px-4 py-3">
+              <li key={i.id} className="rounded-xl border border-[color-mix(in_srgb,var(--bronze)_60%,transparent)] bg-[var(--bronze)]/[0.05] px-4 py-3">
                 <div className="flex flex-wrap items-center gap-3">
                   <div className="min-w-[220px] flex-1">
-                    <p className="font-mono text-[11px] text-[#8a6a35] dark:text-[#dcb87a]">{i.number} · {fmtDate(i.issuedDate).toUpperCase()}</p>
+                    <p className="font-mono text-[11px] text-[var(--bronze)]">{i.number} · {fmtDate(i.issuedDate)}</p>
                     <p className="font-bold">{i.organisation} — {money(i.currency, i.amount)}</p>
                     <p className="text-sm text-[var(--dim)]">
                       {sub?.planKey ? `${planByKey(sub.planKey).name} · ${sub.billingCycle} · ${sub.seats} seat${sub.seats === 1 ? "" : "s"} · ` : ""}
@@ -256,7 +260,7 @@ function CommercialOverview({ o, refresh }: { o: AdminOps; refresh: () => void }
 
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
         <div>
-          <h3 className="font-bold">Credit top-up requests & grants</h3>
+          <h3 className="font-bold">Extra-credit requests (not yet priced) & grants</h3>
           {creditRequests.length === 0
             ? <p className="mt-1 text-sm text-[var(--dim)]">No credit requests recorded yet.</p>
             : (
@@ -291,8 +295,8 @@ function CommercialOverview({ o, refresh }: { o: AdminOps; refresh: () => void }
             <button type="submit" disabled={grant.isPending} className={primaryBtn}>Grant after payment</button>
           </form>
         </div>
-        <div className="rounded-xl border border-dashed border-[#c19a5b]/70 px-4 py-3">
-          <p className="font-mono text-[10px] font-bold tracking-[0.14em] text-[#8a6a35] dark:text-[#dcb87a]">ILLUSTRATIVE ONLY — NOT ACTUAL REVENUE</p>
+        <div className="rounded-xl border border-dashed border-[color-mix(in_srgb,var(--bronze)_70%,transparent)] px-4 py-3">
+          <p className="text-xs font-semibold text-[var(--bronze)]">Illustrative only — not actual revenue</p>
           <ul className="mt-2 space-y-1 text-sm text-[var(--dim)]">
             {ILLUSTRATIVE.map((row) => (
               <li key={row.label} className="flex justify-between gap-3"><span>{row.label}</span><span className="font-mono">{ngn(row.monthly)}/mo</span></li>
@@ -301,7 +305,7 @@ function CommercialOverview({ o, refresh }: { o: AdminOps; refresh: () => void }
               <span>Hypothetical total</span><span className="font-mono">₦7,350,000/mo · ₦88,200,000/yr</span>
             </li>
           </ul>
-          <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
+          <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
             A customer scenario for planning, never a forecast or guaranteed income. Actual MRR above
             comes only from active paid subscriptions.
           </p>
@@ -392,13 +396,13 @@ function Plans({ o, refresh }: { o: AdminOps; refresh: () => void }) {
       ) : (
         <ul className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {o.plans.map((p) => (
-            <li key={p.id} className={`rounded-xl border p-4 ${p.status === "active" ? "border-[#c19a5b]" : "border-[var(--border)]"}`}>
+            <li key={p.id} className={`rounded-xl border p-4 ${p.status === "active" ? "border-[var(--bronze)]" : "border-[var(--border)]"}`}>
               <div className="flex items-start gap-2">
                 <div className="min-w-0 flex-1">
-                  <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-[var(--dim)]">{(p.audience || "PLAN").toUpperCase()}</p>
+                  <p className="text-xs font-semibold text-[var(--dim)]">{p.audience || "Plan"}</p>
                   <h4 className="text-lg font-bold tracking-tight">{p.name}</h4>
                 </div>
-                <span className={pill(p.status === "active" ? "ok" : p.status === "draft" ? "warn" : "dim")}>{p.status.toUpperCase()}</span>
+                <span className={pill(p.status === "active" ? "ok" : p.status === "draft" ? "warn" : "dim")}><span className="capitalize">{p.status}</span></span>
                 <DeleteBtn label={`Delete plan ${p.name}`} onClick={() => remove.mutate(p.id)} />
               </div>
               <p className="mt-2 font-mono text-2xl font-semibold">
@@ -411,7 +415,7 @@ function Plans({ o, refresh }: { o: AdminOps; refresh: () => void }) {
                   {p.features.split("\n").filter(Boolean).map((f) => <li key={f}>✓ {f}</li>)}
                 </ul>
               )}
-              <p className="mt-3 font-mono text-[10px] text-[var(--dim)]">
+              <p className="mt-3 font-mono text-[11px] text-[var(--dim)]">
                 {o.subscriptions.filter((s) => s.planId === p.id && s.status === "active").length} PAYING ·{" "}
                 {o.subscriptions.filter((s) => s.planId === p.id && s.status === "trial").length} ON TRIAL
               </p>
@@ -492,7 +496,7 @@ function Subscriptions({ o, refresh }: { o: AdminOps; refresh: () => void }) {
             const plan = o.plans.find((p) => p.id === s.planId);
             const days = s.renewalDate ? daysFrom(o.today, s.renewalDate) : null;
             return (
-              <li key={s.id} className={`rounded-xl border px-4 py-3 ${days != null && days < 0 && s.status !== "cancelled" ? "border-red-400/70 bg-red-500/[0.04]" : "border-[var(--border)]"}`}>
+              <li key={s.id} className={`rounded-xl border px-4 py-3 ${days != null && days < 0 && s.status !== "cancelled" ? "border-[color-mix(in_srgb,var(--danger)_70%,transparent)] bg-[color-mix(in_srgb,var(--danger)_4%,transparent)]" : "border-[var(--border)]"}`}>
                 <div className="flex flex-wrap items-center gap-3">
                   <div className="min-w-[190px] flex-1">
                     <p className="font-bold tracking-tight">{s.organisation}</p>
@@ -504,19 +508,19 @@ function Subscriptions({ o, refresh }: { o: AdminOps; refresh: () => void }) {
                       {s.contactName ? ` · ${s.contactName}` : ""}{s.contactEmail ? ` · ${s.contactEmail}` : ""}
                     </p>
                     {s.renewalDate && (
-                      <p className={`font-mono text-[11px] ${days! < 0 ? "font-bold text-red-600 dark:text-red-400" : days! <= 14 ? "text-[#8a5a06] dark:text-[#e8a13a]" : "text-[var(--dim)]"}`}>
-                        {s.status === "trial" ? "TRIAL ENDS" : "RENEWS"} {fmtDate(s.renewalDate).toUpperCase()}
+                      <p className={`font-mono text-[11px] ${days! < 0 ? "font-bold text-[var(--danger)]" : days! <= 14 ? "text-[var(--warning-text)]" : "text-[var(--dim)]"}`}>
+                        {s.status === "trial" ? "Trial ends" : "Renews"} {fmtDate(s.renewalDate)}
                         {days! < 0 ? ` · ${-days!} DAYS AGO` : ` · IN ${days} DAYS`}
                       </p>
                     )}
                   </div>
                   <span className={pill(s.status === "active" ? "ok" : s.status === "trial" ? "info" : "dim")}>
-                    {s.status === "active" ? "PAYING" : s.status.replaceAll("_", " ").toUpperCase()}
+                    {s.status === "active" ? "Paying" : s.status.replaceAll("_", " ")}
                   </span>
                   <DeleteBtn label={`Delete ${s.organisation}`} onClick={() => remove.mutate(s.id)} />
                 </div>
                 {s.planKey && s.status === "pending_payment" && (
-                  <p className="mt-2 text-xs font-semibold text-[#8a6a35] dark:text-[#dcb87a]">
+                  <p className="mt-2 text-xs font-semibold text-[var(--bronze)]">
                     Pending payment — confirm its invoice above to activate. Manual status changes are disabled for catalogue plans.
                   </p>
                 )}
@@ -630,10 +634,10 @@ function Invoices({ o, refresh }: { o: AdminOps; refresh: () => void }) {
               i.status === "paid" ? `Paid ${fmtDate(i.paidDate)} — thank you.` : `Please quote ${i.number} with your payment.`,
             ].join("\n");
             return (
-              <li key={i.id} className={`rounded-xl border px-4 py-3 ${overdue ? "border-red-400/70 bg-red-500/[0.04]" : "border-[var(--border)]"}`}>
+              <li key={i.id} className={`rounded-xl border px-4 py-3 ${overdue ? "border-[color-mix(in_srgb,var(--danger)_70%,transparent)] bg-[color-mix(in_srgb,var(--danger)_4%,transparent)]" : "border-[var(--border)]"}`}>
                 <div className="flex flex-wrap items-center gap-3">
                   <div className="min-w-[190px] flex-1">
-                    <p className="font-mono text-[11px] text-[#8a6a35] dark:text-[#dcb87a]">{i.number} · {fmtDate(i.issuedDate).toUpperCase()}</p>
+                    <p className="font-mono text-[11px] text-[var(--bronze)]">{i.number} · {fmtDate(i.issuedDate)}</p>
                     <p className="font-bold tracking-tight">{i.organisation}</p>
                     <p className="text-sm text-[var(--dim)]">
                       {i.notes || "Subscription"}
@@ -646,7 +650,7 @@ function Invoices({ o, refresh }: { o: AdminOps; refresh: () => void }) {
                   </div>
                   <p className="font-mono text-lg font-semibold">{money(i.currency, i.amount)}</p>
                   <span className={pill(i.status === "paid" ? "ok" : overdue ? "bad" : i.status === "sent" ? "warn" : "dim")}>
-                    {overdue ? "OVERDUE" : i.status.toUpperCase()}
+                    {overdue ? "Overdue" : i.status}
                   </span>
                   <DeleteBtn label={`Delete ${i.number}`} onClick={() => remove.mutate(i.id)} />
                 </div>

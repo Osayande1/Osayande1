@@ -39,11 +39,11 @@ export function RfiChain({ data, invalidate }: { data: Detail; invalidate: () =>
   const orphanChanges = changes.filter((c) => !c.rfiId);
 
   return (
-    <DarkPanel kicker="RFI → DRAWING → APPROVAL → CHANGE → BUDGET"
+    <DarkPanel id="build-rfi" kicker="RFI → drawing → approval → change → budget"
       title="One chain, no loose ends"
       sub="Every question keeps the drawing it was asked about, the person who answered, the person who approved, what the change costs and whether that cost reached the BOQ. The audit trail underneath is append-only — ARCHSPHERE has no button that edits it."
       action={<button type="button" onClick={() => setAdding((a) => !a)} className={bronzeBtn}>{adding ? "Close" : "Raise an RFI"}</button>}>
-      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-white/10 bg-white/10 lg:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface-3)] lg:grid-cols-4">
         {([
           ["Open RFIs", String(rfis.filter((r) => r.status === "open").length),
             overdue.length ? `${overdue.length} past their due date` : "None overdue"],
@@ -54,14 +54,14 @@ export function RfiChain({ data, invalidate }: { data: Detail; invalidate: () =>
           ["BOQ now", data.boq.length ? compactMoney(p.currency, sum.total) : "No BOQ",
             p.budget && data.boq.length ? `${((sum.total / p.budget) * 100).toFixed(0)}% of budget, variations included` : "Variations land here"],
         ] as [string, string, string][]).map(([k, v, note]) => (
-          <div key={k} className="bg-[#141e2c] px-4 py-3">
-            <dt className="font-mono text-[10px] uppercase tracking-wide text-slate-500">{k}</dt>
+          <div key={k} className="bg-[var(--surface-3)] px-4 py-3">
+            <dt className="text-xs font-semibold text-[var(--dim)]">{k}</dt>
             <dd className="mt-0.5 text-xl font-bold">{v}</dd>
-            <dd className="text-xs text-slate-400">{note}</dd>
+            <dd className="text-xs text-[var(--dim)]">{note}</dd>
           </div>
         ))}
       </dl>
-      {message && <p className="mt-3 rounded-lg bg-[#2fb6d9]/10 px-4 py-2.5 text-sm leading-relaxed text-[#aee6f5]">{message}</p>}
+      {message && <p className="mt-3 rounded-lg bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] px-4 py-2.5 text-sm leading-relaxed text-[var(--accent-soft)]">{message}</p>}
       {adding && (
         <RfiForm data={data} onDone={(n) => { setAdding(false); setMessage(`${rfiRef(n)} raised and logged. Link its drawing if you haven't — an RFI without one is an opinion.`); refresh(); }} />
       )}
@@ -88,7 +88,7 @@ export function RfiChain({ data, invalidate }: { data: Detail; invalidate: () =>
 
       {orphanChanges.length > 0 && (
         <div className="mt-5">
-          <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-slate-400">
+          <p className="text-xs font-semibold text-[var(--dim)]">
             CHANGES WITHOUT AN RFI · {orphanChanges.length}
           </p>
           <ul className="mt-2 space-y-2">
@@ -98,27 +98,25 @@ export function RfiChain({ data, invalidate }: { data: Detail; invalidate: () =>
       )}
       <StandaloneChange data={data} refresh={refresh} />
 
-      <div className="mt-6 rounded-lg border border-white/10 bg-[#0b1220] px-4 py-3.5">
-        <p className="font-mono text-[10px] font-bold tracking-[0.18em] text-[#dcb87a]">
-          AUDIT TRAIL · APPEND-ONLY
-        </p>
-        <p className="mt-1 text-xs leading-relaxed text-slate-500">
+      <div className="mt-6 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-4 py-3.5">
+        <p className="text-xs font-semibold text-[var(--bronze-bright)]">Audit trail · append-only</p>
+        <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
           Written by the server as things happen. There's no edit and no delete, here or anywhere
           else in ARCHSPHERE — that's what makes it worth reading in a dispute.
         </p>
         <ol className="mt-3 max-h-64 space-y-0 overflow-auto font-mono text-xs">
           {(record.data?.activity ?? []).slice(0, 40).map((a) => (
-            <li key={a.id} className="flex flex-wrap gap-x-3 border-t border-white/6 py-1.5">
-              <span className="shrink-0 text-slate-500">{a.createdAt.slice(0, 10)} {a.createdAt.slice(11, 16)}</span>
-              <span className="font-bold text-[#7fd4ec]">{a.action}</span>
-              <span className="min-w-0 flex-1 text-slate-300">
-                {a.entity}{a.detail ? <span className="text-slate-500"> · {a.detail}</span> : null}
+            <li key={a.id} className="flex flex-wrap gap-x-3 border-t border-[var(--border)] py-1.5">
+              <span className="shrink-0 text-[var(--dim)]">{a.createdAt.slice(0, 10)} {a.createdAt.slice(11, 16)}</span>
+              <span className="font-bold text-[var(--accent-soft)]">{a.action}</span>
+              <span className="min-w-0 flex-1 text-[var(--dim)]">
+                {a.entity}{a.detail ? <span className="text-[var(--dim)]"> · {a.detail}</span> : null}
               </span>
-              <span className="text-slate-600">{a.actor}</span>
+              <span className="text-[var(--dim)]">{a.actor}</span>
             </li>
           ))}
           {(record.data?.activity ?? []).length === 0 && (
-            <li className="py-2 text-slate-400">The trail starts with the first thing you record.</li>
+            <li className="py-2 text-[var(--dim)]">The trail starts with the first thing you record.</li>
           )}
         </ol>
       </div>
@@ -132,14 +130,14 @@ function ChainStep({ n, label, state, children }: {
   n: number; label: string; state: "done" | "waiting" | "blocked"; children: ReactNode;
 }) {
   return (
-    <li className="relative border-l border-white/12 pb-4 pl-6 last:pb-1">
-      <span className={`absolute -left-[11px] top-0 flex h-[22px] w-[22px] items-center justify-center rounded-full font-mono text-[10px] font-bold ${
-        state === "done" ? "bg-[#c19a5b] text-[#221806]"
+    <li className="relative border-l border-[var(--border)] pb-4 pl-6 last:pb-1">
+      <span className={`absolute -left-[11px] top-0 flex h-[22px] w-[22px] items-center justify-center rounded-full font-mono text-[11px] font-bold ${
+        state === "done" ? "bg-[var(--bronze)] text-[var(--on-bronze)]"
         : state === "blocked" ? "bg-red-500 text-white"
-        : "border border-white/25 bg-[#141e2c] text-slate-400"}`}>
+        : "border border-[var(--border)] bg-[var(--surface-3)] text-[var(--dim)]"}`}>
         {state === "done" ? "✓" : n}
       </span>
-      <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-slate-400">{label}</p>
+      <p className="text-xs font-semibold text-[var(--dim)]">{label}</p>
       <div className="mt-1">{children}</div>
     </li>
   );
@@ -178,24 +176,24 @@ function RfiRow({ data, rfi: r, changes, revisions, open, onToggle, refresh }: {
   });
 
   return (
-    <li className={`rounded-lg border ${late ? "border-red-400/50 bg-red-500/[0.04]" : "border-white/10"}`}>
+    <li className={`rounded-lg border ${late ? "border-[color-mix(in_srgb,var(--danger)_50%,transparent)] bg-[color-mix(in_srgb,var(--danger)_4%,transparent)]" : "border-[var(--border)]"}`}>
       <button type="button" onClick={onToggle} aria-expanded={open} className="w-full px-4 py-3 text-left">
         <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-          <span className="font-mono text-sm font-bold text-[#dcb87a]">{rfiRef(r.number)}</span>
-          <span className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${
-            r.status === "closed" ? "bg-white/8 text-slate-400"
-            : r.status === "answered" ? "bg-[#2fb6d9]/20 text-[#7fd4ec]"
-            : late ? "bg-red-500/25 text-red-200" : "bg-[#e8a13a]/20 text-[#f2c14e]"}`}>
+          <span className="font-mono text-sm font-bold text-[var(--bronze-bright)]">{rfiRef(r.number)}</span>
+          <span className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${
+            r.status === "closed" ? "bg-[var(--surface-3)] text-[var(--dim)]"
+            : r.status === "answered" ? "bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] text-[var(--accent-soft)]"
+            : late ? "bg-[color-mix(in_srgb,var(--danger)_25%,transparent)] text-[var(--danger-soft)]" : "bg-[color-mix(in_srgb,var(--amber)_20%,transparent)] text-[var(--warning-text)]"}`}>
             {r.status.toUpperCase()}{late ? " · OVERDUE" : ""}
           </span>
-          <span className="font-mono text-[10px] text-slate-500">
+          <span className="font-mono text-[11px] text-[var(--dim)]">
             {revision ? `${revision.reference || revision.title} REV ${revision.revision}`.toUpperCase() : "NO DRAWING LINKED"}
             {changes.length ? ` · ${changes.length} CHANGE${changes.length === 1 ? "" : "S"}` : ""}
             {impact ? ` · ${compactMoney(p.currency, impact).toUpperCase()} APPROVED` : ""}
           </span>
         </span>
         <span className="mt-1 block font-semibold leading-snug">{r.subject}</span>
-        <span className="mt-0.5 block text-xs text-slate-400">
+        <span className="mt-0.5 block text-xs text-[var(--dim)]">
           {[r.raisedBy && `Raised by ${r.raisedBy}`, r.assignedTo && `with ${r.assignedTo}`,
             r.dueDate && `due ${fmtDate(r.dueDate)} (${dueLabel(daysFrom(data.today, r.dueDate)).toLowerCase()})`]
             .filter(Boolean).join(" · ")}
@@ -203,21 +201,21 @@ function RfiRow({ data, rfi: r, changes, revisions, open, onToggle, refresh }: {
       </button>
 
       {open && (
-        <div className="border-t border-white/8 px-4 py-4">
+        <div className="border-t border-[var(--border)] px-4 py-4">
           <ErrorLine error={error} />
           <ol className="mt-1">
-            <ChainStep n={1} label="THE QUESTION" state="done">
-              <p className="text-sm leading-relaxed text-slate-300">{r.question || "No detail recorded — the subject is carrying the whole question."}</p>
+            <ChainStep n={1} label="The question" state="done">
+              <p className="text-sm leading-relaxed text-[var(--dim)]">{r.question || "No detail recorded — the subject is carrying the whole question."}</p>
             </ChainStep>
-            <ChainStep n={2} label="THE DRAWING IT QUESTIONS" state={revision || doc ? "done" : "blocked"}>
+            <ChainStep n={2} label="The drawing it questions" state={revision || doc ? "done" : "blocked"}>
               {revision || doc ? (
                 <p className="text-sm">
-                  {revision && <span className="font-semibold">{revision.reference || revision.title} rev {revision.revision} <span className="font-mono text-[10px] text-slate-500">({revision.status.replace("_", " ").toUpperCase()})</span></span>}
+                  {revision && <span className="font-semibold">{revision.reference || revision.title} rev {revision.revision} <span className="font-mono text-[11px] text-[var(--dim)]">({revision.status.replace("_", " ").toUpperCase()})</span></span>}
                   {revision && doc ? " · " : ""}
-                  {doc && <a href={doc.url} target="_blank" rel="noreferrer" className="text-[#7fd4ec] hover:underline">{doc.folder} / {doc.name} V{doc.version}</a>}
+                  {doc && <a href={doc.url} target="_blank" rel="noreferrer" className="text-[var(--accent-soft)] hover:underline">{doc.folder} / {doc.name} V{doc.version}</a>}
                 </p>
               ) : (
-                <p className="text-sm text-red-200">Nothing linked. Answers to unlinked questions get built from the wrong revision.</p>
+                <p className="text-sm text-[var(--danger-soft)]">Nothing linked. Answers to unlinked questions get built from the wrong revision.</p>
               )}
               <div className="mt-2 grid gap-2 sm:grid-cols-2">
                 <DarkField label="Drawing / model revision">
@@ -238,10 +236,10 @@ function RfiRow({ data, rfi: r, changes, revisions, open, onToggle, refresh }: {
                 </DarkField>
               </div>
               {revisions.length === 0 && (
-                <p className="mt-1.5 text-xs text-slate-500">No revisions on the project record yet — record the drawing there, or link the CDE file directly.</p>
+                <p className="mt-1.5 text-xs text-[var(--dim)]">No revisions on the project record yet — record the drawing there, or link the CDE file directly.</p>
               )}
             </ChainStep>
-            <ChainStep n={3} label="THE ANSWER" state={r.answer ? "done" : "waiting"}>
+            <ChainStep n={3} label="The answer" state={r.answer ? "done" : "waiting"}>
               <DarkField label="Answer">
                 <textarea {...FIELDS.saveRfi.answer} value={f.answer} rows={3} onChange={(e) => setF({ ...f, answer: e.target.value })}
                   placeholder="What the designer actually said, in their words where you can." className={darkInput} />
@@ -257,7 +255,7 @@ function RfiRow({ data, rfi: r, changes, revisions, open, onToggle, refresh }: {
                 </button>
               </div>
             </ChainStep>
-            <ChainStep n={4} label="APPROVAL"
+            <ChainStep n={4} label="Approval"
               state={r.approvalStatus === "approved" || r.approvalStatus === "not_required" ? "done"
                 : r.approvalStatus === "rejected" ? "blocked" : "waiting"}>
               <div className="flex flex-wrap items-end gap-2">
@@ -268,20 +266,20 @@ function RfiRow({ data, rfi: r, changes, revisions, open, onToggle, refresh }: {
                 {(["approved", "rejected", "not_required", "pending"] as const).map((s) => (
                   <button key={s} type="button" aria-pressed={r.approvalStatus === s} disabled={update.isPending}
                     onClick={() => update.mutate({ approvalStatus: s })}
-                    className={`min-h-10 rounded-lg px-3 text-xs font-bold ${r.approvalStatus === s ? "bg-[#c19a5b] text-[#221806]" : "border border-white/15 text-slate-300"}`}>
+                    className={`min-h-10 rounded-lg px-3 text-xs font-bold ${r.approvalStatus === s ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
                     {s.replace("_", " ")}
                   </button>
                 ))}
               </div>
-              <p className="mt-1.5 text-xs text-slate-500">
+              <p className="mt-1.5 text-xs text-[var(--dim)]">
                 The server refuses an approval without a named person. Intelligence can draft the
                 question; it can never close this step.
               </p>
             </ChainStep>
-            <ChainStep n={5} label="CHANGE EVENT & BUDGET IMPACT"
+            <ChainStep n={5} label="Change event & budget impact"
               state={changes.length ? "done" : "waiting"}>
               {changes.length === 0 ? (
-                <p className="text-sm text-slate-400">
+                <p className="text-sm text-[var(--dim)]">
                   No change recorded. If the answer costs money or time, record it now — a variation
                   discovered at final account is a dispute, not a line item.
                 </p>
@@ -328,7 +326,7 @@ function RfiForm({ data, onDone }: { data: Detail; onDone: (n: number) => void }
     onError: (e) => setError(errMsg(e, "Couldn't raise the RFI.")),
   });
   return (
-    <form className="mt-4 grid gap-2 rounded-lg border border-white/10 bg-[#141e2c] px-4 py-4 sm:grid-cols-3"
+    <form className="mt-4 grid gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-3)] px-4 py-4 sm:grid-cols-3"
       onSubmit={(e) => { e.preventDefault(); if (!f.subject.trim()) { setError("Give the RFI a subject."); return; } setError(""); save.mutate(); }}>
       <DarkField label="Subject" className="sm:col-span-2">
         <input {...FIELDS.saveRfi.subject} value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })}
@@ -375,21 +373,21 @@ function ChangeRow({ data, change: c, refresh }: { data: Detail; change: ChangeE
   const p = data.project!;
   const [open, setOpen] = useState(false);
   return (
-    <li className="rounded-lg border border-white/10 bg-[#10161f] px-3.5 py-3">
+    <li className="rounded-lg border border-[var(--border)] bg-[var(--surface-3)] px-3.5 py-3">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-        <span className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${
-          c.status === "approved" || c.status === "instructed" ? "bg-emerald-500/20 text-emerald-300"
-          : c.status === "rejected" ? "bg-red-500/20 text-red-300"
-          : c.status === "priced" ? "bg-[#2fb6d9]/20 text-[#7fd4ec]" : "bg-[#e8a13a]/20 text-[#f2c14e]"}`}>
+        <span className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${
+          c.status === "approved" || c.status === "instructed" ? "bg-[color-mix(in_srgb,var(--success)_20%,transparent)] text-[var(--success)]"
+          : c.status === "rejected" ? "bg-[color-mix(in_srgb,var(--danger)_20%,transparent)] text-[var(--danger-soft)]"
+          : c.status === "priced" ? "bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] text-[var(--accent-soft)]" : "bg-[color-mix(in_srgb,var(--amber)_20%,transparent)] text-[var(--warning-text)]"}`}>
           {c.status.toUpperCase()}
         </span>
         <span className="min-w-0 flex-1 font-semibold">{c.title}</span>
-        <span className="font-mono text-sm font-bold text-[#dcb87a]">
+        <span className="font-mono text-sm font-bold text-[var(--bronze-bright)]">
           {c.costImpact != null ? `${c.costImpact < 0 ? "−" : "+"}${money(p.currency, Math.abs(c.costImpact))}` : "UNPRICED"}
           {c.daysImpact ? ` · ${c.daysImpact > 0 ? "+" : ""}${c.daysImpact}d` : ""}
         </span>
       </div>
-      <p className="mt-1 text-xs leading-relaxed text-slate-400">
+      <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
         {[c.description, c.decidedBy && `Decided by ${c.decidedBy}`,
           c.boqItemId ? "Posted to the BOQ under Variations" : "Not in the BOQ yet"].filter(Boolean).join(" · ")}
       </p>
@@ -439,7 +437,7 @@ function ChangeForm({ data, rfi, existing, onDone }: {
     onError: (e) => setError(errMsg(e, "Couldn't save the change.")),
   });
   return (
-    <form className="mt-3 grid gap-2 rounded-lg border border-white/10 bg-[#141e2c] px-4 py-4 sm:grid-cols-3"
+    <form className="mt-3 grid gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-3)] px-4 py-4 sm:grid-cols-3"
       onSubmit={(e) => { e.preventDefault(); if (!f.title.trim()) { setError("Name the change."); return; } setError(""); save.mutate(); }}>
       <DarkField label="Change" className="sm:col-span-2">
         <input {...FIELDS.saveChangeEvent.title} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} className={darkInput} />
@@ -462,9 +460,9 @@ function ChangeForm({ data, rfi, existing, onDone }: {
       <DarkField label="What changed, and why" className="sm:col-span-3">
         <textarea {...FIELDS.saveChangeEvent.description} value={f.description} rows={2} onChange={(e) => setF({ ...f, description: e.target.value })} className={darkInput} />
       </DarkField>
-      <label className="flex items-center gap-2 text-sm text-slate-300 sm:col-span-2">
+      <label className="flex items-center gap-2 text-sm text-[var(--dim)] sm:col-span-2">
         <input type="checkbox" checked={f.postToBoq} onChange={(e) => setF({ ...f, postToBoq: e.target.checked })}
-          className="h-4 w-4 accent-[#c19a5b]" />
+          className="h-4 w-4 accent-[var(--bronze)]" />
         Post the impact to the BOQ under Variations{rfi ? `, labelled ${rfiRef(rfi.number)}` : ""}
       </label>
       <div>
@@ -553,20 +551,20 @@ export function FieldLoop({ data, invalidate }: { data: Detail; invalidate: () =
   };
 
   return (
-    <DarkPanel kicker="FIELD LOOP · DESIGNED FOR THE SITE, NOT THE OFFICE"
+    <DarkPanel id="build-field" kicker="Field loop · designed for the site, not the office"
       title="What happened on site today"
       sub="Daily logs, inspections, punch items, submittals, photos and task updates in one place. Written records queue on the phone when there's no signal and sync into the project record when there is."
       action={(
-        <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 font-mono text-[10px] font-bold ${
-          online ? "bg-emerald-500/15 text-emerald-300" : "bg-[#e8a13a]/20 text-[#f2c14e]"}`}>
-          <span className={`h-2 w-2 rounded-full ${online ? "bg-emerald-400" : "bg-[#f2c14e]"}`} aria-hidden />
+        <span className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 font-mono text-[11px] font-bold ${
+          online ? "bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]" : "bg-[color-mix(in_srgb,var(--amber)_20%,transparent)] text-[var(--warning-text)]"}`}>
+          <span className={`h-2 w-2 rounded-full ${online ? "bg-[var(--success)]" : "bg-[var(--warning-text)]"}`} aria-hidden />
           {online ? "ONLINE" : "OFFLINE — QUEUEING"}
         </span>
       )}>
       {queue.length > 0 && (
-        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-[#e8a13a]/50 bg-[#e8a13a]/8 px-4 py-3">
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-[color-mix(in_srgb,var(--amber)_50%,transparent)] bg-[color-mix(in_srgb,var(--amber)_8%,transparent)] px-4 py-3">
           <p className="min-w-0 flex-1 text-sm leading-relaxed">
-            <span className="font-bold text-[#f2c14e]">{queue.length} item{queue.length === 1 ? "" : "s"} waiting on this phone.</span>{" "}
+            <span className="font-bold text-[var(--warning-text)]">{queue.length} item{queue.length === 1 ? "" : "s"} waiting on this phone.</span>{" "}
             {queue.map((q) => (q.type === "record" ? q.record.title : `Task: ${q.title}`)).join(" · ")}
           </p>
           <button type="button" disabled={sync.isPending} onClick={() => sync.mutate()} className={bronzeBtn}>
@@ -575,7 +573,7 @@ export function FieldLoop({ data, invalidate }: { data: Detail; invalidate: () =
           <button type="button" onClick={() => storeQueue([])} className={darkBtn}>Discard</button>
         </div>
       )}
-      {message && <p className="mb-3 rounded-lg bg-[#2fb6d9]/10 px-4 py-2.5 text-sm leading-relaxed text-[#aee6f5]">{message}</p>}
+      {message && <p className="mb-3 rounded-lg bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] px-4 py-2.5 text-sm leading-relaxed text-[var(--accent-soft)]">{message}</p>}
       <ErrorLine error={error} />
 
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Field record type">
@@ -585,14 +583,14 @@ export function FieldLoop({ data, invalidate }: { data: Detail; invalidate: () =
             r.kind === k.id && ["open", "failed", "under review", "submitted"].includes(r.status)).length;
           return (
             <button key={k.id} type="button" aria-pressed={kind === k.id} onClick={() => setKind(k.id)}
-              className={`min-h-10 rounded-full px-4 text-sm font-bold ${kind === k.id ? "bg-[#c19a5b] text-[#221806]" : "border border-white/15 text-slate-300"}`}>
+              className={`min-h-10 rounded-full px-4 text-sm font-bold ${kind === k.id ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
               {k.label} {count}
-              {attention > 0 && <span className="ml-1.5 rounded-full bg-red-500 px-1.5 py-0.5 font-mono text-[10px] text-white">{attention}</span>}
+              {attention > 0 && <span className="ml-1.5 rounded-full bg-red-500 px-1.5 py-0.5 font-mono text-[11px] text-white">{attention}</span>}
             </button>
           );
         })}
       </div>
-      <p className="mt-2 text-sm text-slate-400">{KINDS.find((k) => k.id === kind)!.hint}</p>
+      <p className="mt-2 text-sm text-[var(--dim)]">{KINDS.find((k) => k.id === kind)!.hint}</p>
 
       <FieldForm key={kind} data={data} kind={kind} photos={photos} online={online}
         onSaved={(m) => { setMessage(m); refresh(); }}
@@ -602,7 +600,7 @@ export function FieldLoop({ data, invalidate }: { data: Detail; invalidate: () =
         }} />
 
       {records.length === 0 ? (
-        <p className="mt-4 text-sm leading-relaxed text-slate-400">
+        <p className="mt-4 text-sm leading-relaxed text-[var(--dim)]">
           No {KINDS.find((k) => k.id === kind)!.label.toLowerCase()} yet. The first one takes a minute
           and it's the record everyone wishes existed when the programme slips.
         </p>
@@ -615,7 +613,7 @@ export function FieldLoop({ data, invalidate }: { data: Detail; invalidate: () =
       <div className="mt-6 grid items-start gap-4 lg:grid-cols-2">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-slate-400">
+            <p className="text-xs font-semibold text-[var(--dim)]">
               SITE PHOTOS · {photos.length}
             </p>
             <span className="flex-1" />
@@ -626,7 +624,7 @@ export function FieldLoop({ data, invalidate }: { data: Detail; invalidate: () =
             </label>
           </div>
           {photos.length === 0 ? (
-            <p className="mt-2.5 text-sm leading-relaxed text-slate-400">
+            <p className="mt-2.5 text-sm leading-relaxed text-[var(--dim)]">
               Photos are dated and filed in the CDE automatically, then any inspection or punch item
               can point at one. 360° site walks need a capture partner — that's an integration on
               the roadmap, not a button that pretends.
@@ -637,7 +635,7 @@ export function FieldLoop({ data, invalidate }: { data: Detail; invalidate: () =
                 <li key={ph.id}>
                   <a href={ph.url} target="_blank" rel="noreferrer">
                     <img src={ph.url} alt={ph.name} className="aspect-[4/3] w-full rounded-md object-cover" loading="lazy" />
-                    <span className="mt-1 block truncate font-mono text-[9px] text-slate-500">{ph.name}</span>
+                    <span className="mt-1 block break-words font-mono text-[11px] text-[var(--dim)]">{ph.name}</span>
                   </a>
                 </li>
               ))}
@@ -646,18 +644,18 @@ export function FieldLoop({ data, invalidate }: { data: Detail; invalidate: () =
         </div>
 
         <div>
-          <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-slate-400">
+          <p className="text-xs font-semibold text-[var(--dim)]">
             TASK UPDATES FROM SITE · {openTasks.length} OPEN
           </p>
           {openTasks.length === 0 ? (
-            <p className="mt-2.5 text-sm text-slate-400">No open Build or Engineering tasks. Add them at the foot of either division.</p>
+            <p className="mt-2.5 text-sm text-[var(--dim)]">No open Build or Engineering tasks. Add them at the foot of either division.</p>
           ) : (
             <ul className="mt-2.5 space-y-1.5">
               {openTasks.slice(0, 8).map((t) => (
-                <li key={t.id} className="flex items-center gap-2.5 rounded-lg border border-white/10 px-3.5 py-2.5">
+                <li key={t.id} className="flex items-center gap-2.5 rounded-lg border border-[var(--border)] px-3.5 py-2.5">
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold">{t.title}</span>
-                    <span className="font-mono text-[10px] text-slate-500">
+                    <span className="block break-words text-sm font-semibold">{t.title}</span>
+                    <span className="font-mono text-[11px] text-[var(--dim)]">
                       {t.division.toUpperCase()}{t.assignee ? ` · ${t.assignee.toUpperCase()}` : ""}
                       {t.dueDate ? ` · DUE ${t.dueDate}` : ""}
                     </span>
@@ -713,7 +711,7 @@ function FieldForm({ data, kind, photos, online, onSaved, onQueue }: {
   });
 
   return (
-    <form className="mt-4 grid gap-2 rounded-lg border border-white/10 bg-[#141e2c] px-4 py-4 sm:grid-cols-3"
+    <form className="mt-4 grid gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-3)] px-4 py-4 sm:grid-cols-3"
       onSubmit={(e) => {
         e.preventDefault();
         if (!f.title.trim()) { setError("Give it a title — one line is enough on site."); return; }
@@ -811,7 +809,7 @@ function FieldRow({ data, record: r, refresh }: { data: Detail; record: FieldRec
   const bad = r.status === "failed" || r.status === "rejected" || r.status === "open";
 
   return (
-    <li className={`flex gap-3 rounded-lg border px-4 py-3 ${bad ? "border-red-400/40 bg-red-500/[0.04]" : "border-white/10"}`}>
+    <li className={`flex gap-3 rounded-lg border px-4 py-3 ${bad ? "border-[color-mix(in_srgb,var(--danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--danger)_4%,transparent)]" : "border-[var(--border)]"}`}>
       {photo && (
         <a href={photo.url} target="_blank" rel="noreferrer" className="shrink-0">
           <img src={photo.url} alt={photo.name} className="h-16 w-20 rounded-md object-cover" loading="lazy" />
@@ -819,21 +817,21 @@ function FieldRow({ data, record: r, refresh }: { data: Detail; record: FieldRec
       )}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-          <span className="font-mono text-[10px] text-slate-500">{fmtDate(r.date).toUpperCase()}</span>
+          <span className="font-mono text-[11px] text-[var(--dim)]">{fmtDate(r.date).toUpperCase()}</span>
           <span className="min-w-0 flex-1 font-semibold leading-snug">{r.title}</span>
           <select aria-label={`Status of ${r.title}`} value={r.status} disabled={update.isPending}
             onChange={(e) => update.mutate(e.target.value)}
-            className="min-h-9 rounded-full border border-white/15 bg-[#1c232e] px-2 font-mono text-[11px] font-bold text-slate-200 [color-scheme:dark]">
+            className="min-h-9 rounded-full border border-[var(--border)] bg-[var(--surface-3)] px-2 font-mono text-[11px] font-bold text-[var(--text)] [color-scheme:dark]">
             {[...new Set([r.status, ...spec.statuses])].map((s) => <option key={s}>{s}</option>)}
           </select>
           <button type="button" aria-label={`Delete ${r.title}`} onClick={() => remove.mutate()}
-            className="min-h-9 px-1.5 text-slate-400 hover:text-red-300">✕</button>
+            className="min-h-9 px-1.5 text-[var(--dim)] hover:text-[var(--danger-soft)]">✕</button>
         </div>
-        <p className="mt-0.5 font-mono text-[10px] text-slate-500">
+        <p className="mt-0.5 font-mono text-[11px] text-[var(--dim)]">
           {[r.location, room && `${room.name} · ${floorName(room.floor)}`, r.assignee,
             r.weather, r.crew != null && `${r.crew} on site`].filter(Boolean).join(" · ").toUpperCase()}
         </p>
-        {r.detail && <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-slate-300">{r.detail}</p>}
+        {r.detail && <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-[var(--dim)]">{r.detail}</p>}
       </div>
     </li>
   );

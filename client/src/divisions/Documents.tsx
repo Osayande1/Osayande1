@@ -151,7 +151,7 @@ export function Documents({ data, invalidate }: { data: Detail; invalidate: () =
     <div className="space-y-3">
       <Panel title="Central Document Control"
         sub="One controlled register for all seven divisions — architectural, structural and MEP drawings, site documents, specifications, reports, BOQs, contracts, quotations, invoices, inspection records, correspondence and handover documents. Every document keeps its number across versions, its review record, and its audit history. Build's CDE files into these same rows.">
-        <dl className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-md border border-white/10 bg-white/10 sm:grid-cols-5">
+        <dl className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-md border border-[var(--border)] bg-[var(--surface-3)] sm:grid-cols-5">
           {([
             ["Live documents", String(c.stats.live)],
             ["Holding area", String(c.stats.holding)],
@@ -159,9 +159,9 @@ export function Documents({ data, invalidate }: { data: Detail; invalidate: () =
             ["Approved", String(c.stats.approved)],
             ["Storage used", sizeLabel(c.stats.bytes)],
           ] as [string, string][]).map(([k, v]) => (
-            <div key={k} className="bg-[#0c1726] px-3 py-2.5">
-              <dt className="font-mono text-[8.5px] font-bold uppercase tracking-[0.14em] text-slate-500">{k}</dt>
-              <dd className="mt-0.5 text-lg font-bold tracking-tight text-slate-100">{v}</dd>
+            <div key={k} className="bg-[var(--surface-2)] px-3 py-2.5">
+              <dt className="text-[11px] font-semibold text-[var(--dim)]">{k}</dt>
+              <dd className="mt-0.5 text-lg font-bold tracking-tight text-[var(--text)]">{v}</dd>
             </div>
           ))}
         </dl>
@@ -207,8 +207,8 @@ export function Documents({ data, invalidate }: { data: Detail; invalidate: () =
           </div>
         </div>
         <ErrorLine error={error} />
-        {notice && <p className="mt-2 text-sm font-semibold text-emerald-300" role="status">{notice}</p>}
-        <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
+        {notice && <p className="mt-2 text-sm font-semibold text-[var(--success)]" role="status">{notice}</p>}
+        <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
           Up to 16 MB per file; workspace storage limits apply. PDFs and images preview in the app.
           A drawing whose name breaks the convention (Project-Discipline-Level-Type-Role-Number)
           waits in the holding area instead of entering the register as issued information.
@@ -277,7 +277,7 @@ export function Documents({ data, invalidate }: { data: Detail; invalidate: () =
             ) : (
               <p className="text-sm text-[var(--dim)]">
                 This file type doesn't preview in the app.{" "}
-                <a href={preview.url} download={preview.name} className="font-bold text-[#7fd4ec] underline">
+                <a href={preview.url} download={preview.name} className="font-bold text-[var(--accent-soft)] underline">
                   Download {preview.name}
                 </a>
               </p>
@@ -296,17 +296,17 @@ export function Documents({ data, invalidate }: { data: Detail; invalidate: () =
         ) : (
           <ol className="mt-3 space-y-2">
             {c.audit.slice(0, 40).map((a) => (
-              <li key={a.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b border-white/6 pb-2 last:border-0">
-                <span className="font-mono text-[10px] tracking-wide text-slate-500">
+              <li key={a.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-b border-[var(--border)] pb-2 last:border-0">
+                <span className="font-mono text-[11px] tracking-wide text-[var(--dim)]">
                   {fmtDate(a.createdAt.slice(0, 10)).toUpperCase()}
                 </span>
                 <span className="text-sm font-bold">{a.action}</span>
-                {a.entity && <span className="text-sm text-slate-300">{a.entity}</span>}
-                <span className="text-sm text-slate-400">{a.detail}</span>
+                {a.entity && <span className="text-sm text-[var(--dim)]">{a.entity}</span>}
+                <span className="text-sm text-[var(--dim)]">{a.detail}</span>
                 {a.previousValue && a.newValue && (
-                  <span className="text-xs text-slate-500">{a.previousValue} → {a.newValue}</span>
+                  <span className="text-xs text-[var(--dim)]">{a.previousValue} → {a.newValue}</span>
                 )}
-                <span className="ml-auto font-mono text-[10px] tracking-wide text-slate-500">
+                <span className="ml-auto font-mono text-[11px] tracking-wide text-[var(--dim)]">
                   {a.actor.toUpperCase()}
                 </span>
               </li>
@@ -329,18 +329,18 @@ function DocumentGroup({ versions, reviews, previewId, onPreview, onNewVersion, 
   const [showHistory, setShowHistory] = useState(false);
   const live = versions.find((v) => v.status !== "superseded") ?? versions[0]!;
   return (
-    <li className="rounded-md border border-white/10 bg-white/[0.025] px-4 py-3">
+    <li className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-4 py-3">
       <DocumentRow doc={live} reviews={reviews.filter((r) => r.documentId === live.id)}
         previewing={previewId === live.id} onPreview={onPreview}
         onNewVersion={onNewVersion} refresh={refresh} />
       {versions.length > 1 && (
         <>
           <button type="button" onClick={() => setShowHistory(!showHistory)}
-            className="mt-2 min-h-8 font-mono text-[10px] font-bold tracking-wide text-[#7fd4ec]">
+            className="mt-2 min-h-8 font-mono text-[11px] font-bold tracking-wide text-[var(--accent-soft)]">
             {showHistory ? "HIDE" : "SHOW"} VERSION HISTORY · {versions.length} VERSIONS
           </button>
           {showHistory && (
-            <ul className="mt-2 space-y-2 border-l border-white/12 pl-3">
+            <ul className="mt-2 space-y-2 border-l border-[var(--border)] pl-3">
               {versions.filter((v) => v.id !== live.id).map((v) => (
                 <li key={v.id}>
                   <DocumentRow doc={v} reviews={reviews.filter((r) => r.documentId === v.id)}
@@ -403,27 +403,27 @@ function DocumentRow({ doc, reviews, previewing, onPreview, onNewVersion, refres
   });
 
   const reviewChip =
-    doc.reviewStatus === "approved" ? "bg-emerald-500/16 text-emerald-300"
-    : doc.reviewStatus === "rejected" ? "bg-red-500/16 text-red-300"
-    : doc.reviewStatus === "changes_requested" ? "bg-[#e8a13a]/16 text-[#f2c14e]"
-    : doc.reviewStatus === "in_review" ? "bg-[#2fb6d9]/16 text-[#7fd4ec]"
-    : "bg-slate-500/16 text-slate-300";
+    doc.reviewStatus === "approved" ? "bg-[color-mix(in_srgb,var(--success)_16%,transparent)] text-[var(--success)]"
+    : doc.reviewStatus === "rejected" ? "bg-[color-mix(in_srgb,var(--danger)_16%,transparent)] text-[var(--danger-soft)]"
+    : doc.reviewStatus === "changes_requested" ? "bg-[color-mix(in_srgb,var(--amber)_16%,transparent)] text-[var(--warning-text)]"
+    : doc.reviewStatus === "in_review" ? "bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-[var(--accent-soft)]"
+    : "bg-[var(--surface-3)] text-[var(--dim)]";
 
   return (
     <div className={historical ? "opacity-80" : ""}>
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-[11px] font-bold tracking-wide text-[#dcb87a]">{doc.docNumber}</span>
+            <span className="font-mono text-[11px] font-bold tracking-wide text-[var(--bronze-bright)]">{doc.docNumber}</span>
             <span className="font-bold leading-snug">{doc.name}</span>
-            <span className="rounded bg-white/7 px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wide text-slate-300">
+            <span className="rounded bg-[var(--surface-3)] px-1.5 py-0.5 font-mono text-[11px] font-bold tracking-wide text-[var(--dim)]">
               V{doc.version}
             </span>
-            <span className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wide ${reviewChip}`}>
+            <span className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-bold tracking-wide ${reviewChip}`}>
               {(REVIEW_LABELS[doc.reviewStatus] ?? doc.reviewStatus).toUpperCase()}
             </span>
           </p>
-          <p className="mt-1 text-xs leading-relaxed text-slate-400">
+          <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
             {doc.category} · {divisionById(doc.division).name}
             {doc.folder ? ` · ${doc.folder}` : ""} · {FILING_LABELS[doc.status] ?? doc.status}
             {" · "}{ACCESS_LABELS[doc.accessLevel] ?? doc.accessLevel}
@@ -431,17 +431,17 @@ function DocumentRow({ doc, reviews, previewing, onPreview, onNewVersion, refres
             {doc.uploadedBy ? ` · uploaded by ${doc.uploadedBy}` : ""}
             {" · "}{fmtDate(doc.createdAt.slice(0, 10))}
           </p>
-          {doc.description && <p className="mt-0.5 text-[13px] leading-relaxed text-slate-300">{doc.description}</p>}
+          {doc.description && <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--dim)]">{doc.description}</p>}
           {doc.restricted && (
-            <p className="mt-1 text-xs font-semibold text-[#f2c14e]">
+            <p className="mt-1 text-xs font-semibold text-[var(--warning-text)]">
               Approvers-only document — the file is withheld from your account. Ask an approver for access.
             </p>
           )}
           {reviews.length > 0 && (
             <ul className="mt-1.5 space-y-0.5">
               {reviews.slice(0, 4).map((r) => (
-                <li key={r.id} className="text-xs text-slate-400">
-                  <strong className="text-slate-200">{REVIEW_LABELS[r.status] ?? r.status}</strong>
+                <li key={r.id} className="text-xs text-[var(--dim)]">
+                  <strong className="text-[var(--text)]">{REVIEW_LABELS[r.status] ?? r.status}</strong>
                   {" by "}{r.reviewer} · {fmtDate(r.createdAt.slice(0, 10))}
                   {r.notes ? ` · “${r.notes}”` : ""}
                 </li>
@@ -456,11 +456,11 @@ function DocumentRow({ doc, reviews, previewing, onPreview, onNewVersion, refres
         {doc.url && (
           <>
             <button type="button" onClick={() => onPreview(previewing ? null : doc.id)}
-              className="min-h-9 rounded-md border border-white/16 px-3 text-xs font-bold hover:border-[#2fb6d9]">
+              className="min-h-9 rounded-md border border-[var(--border)] px-3 text-xs font-bold hover:border-[var(--accent)]">
               {previewing ? "Close preview" : "Preview"}
             </button>
             <a href={doc.url} download={doc.name}
-              className="inline-flex min-h-9 items-center rounded-md border border-white/16 px-3 text-xs font-bold hover:border-[#2fb6d9]">
+              className="inline-flex min-h-9 items-center rounded-md border border-[var(--border)] px-3 text-xs font-bold hover:border-[var(--accent)]">
               Download
             </a>
           </>
@@ -470,17 +470,17 @@ function DocumentRow({ doc, reviews, previewing, onPreview, onNewVersion, refres
             <input type="file" className="sr-only" id={`doc-version-${doc.id}`}
               onChange={(e) => { onNewVersion(e.target.files, doc.id); e.target.value = ""; }} />
             <label htmlFor={`doc-version-${doc.id}`}
-              className="inline-flex min-h-9 cursor-pointer items-center rounded-md border border-[#c19a5b]/50 px-3 text-xs font-bold text-[#dcb87a] hover:border-[#dcb87a]">
+              className="inline-flex min-h-9 cursor-pointer items-center rounded-md border border-[color-mix(in_srgb,var(--bronze)_50%,transparent)] px-3 text-xs font-bold text-[var(--bronze-bright)] hover:border-[var(--bronze-bright)]">
               Upload new version
             </label>
           </>
         )}
         <button type="button" onClick={() => setPanel(panel === "review" ? "" : "review")}
-          className="min-h-9 rounded-md border border-white/16 px-3 text-xs font-bold hover:border-[#2fb6d9]">
+          className="min-h-9 rounded-md border border-[var(--border)] px-3 text-xs font-bold hover:border-[var(--accent)]">
           Review / approve
         </button>
         <button type="button" onClick={() => setPanel(panel === "file" ? "" : "file")}
-          className="min-h-9 rounded-md border border-white/16 px-3 text-xs font-bold hover:border-[#2fb6d9]">
+          className="min-h-9 rounded-md border border-[var(--border)] px-3 text-xs font-bold hover:border-[var(--accent)]">
           Re-file
         </button>
         <DeleteBtn label={`Delete ${doc.docNumber} version ${doc.version}`}
@@ -489,7 +489,7 @@ function DocumentRow({ doc, reviews, previewing, onPreview, onNewVersion, refres
       <ErrorLine error={error} />
 
       {panel === "review" && (
-        <form className="mt-3 grid gap-2 rounded-md bg-[#0b1624]/70 px-3.5 py-3 sm:grid-cols-[minmax(0,220px)_180px_minmax(0,1fr)_auto]"
+        <form className="mt-3 grid gap-2 rounded-md bg-[color-mix(in_srgb,var(--surface)_70%,transparent)] px-3.5 py-3 sm:grid-cols-[minmax(0,220px)_180px_minmax(0,1fr)_auto]"
           onSubmit={(e) => {
             e.preventDefault();
             if (!reviewer.trim()) { setError("Name the reviewer — approvals are personal, never anonymous."); return; }
@@ -522,7 +522,7 @@ function DocumentRow({ doc, reviews, previewing, onPreview, onNewVersion, refres
       )}
 
       {panel === "file" && (
-        <form className="mt-3 grid gap-2 rounded-md bg-[#0b1624]/70 px-3.5 py-3 sm:grid-cols-2 lg:grid-cols-3"
+        <form className="mt-3 grid gap-2 rounded-md bg-[color-mix(in_srgb,var(--surface)_70%,transparent)] px-3.5 py-3 sm:grid-cols-2 lg:grid-cols-3"
           onSubmit={(e) => { e.preventDefault(); file.mutate(); }}>
           <Field label="Name">
             <input {...FIELDS.setDocumentCde.name} aria-label={`Name for ${doc.docNumber}`} value={name}
@@ -569,7 +569,7 @@ function DocumentRow({ doc, reviews, previewing, onPreview, onNewVersion, refres
               {file.isPending ? "Filing…" : "Save filing"}
             </button>
           </div>
-          <p className="text-xs leading-relaxed text-slate-500 sm:col-span-2 lg:col-span-3">
+          <p className="text-[13px] leading-relaxed text-[var(--dim)] sm:col-span-2 lg:col-span-3">
             Publishing needs the issue-revisions capability. Every re-file is written to the audit
             history with its previous and new filing.
           </p>

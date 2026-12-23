@@ -24,20 +24,20 @@ export function reportClientTiming(
 }
 
 const chip = (cls: string) =>
-  `inline-flex shrink-0 items-center rounded-md px-2.5 py-1 font-mono text-[10px] font-bold tracking-wide ${cls}`;
+  `inline-flex shrink-0 items-center rounded-md px-2.5 py-1 font-mono text-[11px] font-bold tracking-wide ${cls}`;
 
 export const STATUS_CHIP: Record<string, { label: string; cls: string }> = {
-  working: { label: "WORKING", cls: "bg-emerald-500/15 text-emerald-300" },
-  partially_working: { label: "PARTIALLY WORKING", cls: "bg-[#e8a13a]/15 text-[#f2c14e]" },
-  broken: { label: "BROKEN", cls: "bg-red-500/15 text-red-300" },
-  not_implemented: { label: "NOT IMPLEMENTED", cls: "bg-slate-500/15 text-slate-300" },
-  implemented_not_verified: { label: "IMPLEMENTED — NOT VERIFIED", cls: "bg-[#2fb6d9]/15 text-[#7fd4ec]" },
-  roadmap: { label: "ROADMAP", cls: "bg-slate-500/15 text-slate-300" },
-  not_connected: { label: "NOT CONNECTED", cls: "bg-[#f2c14e]/12 text-[#f2c14e]" },
+  working: { label: "WORKING", cls: "bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]" },
+  partially_working: { label: "PARTIALLY WORKING", cls: "bg-[color-mix(in_srgb,var(--amber)_15%,transparent)] text-[var(--warning-text)]" },
+  broken: { label: "BROKEN", cls: "bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] text-[var(--danger-soft)]" },
+  not_implemented: { label: "NOT IMPLEMENTED", cls: "bg-[var(--surface-3)] text-[var(--dim)]" },
+  implemented_not_verified: { label: "IMPLEMENTED — NOT VERIFIED", cls: "bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] text-[var(--accent-soft)]" },
+  roadmap: { label: "ROADMAP", cls: "bg-[var(--surface-3)] text-[var(--dim)]" },
+  not_connected: { label: "NOT CONNECTED", cls: "bg-[color-mix(in_srgb,var(--warning-text)_12%,transparent)] text-[var(--warning-text)]" },
 };
 
 export function StatusChip6({ status }: { status: string }) {
-  const s = STATUS_CHIP[status] ?? { label: status.replace(/_/g, " ").toUpperCase(), cls: "bg-slate-500/15 text-slate-300" };
+  const s = STATUS_CHIP[status] ?? { label: status.replace(/_/g, " ").toUpperCase(), cls: "bg-[var(--surface-3)] text-[var(--dim)]" };
   return <span className={chip(s.cls)}>{s.label}</span>;
 }
 
@@ -69,8 +69,8 @@ export function PaymentStatusPanel() {
         <>
           <p role="status" className={`mt-3 rounded-md border px-4 py-3 text-sm leading-relaxed ${
             d.anyPayableOnline
-              ? "border-emerald-400/40 bg-emerald-500/10 text-emerald-100"
-              : "border-[#c19a5b]/60 bg-[#c19a5b]/10 text-[#f7e3c0]"}`}>
+              ? "border-[color-mix(in_srgb,var(--success)_40%,transparent)] bg-[color-mix(in_srgb,var(--success)_10%,transparent)] text-[var(--success)]"
+              : "border-[color-mix(in_srgb,var(--bronze)_60%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_10%,transparent)] text-[var(--bronze-bright)]"}`}>
             {d.anyPayableOnline
               ? <><strong>Payable online.</strong> A provider passed the test-checkout checklist and is in live mode; checkout still activates a plan only after server-to-server verification of amount, currency and reference.</>
               : d.anyConnected
@@ -80,14 +80,14 @@ export function PaymentStatusPanel() {
           <div className="mt-3 grid gap-3 lg:grid-cols-2">
             {d.providers.map((p) => (
               <section key={p.provider} aria-label={`${p.name} payment status`}
-                className="rounded-md border border-white/10 bg-white/[0.025] px-4 py-3">
+                className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-4 py-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <h4 className="min-w-0 flex-1 font-bold tracking-tight">{p.name}</h4>
                   <span className={chip(p.payableOnline
-                    ? "bg-emerald-500/15 text-emerald-300"
+                    ? "bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]"
                     : p.connected
-                      ? "bg-[#e8a13a]/15 text-[#f2c14e]"
-                      : "bg-[#f2c14e]/12 text-[#f2c14e]")}>
+                      ? "bg-[color-mix(in_srgb,var(--amber)_15%,transparent)] text-[var(--warning-text)]"
+                      : "bg-[color-mix(in_srgb,var(--warning-text)_12%,transparent)] text-[var(--warning-text)]")}>
                     {p.payableOnline ? "● PAYABLE ONLINE · LIVE"
                       : p.connected ? `● KEY SAVED · ${p.mode.toUpperCase()} · NOT YET VERIFIED FOR LIVE`
                       : "○ NOT CONNECTED"}
@@ -103,21 +103,21 @@ export function PaymentStatusPanel() {
                     ["Attempts", `${p.attempts} total · ${p.verifiedAttempts} verified · ${p.awaitingVerification} awaiting · ${p.failedAttempts} failed`],
                   ] as [string, string][]).map(([k, v]) => (
                     <div key={k}>
-                      <dt className="font-mono text-[9px] font-bold uppercase tracking-[0.14em] text-slate-500">{k}</dt>
+                      <dt className="text-xs font-semibold text-[var(--dim)]">{k}</dt>
                       <dd className="mt-0.5 font-semibold leading-snug">{v}</dd>
                     </div>
                   ))}
                 </dl>
-                <h5 className="mt-4 font-mono text-[10px] font-bold tracking-[0.16em] text-[#7fd4ec]">
+                <h5 className="mt-4 text-xs font-semibold text-[var(--accent-soft)]">
                   TEST-CHECKOUT CHECKLIST — MUST PASS BEFORE LIVE PAYMENT
                 </h5>
                 <ol className="mt-2 space-y-1.5 text-sm leading-relaxed">
                   {p.checklist.map((item) => (
                     <li key={item.key} className="flex gap-2">
-                      <span aria-hidden className={item.done ? "text-emerald-300" : "text-slate-500"}>
+                      <span aria-hidden className={item.done ? "text-[var(--success)]" : "text-[var(--dim)]"}>
                         {item.done ? "✓" : "○"}
                       </span>
-                      <span className={item.done ? "" : "text-slate-400"}>
+                      <span className={item.done ? "" : "text-[var(--dim)]"}>
                         {item.label}
                         <span className="sr-only">{item.done ? " — done" : " — not done"}</span>
                       </span>
@@ -127,7 +127,7 @@ export function PaymentStatusPanel() {
               </section>
             ))}
           </div>
-          <p className="mt-3 text-xs leading-relaxed text-slate-500">
+          <p className="mt-3 text-[13px] leading-relaxed text-[var(--dim)]">
             Secret keys are never stored: the founder supplies one transiently to verify a single
             payment server-to-server. A browser checkout callback is not proof of payment — the
             attempt waits as “awaiting verification” until the provider confirms it.
@@ -145,11 +145,11 @@ export function PaymentStatusPanel() {
 type Submission = ApiResponse<typeof api, "getSupplierSubmissions">["submissions"][number];
 
 const SUBMISSION_STATUS: Record<string, { label: string; cls: string }> = {
-  submitted: { label: "SUBMITTED — AWAITING VERIFIER", cls: "bg-[#e8a13a]/15 text-[#f2c14e]" },
-  under_review: { label: "UNDER REVIEW", cls: "bg-[#2fb6d9]/15 text-[#7fd4ec]" },
-  verified: { label: "VERIFIED — IN THE LEDGER", cls: "bg-emerald-500/15 text-emerald-300" },
-  rejected: { label: "REJECTED", cls: "bg-red-500/15 text-red-300" },
-  needs_info: { label: "MORE INFORMATION NEEDED", cls: "bg-orange-500/15 text-orange-300" },
+  submitted: { label: "SUBMITTED — AWAITING VERIFIER", cls: "bg-[color-mix(in_srgb,var(--amber)_15%,transparent)] text-[var(--warning-text)]" },
+  under_review: { label: "UNDER REVIEW", cls: "bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] text-[var(--accent-soft)]" },
+  verified: { label: "VERIFIED — IN THE LEDGER", cls: "bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]" },
+  rejected: { label: "REJECTED", cls: "bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] text-[var(--danger-soft)]" },
+  needs_info: { label: "MORE INFORMATION NEEDED", cls: "bg-[color-mix(in_srgb,var(--amber)_15%,transparent)] text-[var(--warning-text)]" },
 };
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -168,7 +168,8 @@ export function SupplierWorkflow() {
     kind: "price" as "price" | "product", supplierName: "", submittedBy: "",
     material: "", productName: "", brand: "", specification: "", unit: "bag",
     price: "", currency: "NGN", country: "", countryCode: "", region: "", city: "",
-    availability: "", delivery: "", source: "", sourceDate: today(), notes: "",
+    availability: "", delivery: "", supplierLocation: "", deliveryCharge: "",
+    source: "", sourceDate: today(), notes: "",
   });
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["supplier-submissions"] });
@@ -184,6 +185,8 @@ export function SupplierWorkflow() {
       price: Number(f.price), currency: f.currency.trim().toUpperCase() || "NGN",
       country: f.country.trim(), countryCode: f.countryCode, region: f.region.trim(),
       city: f.city.trim(), availability: f.availability.trim(), delivery: f.delivery.trim(),
+      supplierLocation: f.supplierLocation.trim(),
+      deliveryCharge: f.deliveryCharge.trim() ? Number(f.deliveryCharge) : null,
       source: f.source.trim(), sourceDate: f.sourceDate, notes: f.notes.trim(),
     }),
     onSuccess: (r) => { setMessage(r.message); setError(""); setOpen(false); setEditing(null); refresh(); },
@@ -199,6 +202,8 @@ export function SupplierWorkflow() {
       specification: s.specification, unit: s.unit, price: String(s.price),
       currency: s.currency, country: s.country, countryCode: s.countryCode,
       region: s.region, city: s.city, availability: s.availability, delivery: s.delivery,
+      supplierLocation: s.supplierLocation,
+      deliveryCharge: s.deliveryCharge != null ? String(s.deliveryCharge) : "",
       source: s.source, sourceDate: s.sourceDate, notes: s.notes,
     });
     setOpen(true);
@@ -213,17 +218,17 @@ export function SupplierWorkflow() {
           </button>
         : undefined}
     >
-      <p role="status" className="mt-3 rounded-md border border-[#c19a5b]/45 bg-[#c19a5b]/[0.07] px-4 py-2.5 text-sm text-slate-300">
-        <span className="font-mono text-[9px] font-bold tracking-[0.2em] text-[#dcb87a]">LIVE SUPPLIER FEED: NOT CONNECTED · </span>
+      <p role="status" className="mt-3 rounded-md border border-[color-mix(in_srgb,var(--bronze)_45%,transparent)] bg-[var(--bronze)]/[0.07] px-4 py-2.5 text-sm text-[var(--dim)]">
+        <span className="text-xs font-semibold text-[var(--bronze-bright)]">Live supplier feed: not connected ·</span>
         {pending.length} submission{pending.length === 1 ? "" : "s"} awaiting verification ·{" "}
         {rows.filter((r) => r.status === "verified").length} verified
         {queue.data?.isFounder ? " · you see the platform queue as founder" : ""}
       </p>
-      {message && <p role="status" className="mt-2 text-sm text-emerald-300">{message}</p>}
+      {message && <p role="status" className="mt-2 text-sm text-[var(--success)]">{message}</p>}
       {queue.isPending && <p className="mt-3 text-sm text-[var(--dim)]" role="status">Reading the verification queue…</p>}
       {queue.isError && <ErrorLine error={errMsg(queue.error, "The queue couldn't load.")} />}
       {open && (
-        <form className="mt-4 grid gap-3 rounded-md border border-white/12 bg-white/[0.025] p-3.5"
+        <form className="mt-4 grid gap-3 rounded-md border border-[var(--border)] bg-[var(--surface-3)] p-3.5"
           onSubmit={(e) => {
             e.preventDefault();
             if (!f.supplierName.trim() || !f.submittedBy.trim()) { setError("Name the supplier and who is submitting."); return; }
@@ -237,7 +242,7 @@ export function SupplierWorkflow() {
             {(["price", "product"] as const).map((k) => (
               <button key={k} type="button" aria-pressed={f.kind === k}
                 onClick={() => setF({ ...f, kind: k })}
-                className={`min-h-11 rounded-md px-4 text-sm font-bold ${f.kind === k ? "bg-[#2fb6d9] text-[#03202b]" : "border border-white/15 text-slate-200"}`}>
+                className={`min-h-11 rounded-md px-4 text-sm font-bold ${f.kind === k ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--text)]"}`}>
                 {k === "price" ? "Material price" : "Product"}
               </button>
             ))}
@@ -308,6 +313,14 @@ export function SupplierWorkflow() {
               <input {...FIELDS.submitSupplierSubmission.delivery} value={f.delivery}
                 onChange={(e) => setF({ ...f, delivery: e.target.value })} className={inputCls} placeholder="Delivery area / charge basis" />
             </Field>
+            <Field label="Supplier location">
+              <input {...FIELDS.submitSupplierSubmission.supplierLocation} value={f.supplierLocation}
+                onChange={(e) => setF({ ...f, supplierLocation: e.target.value })} className={inputCls} placeholder="Where the supplier is" />
+            </Field>
+            <Field label="Delivery charge (optional)">
+              <input {...FIELDS.submitSupplierSubmission.deliveryCharge} value={f.deliveryCharge} inputMode="decimal"
+                onChange={(e) => setF({ ...f, deliveryCharge: e.target.value })} className={inputCls} />
+            </Field>
             <Field label="Source (quotation / price list / survey)">
               <input {...FIELDS.submitSupplierSubmission.source} value={f.source}
                 onChange={(e) => setF({ ...f, source: e.target.value })} className={inputCls} />
@@ -375,7 +388,7 @@ function SubmissionRow({ s, refresh, onEdit }: {
     setError(""); decide.mutate(decision);
   };
   return (
-    <li className="rounded-md border border-white/10 bg-white/[0.025] px-3.5 py-3">
+    <li className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3.5 py-3">
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 font-bold leading-snug">
           {s.kind === "price" ? s.material : s.productName}
@@ -383,13 +396,15 @@ function SubmissionRow({ s, refresh, onEdit }: {
         </p>
         <span className={chip(st.cls)}>{st.label}</span>
       </div>
-      <p className="mt-1 text-[13px] leading-relaxed text-slate-400">
+      <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
         {s.supplierName} · submitted by {s.submittedBy}
         {[s.city, s.region, s.country].filter(Boolean).length
           ? ` · ${[s.city, s.region, s.country].filter(Boolean).join(", ")}` : ""}
         {s.specification ? ` · ${s.specification}` : ""}
         {s.availability ? ` · ${s.availability}` : ""}
+        {s.supplierLocation ? ` · supplier at ${s.supplierLocation}` : ""}
         {s.delivery ? ` · delivery: ${s.delivery}` : ""}
+        {s.deliveryCharge != null ? ` · delivery charge ${s.currency} ${s.deliveryCharge.toLocaleString()}` : ""}
         <br />
         Source: {s.source} · {fmtDate(s.sourceDate)}
         {s.notes ? ` — ${s.notes}` : ""}
@@ -414,7 +429,7 @@ function SubmissionRow({ s, refresh, onEdit }: {
         {s.status !== "verified" && (
           <>
             <button type="button" disabled={decide.isPending} onClick={() => decideWith("verified")}
-              className="min-h-11 rounded-md bg-emerald-500/85 px-4 text-sm font-bold text-emerald-950 disabled:opacity-60">
+              className="min-h-11 rounded-md bg-[color-mix(in_srgb,var(--success)_85%,transparent)] px-4 text-sm font-bold text-[var(--on-accent)] disabled:opacity-60">
               Verify & publish to ledger
             </button>
             <button type="button" disabled={decide.isPending} onClick={() => decideWith("under_review")} className={ghostBtn}>
@@ -424,7 +439,7 @@ function SubmissionRow({ s, refresh, onEdit }: {
               Request more information
             </button>
             <button type="button" disabled={decide.isPending} onClick={() => decideWith("rejected")}
-              className="min-h-11 rounded-md border border-red-400/50 px-4 text-sm font-bold text-red-200 disabled:opacity-60">
+              className="min-h-11 rounded-md border border-[color-mix(in_srgb,var(--danger)_50%,transparent)] px-4 text-sm font-bold text-[var(--danger-soft)] disabled:opacity-60">
               Reject
             </button>
           </>
@@ -436,7 +451,7 @@ function SubmissionRow({ s, refresh, onEdit }: {
           <DeleteBtn label={`Delete submission from ${s.supplierName}`} onClick={() => remove.mutate()} />
         )}
       </div>
-      {message && <p role="status" className="mt-2 text-sm text-emerald-300">{message}</p>}
+      {message && <p role="status" className="mt-2 text-sm text-[var(--success)]">{message}</p>}
       <ErrorLine error={error} />
     </li>
   );
@@ -514,16 +529,16 @@ export function StandardsPage() {
   return (
     <main className="mx-auto max-w-6xl space-y-3 px-3 pb-8 pt-3 sm:px-4">
       <div className="app-ribbon px-4 py-4">
-        <p className="font-mono text-[9px] font-bold tracking-[0.22em] text-[#7fd4ec]">GLOBAL STANDARDS LIBRARY</p>
-        <h1 className="mt-0.5 text-xl font-bold tracking-tight sm:text-2xl">
+        <p className="text-xs font-semibold text-[var(--accent-soft)]">Global standards library</p>
+        <h1 className="mt-0.5 page-title">
           Regulations by jurisdiction — recorded, sourced, or unknown
         </h1>
-        <p className="mt-1 max-w-3xl text-sm leading-relaxed text-slate-400">
+        <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
           Project creation covers {COUNTRIES.length} countries/territories, each with its own
           jurisdiction, currency, units and timezone, and Site loads real Open-Meteo weather for the
           project coordinates. Regulations are different: ARCHSPHERE ships no regulation text and
           invents none. A standard appears here only when you record it from a named, dated source;
-          everywhere else is marked <strong className="text-slate-200">unknown — not yet recorded</strong>,
+          everywhere else is marked <strong className="text-[var(--text)]">unknown — not yet recorded</strong>,
           and agents keep regulatory answers general until it is.
         </p>
       </div>
@@ -553,19 +568,19 @@ export function StandardsPage() {
               <ul className="mt-3 space-y-2">
                 {d.projectJurisdictions.map((j) => (
                   <li key={`${j.country}|${j.jurisdiction}`}
-                    className="flex flex-wrap items-center gap-3 rounded-md border border-white/10 bg-white/[0.025] px-3.5 py-3">
+                    className="flex flex-wrap items-center gap-3 rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3.5 py-3">
                     <span className="min-w-0 flex-1">
                       <span className="block font-bold leading-tight">
                         {j.jurisdiction ? `${j.jurisdiction}, ` : ""}{j.country}
                       </span>
-                      <span className="block text-sm text-slate-400">
+                      <span className="block text-sm text-[var(--dim)]">
                         {j.projects} project{j.projects === 1 ? "" : "s"} · regulatory context{" "}
                         {j.regulatoryContextRecorded ? "recorded on the project" : "not recorded"}
                       </span>
                     </span>
                     {j.standardsRecorded > 0
-                      ? <span className={chip("bg-emerald-500/15 text-emerald-300")}>{j.standardsRecorded} STANDARD{j.standardsRecorded === 1 ? "" : "S"} RECORDED</span>
-                      : <span className={chip("bg-[#f2c14e]/12 text-[#f2c14e]")}>UNKNOWN — NOT YET RECORDED</span>}
+                      ? <span className={chip("bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]")}>{j.standardsRecorded} STANDARD{j.standardsRecorded === 1 ? "" : "S"} RECORDED</span>
+                      : <span className={chip("bg-[color-mix(in_srgb,var(--warning-text)_12%,transparent)] text-[var(--warning-text)]")}>Unknown — not yet recorded</span>}
                   </li>
                 ))}
               </ul>
@@ -579,10 +594,10 @@ export function StandardsPage() {
                 </select>
               </Field>
               {checkedCountry && (
-                <p role="status" className="text-sm leading-relaxed text-slate-300">
+                <p role="status" className="text-sm leading-relaxed text-[var(--dim)]">
                   {checkedStandards.length
                     ? <><strong>{checkedCountry.name}:</strong> {checkedStandards.length} recorded standard{checkedStandards.length === 1 ? "" : "s"} ({checkedStandards.filter((s) => s.status === "verified").length} verified). See the library below.</>
-                    : <><strong>{checkedCountry.name}:</strong> <span className="text-[#f2c14e]">unknown — nothing recorded yet.</span> Record the applicable standard from its official publication and it appears here with source and date.</>}
+                    : <><strong>{checkedCountry.name}:</strong> <span className="text-[var(--warning-text)]">unknown — nothing recorded yet.</span> Record the applicable standard from its official publication and it appears here with source and date.</>}
                 </p>
               )}
             </div>
@@ -596,7 +611,7 @@ export function StandardsPage() {
               onChange={(e) => setQuery(e.target.value)} placeholder="Search country, jurisdiction, title, reference…"
               className={`${inputCls} mt-3`} />
             {open && (
-              <form className="mt-4 grid gap-3 rounded-md border border-white/12 bg-white/[0.025] p-3.5"
+              <form className="mt-4 grid gap-3 rounded-md border border-[var(--border)] bg-[var(--surface-3)] p-3.5"
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!f.title.trim() || !f.country.trim()) { setError("A standard needs a title and a country."); return; }
@@ -674,29 +689,29 @@ export function StandardsPage() {
                 authority. Record the first standard from its official publication.
               </Empty>
             ) : grouped.length === 0 ? (
-              <p className="mt-4 text-sm text-slate-400">Nothing recorded matches “{query}”.</p>
+              <p className="mt-4 text-sm text-[var(--dim)]">Nothing recorded matches “{query}”.</p>
             ) : grouped.map(([place, rows]) => (
               <section key={place} aria-label={`Standards for ${place}`} className="mt-4">
-                <h4 className="font-mono text-[10px] font-bold tracking-[0.16em] text-[#dcb87a]">
+                <h4 className="text-xs font-semibold text-[var(--bronze-bright)]">
                   {place.toUpperCase()} · {rows.length}
                 </h4>
-                <ul className="mt-1 divide-y divide-white/8">
+                <ul className="mt-1 divide-y divide-[var(--border)]">
                   {rows.map((s) => (
                     <li key={s.id} className="py-3">
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="min-w-0 flex-1 font-bold leading-snug">{s.title}</p>
                         <span className={chip(s.status === "verified"
-                          ? "bg-emerald-500/15 text-emerald-300"
+                          ? "bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]"
                           : s.status === "superseded"
-                            ? "bg-slate-500/15 text-slate-400"
-                            : "bg-[#e8a13a]/15 text-[#f2c14e]")}>
+                            ? "bg-[var(--surface-3)] text-[var(--dim)]"
+                            : "bg-[color-mix(in_srgb,var(--amber)_15%,transparent)] text-[var(--warning-text)]")}>
                           {s.status.replace("_", " ").toUpperCase()}
                         </span>
                       </div>
-                      <p className="mt-1 font-mono text-[10px] uppercase tracking-wide text-slate-500">
+                      <p className="mt-1 text-xs font-semibold text-[var(--dim)]">
                         {[s.country, s.jurisdiction, s.reference, s.version ? `version ${s.version}` : ""].filter(Boolean).join(" · ")}
                       </p>
-                      <p className="mt-1 text-[13px] leading-relaxed text-slate-400">
+                      <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
                         Source: {s.source || "not recorded"}
                         {s.sourceDate ? ` · ${fmtDate(s.sourceDate)}` : " · no date — treat as unverified"}
                         {s.notes ? ` — ${s.notes}` : ""}
@@ -704,12 +719,10 @@ export function StandardsPage() {
                       <div className="mt-1.5 flex flex-wrap items-center gap-2">
                         {s.sourceUrl && (
                           <a href={s.sourceUrl} target="_blank" rel="noreferrer"
-                            className="flex min-h-9 items-center font-mono text-[10px] font-bold text-[#7fd4ec]">
-                            OPEN SOURCE ↗
-                          </a>
+                            className="flex min-h-9 items-center font-mono text-[11px] font-bold text-[var(--accent-soft)]">Open source ↗</a>
                         )}
-                        <button type="button" className="min-h-9 px-2 font-mono text-[10px] font-bold text-[#7fd4ec]"
-                          onClick={() => startEdit(s)}>EDIT</button>
+                        <button type="button" className="min-h-9 px-2 text-xs font-bold text-[var(--accent-soft)]"
+                          onClick={() => startEdit(s)}>Edit</button>
                         <DeleteBtn label={`Remove ${s.title}`} onClick={() => remove.mutate(s.id)} />
                       </div>
                     </li>
@@ -750,14 +763,15 @@ export function IntegrationsPage() {
   return (
     <main className="mx-auto max-w-6xl space-y-3 px-3 pb-8 pt-3 sm:px-4">
       <div className="app-ribbon px-4 py-4">
-        <p className="font-mono text-[9px] font-bold tracking-[0.22em] text-[#7fd4ec]">PROFESSIONAL SOFTWARE INTEGRATIONS</p>
-        <h1 className="mt-0.5 text-xl font-bold tracking-tight sm:text-2xl">
+        <p className="text-xs font-semibold text-[var(--accent-soft)]">Professional software integrations</p>
+        <h1 className="mt-0.5 page-title">
           What connects today, what is proposed — nothing overstated
         </h1>
-        <p className="mt-1 max-w-3xl text-sm leading-relaxed text-slate-400">
-          IFC4 register export and BCF-style topic exchange work today within stated limits;
-          Open-Meteo weather is live. Revit/Archicad native, Procore, Trimble Connect and Esri GIS
-          are <strong className="text-slate-200">not connected</strong> — exchange is by file until a
+        <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
+          IFC4 export with solids for walls and placed elements, IFC import of the same subset, and
+          packaged BCF 3.0 topic exchange work today within stated limits;
+          Open-Meteo weather and OpenStreetMap GIS are live. Revit/Archicad native, Procore, Trimble Connect and Esri GIS
+          are <strong className="text-[var(--text)]">not connected</strong> — exchange is by file until a
           real integration is built and tested. Status below is proven where the platform can prove
           it; the founder's recorded intention never upgrades it.
         </p>
@@ -786,18 +800,18 @@ export function IntegrationsPage() {
                   <StatusChip6 status={i.status} />
                 </div>
                 <div className="space-y-2.5 px-4 py-3 text-sm leading-relaxed">
-                  <p><span className="font-bold text-emerald-300">Supported today:</span>{" "}
-                    <span className="text-slate-300">{i.supportedToday}</span></p>
-                  <p><span className="font-bold text-[#dcb87a]">Proposed:</span>{" "}
-                    <span className="text-slate-400">{i.proposed}</span></p>
+                  <p><span className="font-bold text-[var(--success)]">Supported today:</span>{" "}
+                    <span className="text-[var(--dim)]">{i.supportedToday}</span></p>
+                  <p><span className="font-bold text-[var(--bronze-bright)]">Proposed:</span>{" "}
+                    <span className="text-[var(--dim)]">{i.proposed}</span></p>
                   {i.evidence && (
-                    <p className="rounded-md bg-white/[0.03] px-3 py-2 text-[13px] text-slate-400">
-                      <span className="font-mono text-[9px] font-bold tracking-[0.14em] text-slate-500">EVIDENCE · </span>
+                    <p className="rounded-md bg-[var(--surface-3)] px-3 py-2 text-[13px] text-[var(--dim)]">
+                      <span className="text-xs font-semibold text-[var(--dim)]">Evidence ·</span>
                       {i.evidence}
                     </p>
                   )}
-                  <div className="flex flex-wrap items-center gap-2 border-t border-white/8 pt-2.5">
-                    <span className="font-mono text-[9px] font-bold tracking-[0.14em] text-slate-500">
+                  <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-2.5">
+                    <span className="text-xs font-semibold text-[var(--dim)]">
                       FOUNDER'S RECORDED INTENTION
                       {i.recordedAt ? ` · ${fmtDate(i.recordedAt.slice(0, 10))}` : ""}
                     </span>
@@ -809,7 +823,7 @@ export function IntegrationsPage() {
                           status: e.target.value as "not_started" | "evaluating" | "planned" | "manual_exchange",
                           notes: i.recordedNotes,
                         })}
-                        className="min-h-10 rounded-md border border-[#31506f] bg-[#0b1624] px-2.5 text-sm text-slate-100">
+                        className="min-h-10 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-sm text-[var(--text)]">
                         {Object.entries(RECORDED_STATUS).map(([id, label]) => (
                           <option key={id} value={id}>{label}</option>
                         ))}
@@ -822,7 +836,7 @@ export function IntegrationsPage() {
               </section>
             ))}
           </div>
-          <p className="text-xs leading-relaxed text-slate-500">
+          <p className="text-[13px] leading-relaxed text-[var(--dim)]">
             Vendor APIs, licences and export rights change. Review current terms before promising
             any integration to a customer; an integration is only marked Working after it is built
             and tested end-to-end.

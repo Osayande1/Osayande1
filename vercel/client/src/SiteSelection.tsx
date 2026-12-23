@@ -67,7 +67,7 @@ export function scoreParcel(x: Parcel, c: Constraints): Score {
 }
 
 export const scoreColor = (n: number) =>
-  n >= 80 ? "#3ec97a" : n >= 65 ? "#a8c93e" : n >= 50 ? "#e8a13a" : n >= 35 ? "#e87a3a" : "#d64545";
+  n >= 80 ? "#3aa981" : n >= 65 ? "#2a7d8c" : n >= 50 ? "#d99a2b" : n >= 35 ? "#b08d57" : "#d64545";
 
 const LAYERS = [
   ["score", "Parcel score", true],
@@ -156,20 +156,20 @@ function SiteSelectionInner({ data, invalidate, tools, initial }: {
     apply: (n: number) => void, display: string) => (
     <label className="block">
       <span className="flex items-baseline justify-between gap-2">
-        <span className="text-xs font-semibold text-slate-300">{label}</span>
-        <span className="font-mono text-xs text-[#7fd4ec]">{display}</span>
+        <span className="text-xs font-semibold text-[var(--dim)]">{label}</span>
+        <span className="font-mono text-xs text-[var(--accent-soft)]">{display}</span>
       </span>
       <input type="range" min={min} max={max} step={step} value={value} aria-label={label}
-        onChange={(e) => apply(Number(e.target.value))} className="mt-1 w-full accent-[#2fb6d9]" />
+        onChange={(e) => apply(Number(e.target.value))} className="mt-1 w-full accent-[var(--accent)]" />
     </label>
   );
   const tri = (label: string, value: "yes" | "no" | "either", apply: (v: "yes" | "no" | "either") => void) => (
     <div>
-      <p className="text-xs font-semibold text-slate-300">{label}</p>
+      <p className="text-xs font-semibold text-[var(--dim)]">{label}</p>
       <div className="mt-1.5 flex gap-1" role="group" aria-label={label}>
         {(["yes", "no", "either"] as const).map((v) => (
           <button key={v} type="button" aria-pressed={value === v} onClick={() => apply(v)}
-            className={`min-h-9 flex-1 rounded-md text-xs font-bold capitalize ${value === v ? "bg-[#2fb6d9] text-[#06222e]" : "border border-white/15 text-slate-400"}`}>
+            className={`min-h-9 flex-1 rounded-md text-xs font-bold capitalize ${value === v ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
             {v}
           </button>
         ))}
@@ -178,17 +178,17 @@ function SiteSelectionInner({ data, invalidate, tools, initial }: {
   );
 
   return (
-    <DarkPanel kicker="SITE SELECTION · AFTER TESTFIT & THE GIS REFERENCES"
+    <DarkPanel kicker="Site selection"
       title="Constraints in, parcel scores out"
       sub="Recorded-data scores, not live GIS. ARCHSPHERE has no parcel database and won't pretend to — you record what surveys, listings and site visits tell you, and the scoring is transparent arithmetic you can argue with. Live layers are a roadmap integration with a real GIS provider.">
-      {message && <p className="mb-3 rounded-lg bg-[#2fb6d9]/10 px-4 py-2.5 text-sm leading-relaxed text-[#aee6f5]">{message}</p>}
+      {message && <p className="mb-3 rounded-lg bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] px-4 py-2.5 text-sm leading-relaxed text-[var(--accent-soft)]">{message}</p>}
       <ErrorLine error={error} />
 
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,6fr)_minmax(0,3fr)]">
-        <div className="rounded-lg border border-white/10 bg-[#141e2c] px-4 py-4">
+        <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-3)] px-4 py-4">
           <div className="flex items-baseline justify-between gap-2">
-            <p className="font-mono text-[10px] font-bold tracking-[0.18em] text-[#dcb87a]">CONSTRAINTS</p>
-            {dirty && <span className="font-mono text-[10px] text-[#f2c14e]">UNSAVED</span>}
+            <p className="text-xs font-semibold text-[var(--bronze-bright)]">Constraints</p>
+            {dirty && <span className="font-mono text-[11px] text-[var(--warning-text)]">Unsaved</span>}
           </div>
           <input {...FIELDS.saveConstraints.name} aria-label="Constraint set name" value={c.name}
             onChange={(e) => set({ name: e.target.value })} className={`${darkInput} mt-2`} />
@@ -212,20 +212,20 @@ function SiteSelectionInner({ data, invalidate, tools, initial }: {
             className={`${bronzeBtn} mt-4 w-full`}>
             {saveConstraints.isPending ? "Saving…" : "Save constraints"}
           </button>
-          <p className="mt-2.5 text-xs leading-relaxed text-slate-500">
+          <p className="mt-2.5 text-[13px] leading-relaxed text-[var(--dim)]">
             Scores move as you drag. Unrecorded fields score cautiously rather than optimistically —
             a parcel shouldn't win because nobody checked the flooding.
           </p>
 
-          <p className="mt-5 font-mono text-[10px] font-bold tracking-[0.18em] text-slate-400">MAP LAYERS</p>
+          <p className="mt-5 text-xs font-semibold text-[var(--dim)]">Map layers</p>
           <ul className="mt-2 space-y-1">
             {LAYERS.map(([id, label, real]) => (
               <li key={id}>
                 <button type="button" aria-pressed={layer === id} onClick={() => setLayer(id)}
-                  className={`flex min-h-9 w-full items-center gap-2 rounded-md px-2.5 text-left text-sm ${layer === id ? "bg-[#2fb6d9]/15 text-[#aee6f5]" : "text-slate-300"}`}>
+                  className={`flex min-h-9 w-full items-center gap-2 rounded-md px-2.5 text-left text-sm ${layer === id ? "bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] text-[var(--accent-soft)]" : "text-[var(--dim)]"}`}>
                   <span aria-hidden>{layer === id ? "◉" : "○"}</span>
                   <span className="flex-1">{label}</span>
-                  {!real && <span className="font-mono text-[9px] font-bold text-[#f2c14e]">ROADMAP</span>}
+                  {!real && <span className="font-mono text-[11px] font-bold text-[var(--warning-text)]">Roadmap</span>}
                 </button>
               </li>
             ))}
@@ -236,44 +236,44 @@ function SiteSelectionInner({ data, invalidate, tools, initial }: {
           <ParcelCanvas scored={scored} layer={layer} pickedId={pickedId}
             onPick={(id) => setPickedId(pickedId === id ? null : id)} />
           {picked ? (
-            <div className="mt-3 rounded-lg border border-white/10 bg-[#141e2c] px-4 py-3.5">
+            <div className="mt-3 rounded-lg border border-[var(--border)] bg-[var(--surface-3)] px-4 py-3.5">
               <div className="flex flex-wrap items-center gap-3">
-                <span className="flex h-12 w-12 items-center justify-center rounded-lg font-mono text-lg font-bold text-[#10161f]"
+                <span className="flex h-12 w-12 items-center justify-center rounded-lg font-mono text-lg font-bold text-[var(--surface-3)]"
                   style={{ background: scoreColor(picked.s.total) }}>{picked.s.total}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block font-bold">{picked.x.parcelRef}</span>
-                  <span className="block text-sm text-slate-400">
+                  <span className="block text-sm text-[var(--dim)]">
                     {picked.x.areaM2.toLocaleString()} m² · {[picked.x.locality, picked.x.country].filter(Boolean).join(", ") || "Locality not recorded"} · {picked.x.landUse}
                     {picked.x.askingPrice ? ` · ${compactMoney(picked.x.currency, picked.x.askingPrice)} (${compactMoney(picked.x.currency, picked.x.askingPrice / picked.x.areaM2)}/m²)` : ""}
                   </span>
-                  <span className="block font-mono text-[10px] text-slate-500">
+                  <span className="block font-mono text-[11px] text-[var(--dim)]">
                     SOURCE: {(picked.x.sourceName || "NOT RECORDED").toUpperCase()} · PERMIT {picked.x.permitStatus.toUpperCase()}
                     {picked.x.permitDate ? ` ${picked.x.permitDate}` : ""}
                   </span>
                 </span>
                 <button type="button" onClick={() => setEditing(picked.x)} className={darkBtn}>Edit</button>
               </div>
-              <ul className="mt-3 divide-y divide-white/6 text-sm">
+              <ul className="mt-3 divide-y divide-[var(--border)] text-sm">
                 {picked.s.parts.map((part) => (
                   <li key={part.label} className="flex flex-wrap items-baseline gap-x-3 py-1.5">
                     <span className="min-w-44 font-medium">{part.label}</span>
-                    <span className="flex-1 text-xs text-slate-400">{part.note}</span>
-                    <span className={`font-mono text-[13px] font-bold ${part.got === part.of ? "text-emerald-300" : part.got === 0 ? "text-red-300" : "text-[#f2c14e]"}`}>
+                    <span className="flex-1 text-xs text-[var(--dim)]">{part.note}</span>
+                    <span className={`font-mono text-[13px] font-bold ${part.got === part.of ? "text-[var(--success)]" : part.got === 0 ? "text-[var(--danger-soft)]" : "text-[var(--warning-text)]"}`}>
                       {part.got}/{part.of}
                     </span>
                   </li>
                 ))}
               </ul>
               {picked.s.missing.length > 0 && (
-                <p className="mt-2.5 text-xs leading-relaxed text-slate-400">
+                <p className="mt-2.5 text-[13px] leading-relaxed text-[var(--dim)]">
                   Still to check on this parcel: {picked.s.missing.join(", ").toLowerCase()}. A site
                   visit that answers those is worth more than any score.
                 </p>
               )}
-              {picked.x.notes && <p className="mt-2 text-sm leading-relaxed text-slate-300">{picked.x.notes}</p>}
+              {picked.x.notes && <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">{picked.x.notes}</p>}
             </div>
           ) : (
-            <p className="mt-3 text-sm leading-relaxed text-slate-400">
+            <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
               Tap a parcel for its score, criterion by criterion. Blocks are sized by area and
               arranged for comparison — this isn't geography, and it doesn't claim to be.
             </p>
@@ -293,8 +293,8 @@ function SiteSelectionInner({ data, invalidate, tools, initial }: {
         </div>
 
         {checked.size > 0 && (
-          <div className="mt-3 flex flex-wrap items-end gap-2 rounded-lg border border-[#c19a5b]/50 bg-[#c19a5b]/8 px-4 py-3">
-            <p className="w-full font-mono text-[10px] font-bold tracking-[0.16em] text-[#dcb87a]">
+          <div className="mt-3 flex flex-wrap items-end gap-2 rounded-lg border border-[color-mix(in_srgb,var(--bronze)_50%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_8%,transparent)] px-4 py-3">
+            <p className="w-full text-xs font-semibold text-[var(--bronze-bright)]">
               {checked.size} SELECTED · {parcels.filter((x) => checked.has(x.id)).reduce((s, x) => s + x.areaM2, 0).toLocaleString()} M² TOGETHER
             </p>
             <input {...FIELDS.projectFromParcels.name} aria-label="Name for the new project" value={newProjectName}
@@ -321,6 +321,44 @@ function SiteSelectionInner({ data, invalidate, tools, initial }: {
           </div>
         )}
 
+        {checked.size === 2 && (
+          <div className="mt-3 grid gap-3 md:grid-cols-2" aria-label="Compare two parcels">
+            {scored.filter((r) => checked.has(r.x.id)).map(({ x, s: score }) => (
+              <article key={x.id} className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h5 className="break-words font-bold">{x.parcelRef}</h5>
+                    <p className="text-xs text-[var(--dim)]">{x.areaM2.toLocaleString()} m² · {[x.locality, x.country].filter(Boolean).join(", ") || "Locality not recorded"} · {x.landUse}</p>
+                  </div>
+                  <span className="shrink-0 rounded-md px-2.5 py-1 font-mono text-sm font-extrabold text-white"
+                    style={{ background: scoreColor(score.total) }} title={score.missing.length ? `Qualified score — missing ${score.missing.join(", ")}` : "Score on recorded data"}>
+                    {score.total}{score.missing.length ? "*" : ""}
+                  </span>
+                </div>
+                <ul className="mt-2 divide-y divide-[var(--border)] text-xs">
+                  {score.parts.map((part) => (
+                    <li key={part.label} className="flex justify-between gap-3 py-1.5">
+                      <span className="text-[var(--dim)]">{part.label}</span>
+                      <span className="font-mono font-bold">{part.got}/{part.of}</span>
+                    </li>
+                  ))}
+                </ul>
+                {score.missing.length > 0 ? (
+                  <p className="mt-2 text-xs font-semibold text-[var(--warning-text)]" role="alert">
+                    * Not a clean score — still to check: {score.missing.join(", ").toLowerCase()}.
+                  </p>
+                ) : (
+                  <p className="mt-2 text-xs text-[var(--dim)]">Every scored fact is recorded for this parcel.</p>
+                )}
+                <p className="mt-1 font-mono text-[11px] text-[var(--dim)]">
+                  SOURCE: {(x.sourceName || "NOT RECORDED").toUpperCase()}{x.askingPrice ? ` · ${compactMoney(x.currency, x.askingPrice)}` : " · NO ASKING PRICE"}
+                </p>
+                <button type="button" onClick={() => setPickedId(x.id)} className={`${darkBtn} mt-2`}>Inspect {x.parcelRef}</button>
+              </article>
+            ))}
+          </div>
+        )}
+
         {editing && (
           <ParcelForm data={data} existing={editing === "new" ? undefined : editing}
             onDone={() => { setEditing(null); refresh(); }} onCancel={() => setEditing(null)} />
@@ -335,10 +373,10 @@ function SiteSelectionInner({ data, invalidate, tools, initial }: {
             </DarkEmpty>
           </div>
         ) : (
-          <div className="mt-3 overflow-x-auto rounded-lg border border-white/10">
+          <div className="mt-3 overflow-x-auto rounded-lg border border-[var(--border)]">
             <table className="w-full min-w-[720px] border-collapse text-sm">
-              <thead className="bg-[#1c232e]">
-                <tr className="text-left font-mono text-[10px] uppercase tracking-[0.12em] text-slate-400">
+              <thead className="bg-[var(--surface-3)]">
+                <tr className="text-left text-xs font-semibold text-[var(--dim)]">
                   <th className="px-3 py-2"><span className="sr-only">Select</span></th>
                   <th className="px-2 py-2">Parcel ID</th><th className="px-2 py-2 text-right">Area</th>
                   <th className="px-2 py-2">Locality</th><th className="px-2 py-2">Use / type</th>
@@ -349,29 +387,29 @@ function SiteSelectionInner({ data, invalidate, tools, initial }: {
               <tbody>
                 {scored.map(({ x, s }) => (
                   <tr key={x.id} onClick={() => setPickedId(pickedId === x.id ? null : x.id)}
-                    className={`cursor-pointer border-t border-white/6 ${pickedId === x.id ? "bg-[#c19a5b]/12" : "hover:bg-white/[0.03]"}`}>
+                    className={`cursor-pointer border-t border-[var(--border)] ${pickedId === x.id ? "bg-[color-mix(in_srgb,var(--bronze)_12%,transparent)]" : "hover:bg-[var(--surface-3)]"}`}>
                     <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
                       <input type="checkbox" aria-label={`Select parcel ${x.parcelRef}`} checked={checked.has(x.id)}
                         onChange={(e) => setChecked((set) => { const n = new Set(set); if (e.target.checked) n.add(x.id); else n.delete(x.id); return n; })}
-                        className="h-4 w-4 accent-[#c19a5b]" />
+                        className="h-4 w-4 accent-[var(--bronze)]" />
                     </td>
-                    <td className="px-2 py-2 font-mono text-[13px] font-semibold text-[#aee6f5]">{x.parcelRef}</td>
+                    <td className="px-2 py-2 font-mono text-[13px] font-semibold text-[var(--accent-soft)]">{x.parcelRef}</td>
                     <td className="px-2 py-2 text-right font-mono text-[13px]">{x.areaM2.toLocaleString()} m²</td>
-                    <td className="px-2 py-2 text-slate-300">{[x.locality, x.country].filter(Boolean).join(", ") || "—"}</td>
-                    <td className="px-2 py-2 text-slate-300">{x.landUse}</td>
-                    <td className="px-2 py-2 text-slate-300">
-                      {x.projectId ? tools.projects.find((t) => t.id === x.projectId)?.name ?? "—" : <span className="text-slate-500">In the pool</span>}
+                    <td className="px-2 py-2 text-[var(--dim)]">{[x.locality, x.country].filter(Boolean).join(", ") || "—"}</td>
+                    <td className="px-2 py-2 text-[var(--dim)]">{x.landUse}</td>
+                    <td className="px-2 py-2 text-[var(--dim)]">
+                      {x.projectId ? tools.projects.find((t) => t.id === x.projectId)?.name ?? "—" : <span className="text-[var(--dim)]">In the pool</span>}
                     </td>
-                    <td className="px-2 py-2 text-right font-mono text-[13px] text-slate-300">
+                    <td className="px-2 py-2 text-right font-mono text-[13px] text-[var(--dim)]">
                       {x.askingPrice ? compactMoney(x.currency, x.askingPrice) : "—"}
                     </td>
                     <td className="px-2 py-2 text-right">
-                      <span className="inline-flex min-w-11 justify-center rounded px-2 py-0.5 font-mono text-[13px] font-bold text-[#10161f]"
+                      <span className="inline-flex min-w-11 justify-center rounded px-2 py-0.5 font-mono text-[13px] font-bold text-[var(--surface-3)]"
                         style={{ background: scoreColor(s.total) }}>{s.total}</span>
                     </td>
                     <td className="px-2 py-2" onClick={(e) => e.stopPropagation()}>
                       <button type="button" aria-label={`Delete parcel ${x.parcelRef}`} onClick={() => removeParcel.mutate(x.id)}
-                        className="min-h-9 px-2 text-slate-400 hover:text-red-300">✕</button>
+                        className="min-h-9 px-2 text-[var(--dim)] hover:text-[var(--danger-soft)]">✕</button>
                     </td>
                   </tr>
                 ))}
@@ -379,7 +417,7 @@ function SiteSelectionInner({ data, invalidate, tools, initial }: {
             </table>
           </div>
         )}
-        <p className="mt-2 font-mono text-[10px] leading-relaxed text-slate-500">
+        <p className="mt-2 font-mono text-[11px] leading-relaxed text-[var(--dim)]">
           SCORES FROM RECORDED FIELDS ONLY · AREA 25 · FLOOD 20 · OCCUPATION 15 · SLOPE 15 · HABITAT 10 · ROOF AGE 10 · DEVIATION 5
         </p>
       </div>
@@ -393,7 +431,7 @@ function ParcelCanvas({ scored, layer, pickedId, onPick }: {
   if (!scored.length)
     return (
       <div className="blueprint-grid flex h-80 w-full items-center justify-center rounded-lg px-6 text-center">
-        <p className="max-w-sm text-sm leading-relaxed text-slate-300">
+        <p className="max-w-sm text-sm leading-relaxed text-[var(--dim)]">
           The canvas fills with the parcels you record, sized by area and coloured by score.
           Live GIS — cadastral boundaries, roads, utilities — needs a geospatial provider, and
           that integration is on the roadmap rather than faked here.
@@ -418,12 +456,12 @@ function ParcelCanvas({ scored, layer, pickedId, onPick }: {
   const H = Math.max(240, cy + rowH + gap + 26);
 
   const fill = (r: { x: Parcel; s: Score }) => {
-    if (layer === "flood") return r.x.floodplain == null ? "#3a4350" : r.x.floodplain ? "#1d4e79" : "#1e3a2f";
+    if (layer === "flood") return r.x.floodplain == null ? "var(--surface-3)" : r.x.floodplain ? "color-mix(in srgb, var(--accent) 55%, var(--surface))" : "color-mix(in srgb, var(--success) 30%, var(--surface))";
     if (layer === "terrain") {
-      if (r.x.slopePct == null) return "#3a4350";
-      return r.x.slopePct <= 2 ? "#1e3a2f" : r.x.slopePct <= 5 ? "#4a4a1e" : r.x.slopePct <= 10 ? "#5c3a1e" : "#5c241e";
+      if (r.x.slopePct == null) return "var(--surface-3)";
+      return r.x.slopePct <= 2 ? "color-mix(in srgb, var(--success) 30%, var(--surface))" : r.x.slopePct <= 5 ? "color-mix(in srgb, var(--amber) 28%, var(--surface))" : r.x.slopePct <= 10 ? "color-mix(in srgb, var(--bronze) 42%, var(--surface))" : "color-mix(in srgb, var(--danger) 38%, var(--surface))";
     }
-    if (layer === "green") return r.x.protectedHabitat == null ? "#3a4350" : r.x.protectedHabitat ? "#1d5c38" : "#232c38";
+    if (layer === "green") return r.x.protectedHabitat == null ? "var(--surface-3)" : r.x.protectedHabitat ? "color-mix(in srgb, var(--success) 45%, var(--surface))" : "var(--surface-3)";
     if (layer === "zoning") return `${CHART_COLORS[uses.indexOf(r.x.landUse) % CHART_COLORS.length]}44`;
     return `${scoreColor(r.s.total)}33`;
   };
@@ -436,14 +474,14 @@ function ParcelCanvas({ scored, layer, pickedId, onPick }: {
 
   return (
     <div className="relative">
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full rounded-lg bg-[#0b1220]" role="img"
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full rounded-lg bg-[var(--surface-2)]" role="img"
         aria-label={`Schematic parcel canvas, ${scored.length} parcels sized by area, ${layer} layer`}>
         <defs>
           <pattern id="parcel-grid" width="32" height="32" patternUnits="userSpaceOnUse">
-            <path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgba(47,182,217,0.09)" strokeWidth="1" />
+            <path d="M 32 0 L 0 0 0 32" fill="none" stroke="color-mix(in srgb, var(--accent) 9%, transparent)" strokeWidth="1" />
           </pattern>
           <pattern id="parcel-flood" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
-            <line x1="0" y1="0" x2="0" y2="9" stroke="rgba(96,180,240,0.6)" strokeWidth="1.6" />
+            <line x1="0" y1="0" x2="0" y2="9" stroke="color-mix(in srgb, var(--accent-soft) 60%, transparent)" strokeWidth="1.6" />
           </pattern>
         </defs>
         <rect width={W} height={H} fill="url(#parcel-grid)" />
@@ -451,7 +489,7 @@ function ParcelCanvas({ scored, layer, pickedId, onPick }: {
           <g key={b.x.id} onClick={() => onPick(b.x.id)} className="cursor-pointer" role="button"
             aria-label={`${b.x.parcelRef}, score ${b.s.total}`} aria-pressed={pickedId === b.x.id}>
             <rect x={b.x0} y={b.y0} width={b.w} height={b.h} rx={5} fill={fill(b)}
-              stroke={pickedId === b.x.id ? "#dcb87a" : scoreColor(b.s.total)}
+              stroke={pickedId === b.x.id ? "var(--bronze-bright)" : scoreColor(b.s.total)}
               strokeWidth={pickedId === b.x.id ? 2.5 : 1.4} />
             {layer === "flood" && b.x.floodplain && (
               <rect x={b.x0} y={b.y0} width={b.w} height={b.h} rx={5} fill="url(#parcel-flood)" />
@@ -460,27 +498,27 @@ function ParcelCanvas({ scored, layer, pickedId, onPick }: {
               <rect x={b.x0 + 6} y={b.y0 + b.h - 6 - (b.h - 12) * Math.min(1, b.x.occupiedPct / 100) * 0.55}
                 width={(b.w - 12) * Math.min(1, Math.sqrt(b.x.occupiedPct / 100))}
                 height={(b.h - 12) * Math.min(1, b.x.occupiedPct / 100) * 0.55}
-                fill="rgba(220,184,122,0.35)" stroke="rgba(220,184,122,0.7)" strokeWidth={1} />
+                fill="color-mix(in srgb, var(--bronze-bright) 35%, transparent)" stroke="color-mix(in srgb, var(--bronze-bright) 70%, transparent)" strokeWidth={1} />
             )}
-            <text x={b.x0 + 8} y={b.y0 + 18} fill="#e8eef5" fontSize={12} fontWeight={700} fontFamily="monospace">
+            <text x={b.x0 + 8} y={b.y0 + 18} fill="var(--text)" fontSize={12} fontWeight={700} fontFamily="monospace">
               {b.x.parcelRef.length > 16 ? `${b.x.parcelRef.slice(0, 15)}…` : b.x.parcelRef}
             </text>
-            <text x={b.x0 + 8} y={b.y0 + 33} fill="#8fa3ba" fontSize={10} fontFamily="monospace">
+            <text x={b.x0 + 8} y={b.y0 + 33} fill="var(--dim)" fontSize={10} fontFamily="monospace">
               {b.x.areaM2.toLocaleString()} m²
             </text>
             <text x={b.x0 + b.w - 8} y={b.y0 + 18} textAnchor="end" fill={scoreColor(b.s.total)}
               fontSize={15} fontWeight={800} fontFamily="monospace">{b.s.total}</text>
-            <text x={b.x0 + 8} y={b.y0 + b.h - 8} fill="#8fa3ba" fontSize={9} fontFamily="monospace">
+            <text x={b.x0 + 8} y={b.y0 + b.h - 8} fill="var(--dim)" fontSize={9} fontFamily="monospace">
               {caption(b)}
             </text>
           </g>
         ))}
-        <text x={10} y={H - 8} fill="#5b6a7d" fontSize={9} fontFamily="monospace">
+        <text x={10} y={H - 8} fill="var(--dim)" fontSize={9} fontFamily="monospace">
           SCHEMATIC — SIZED BY AREA, NOT GEOGRAPHY · BRONZE BLOCK = EXISTING BUILDINGS
         </text>
       </svg>
       {roadmap && (
-        <p className="mt-2 rounded-lg bg-[#e8a13a]/12 px-4 py-2.5 text-sm leading-relaxed text-[#f2d3a0]">
+        <p className="mt-2 rounded-lg bg-[color-mix(in_srgb,var(--amber)_12%,transparent)] px-4 py-2.5 text-sm leading-relaxed text-[var(--warning-text)]">
           {layer === "roads" ? "Roads and access" : "Utilities"} need a live GIS feed — Esri/ArcGIS
           or a national provider, priced country by country. That integration is on the roadmap;
           until then, record access and services in each parcel's notes and in the Site analysis,
@@ -506,46 +544,46 @@ function SiteRail({ parcels }: { parcels: Parcel[] }) {
   return (
     <div className="min-w-0 space-y-5">
       <div>
-        <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-slate-400">LAND-USE DISTRIBUTION</p>
+        <p className="text-xs font-semibold text-[var(--dim)]">Land-use distribution</p>
         <div className="mt-2.5">
           {parcels.length ? (
             <Donut center={`${parcels.length}`} label="Recorded parcel area by land use" slices={byUse} />
-          ) : <p className="text-sm text-slate-400">Recorded parcels will split by use here.</p>}
+          ) : <p className="text-sm text-[var(--dim)]">Recorded parcels will split by use here.</p>}
         </div>
       </div>
       <div>
-        <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-slate-400">DEVELOPMENT TRENDS · YOUR PIPELINE</p>
+        <p className="text-xs font-semibold text-[var(--dim)]">Development trends · your pipeline</p>
         <div className="mt-2">
           <LineChart points={trend} format={(n) => `${Math.round(n).toLocaleString()} m²`}
             label="Cumulative recorded parcel area over time" />
         </div>
-        <p className="mt-1 text-xs leading-relaxed text-slate-500">
+        <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
           Your own land pipeline, because that's the trend ARCHSPHERE can actually know. Market-wide
           development data arrives with the GIS integration, not before.
         </p>
       </div>
       <div>
-        <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-slate-400">RECENT PERMITS · RECORDED</p>
+        <p className="text-xs font-semibold text-[var(--dim)]">Recent permits · recorded</p>
         {permits.length === 0 ? (
-          <p className="mt-2 text-sm leading-relaxed text-slate-400">
+          <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
             No permit status recorded on any parcel yet. Add it when you record a plot — an approved
             permit changes what the land is worth.
           </p>
         ) : (
           <ul className="mt-2 space-y-2">
             {permits.map((x) => (
-              <li key={x.id} className="rounded-lg border border-white/10 px-3.5 py-2.5">
+              <li key={x.id} className="rounded-lg border border-[var(--border)] px-3.5 py-2.5">
                 <span className="flex flex-wrap items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-semibold text-[#aee6f5]">{x.parcelRef}</span>
-                  <span className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${
-                    x.permitStatus === "approved" ? "bg-emerald-500/20 text-emerald-300"
-                    : x.permitStatus === "refused" ? "bg-red-500/20 text-red-300"
-                    : x.permitStatus === "applied" ? "bg-[#2fb6d9]/20 text-[#7fd4ec]"
-                    : "bg-white/10 text-slate-300"}`}>
+                  <span className="min-w-0 flex-1 break-words font-mono text-[13px] font-semibold text-[var(--accent-soft)]">{x.parcelRef}</span>
+                  <span className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${
+                    x.permitStatus === "approved" ? "bg-[color-mix(in_srgb,var(--success)_20%,transparent)] text-[var(--success)]"
+                    : x.permitStatus === "refused" ? "bg-[color-mix(in_srgb,var(--danger)_20%,transparent)] text-[var(--danger-soft)]"
+                    : x.permitStatus === "applied" ? "bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] text-[var(--accent-soft)]"
+                    : "bg-[var(--surface-3)] text-[var(--dim)]"}`}>
                     {x.permitStatus.toUpperCase()}
                   </span>
                 </span>
-                <span className="mt-0.5 block text-xs text-slate-400">
+                <span className="mt-0.5 block text-xs text-[var(--dim)]">
                   {x.landUse}{x.locality ? ` · ${x.locality}` : ""}{x.permitDate ? ` · ${fmtDate(x.permitDate)}` : ""}
                 </span>
               </li>
@@ -608,12 +646,12 @@ function ParcelForm({ data, existing, onDone, onCancel }: {
   );
 
   return (
-    <form className="mt-4 rounded-lg border border-white/10 bg-[#141e2c] px-4 py-4" onSubmit={(e) => {
+    <form className="mt-4 rounded-lg border border-[var(--border)] bg-[var(--surface-3)] px-4 py-4" onSubmit={(e) => {
       e.preventDefault();
       if (!f.parcelRef.trim() || !(Number(f.areaM2) > 0)) { setError("A parcel needs a reference and a real area."); return; }
       setError(""); save.mutate();
     }}>
-      <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-[#dcb87a]">
+      <p className="text-xs font-semibold text-[var(--bronze-bright)]">
         {existing ? `EDIT ${existing.parcelRef.toUpperCase()}` : "RECORD A PARCEL FROM WHAT YOU KNOW"}
       </p>
       <div className="mt-3 grid gap-2 sm:grid-cols-3 lg:grid-cols-4">

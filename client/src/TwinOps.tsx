@@ -167,7 +167,7 @@ function Handover({ data, o, refresh }: { data: Detail; o: Ops; refresh: () => v
   const received = o.handover.filter((h) => h.status === "received");
 
   return (
-    <Panel title="Handover into the Twin"
+    <Panel id="twin-handover" title="Handover into the Twin"
       sub="Two jobs: collect what the owner needs to run the building, and turn the as-built model into the asset register so nothing is retyped."
       action={o.handover.length === 0 ? (
         <button type="button" disabled={addItems.isPending} className={primaryBtn}
@@ -177,7 +177,7 @@ function Handover({ data, o, refresh }: { data: Detail; o: Ops; refresh: () => v
       ) : undefined}>
       {applicable.length > 0 && (
         <div className="mt-4">
-          <ProgressBar pct={(received.length / applicable.length) * 100} color="#1d9e75" label="Handover received" />
+          <ProgressBar pct={(received.length / applicable.length) * 100} color="var(--success)" label="Handover received" />
           <p className="mt-1.5 font-mono text-[11px] text-[var(--dim)]">
             {received.length} OF {applicable.length} RECEIVED
             {received.length === applicable.length ? " · HANDOVER COMPLETE" : ` · ${applicable.length - received.length} STILL OUTSTANDING`}
@@ -193,11 +193,11 @@ function Handover({ data, o, refresh }: { data: Detail; o: Ops; refresh: () => v
         <ul className="mt-4 space-y-1.5">
           {o.handover.map((h) => (
             <li key={h.id} className={`flex flex-wrap items-center gap-3 rounded-xl border px-4 py-2.5 ${
-              h.status === "received" ? "border-emerald-500/40 bg-emerald-500/[0.05]" : "border-[var(--border)]"
+              h.status === "received" ? "border-[color-mix(in_srgb,var(--success)_40%,transparent)] bg-[color-mix(in_srgb,var(--success)_5%,transparent)]" : "border-[var(--border)]"
             }`}>
               <div className="min-w-[180px] flex-1">
                 <p className={`font-medium ${h.status === "na" ? "text-[var(--dim)] line-through" : ""}`}>{h.title}</p>
-                <p className="font-mono text-[10px] text-[var(--dim)]">
+                <p className="font-mono text-[11px] text-[var(--dim)]">
                   {h.category.toUpperCase()}
                   {h.responsible ? ` · ${h.responsible.toUpperCase()}` : ""}
                   {h.documentId ? ` · ${data.documents.find((d) => d.id === h.documentId)?.name ?? "document linked"}` : ""}
@@ -219,7 +219,7 @@ function Handover({ data, o, refresh }: { data: Detail; o: Ops; refresh: () => v
                   <button key={s} type="button" aria-pressed={h.status === s} disabled={setStatus.isPending}
                     onClick={() => setStatus.mutate({ id: h.id, status: s, documentId: h.documentId })}
                     className={`min-h-9 rounded-full px-3 text-xs font-semibold ${
-                      h.status === s ? "bg-[var(--ink)] text-white dark:bg-[#c19a5b] dark:text-[#221806]" : "border border-[var(--border)] text-[var(--dim)]"
+                      h.status === s ? "bg-[var(--ink)] text-[var(--text)]" : "border border-[var(--border)] text-[var(--dim)]"
                     }`}>
                     {s === "na" ? "N/A" : s[0]!.toUpperCase() + s.slice(1)}
                   </button>
@@ -273,12 +273,12 @@ function Handover({ data, o, refresh }: { data: Detail; o: Ops; refresh: () => v
                 const done = registered.has(c.sourceKey);
                 return (
                   <li key={c.key}>
-                    <label className={`flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-sm ${done ? "border-emerald-500/40 opacity-70" : "border-[var(--border)]"}`}>
+                    <label className={`flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-sm ${done ? "border-[color-mix(in_srgb,var(--success)_40%,transparent)] opacity-70" : "border-[var(--border)]"}`}>
                       <input type="checkbox" disabled={done} checked={done || picked.has(c.key)}
-                        onChange={() => toggle(c.key)} className="h-5 w-5 shrink-0 accent-[#1d9e75]" />
+                        onChange={() => toggle(c.key)} className="h-5 w-5 shrink-0 accent-[var(--success)]" />
                       <span className="min-w-0">
-                        <span className="block truncate font-medium">{c.label}</span>
-                        <span className="block truncate text-xs text-[var(--dim)]">{done ? "Already in the register" : c.note}</span>
+                        <span className="block break-words font-medium">{c.label}</span>
+                        <span className="block break-words text-xs text-[var(--dim)]">{done ? "Already in the register" : c.note}</span>
                       </span>
                     </label>
                   </li>
@@ -287,7 +287,7 @@ function Handover({ data, o, refresh }: { data: Detail; o: Ops; refresh: () => v
             </ul>
           </>
         )}
-        {message && <p className="mt-3 text-sm font-medium text-emerald-700 dark:text-emerald-300" role="status">{message}</p>}
+        {message && <p className="mt-3 text-sm font-medium text-[var(--success)]" role="status">{message}</p>}
         <ErrorLine error={error} />
       </div>
     </Panel>
@@ -348,7 +348,7 @@ function Monitoring({ data, o, refresh }: { data: Detail; o: Ops; refresh: () =>
   const gfa = gfaOf(data.rooms);
 
   return (
-    <Panel title="Energy & environmental monitoring"
+    <Panel id="twin-monitoring" title="Energy & environmental monitoring"
       sub="Recorded readings only — this is building performance from data somebody actually captured, never live sensor telemetry. Name the source of every reading (manual, utility bill, a named meter or sensor you read); ARCHSPHERE has no sensor feed into this building and won't pretend otherwise."
       action={o.readings.length ? (
         <button type="button" className={ghostBtn} onClick={() => downloadFile(`${slugName(p.name)}-readings.csv`,
@@ -410,7 +410,7 @@ function Monitoring({ data, o, refresh }: { data: Detail; o: Ops; refresh: () =>
               {s.cumulative && s.intervals.length > 0 && (
                 <Bars format={(x) => `${x.toFixed(1)} ${s.last.unit}/day`}
                   rows={s.intervals.slice(-12).map((i) => ({
-                    label: i.label, value: i.delta / i.days, color: "#2fb6d9",
+                    label: i.label, value: i.delta / i.days, color: "var(--accent)",
                     note: `${i.delta.toLocaleString()} ${s.last.unit} in ${i.days} days`,
                   }))} />
               )}
@@ -445,7 +445,7 @@ function Predictive({ data, risks, refresh }: {
     onSettled: refresh,
   });
   return (
-    <Panel title="Predictive maintenance"
+    <Panel id="twin-predictive" title="Predictive maintenance"
       sub="Forecast from your recorded history only: age against expected life, condition, repair frequency, repair cost against replacement, and overdue servicing — scored openly, with the reasons, source data and confidence beside every number. No sensor feed is connected, so nothing here is live building data; meter readings you record are shown as recorded readings, never as a live stream.">
       {risks.length === 0 ? (
         <Empty title="Nothing to score yet">Register assets above, give them expected lives, and this list starts telling you what to look at first.</Empty>
@@ -454,8 +454,8 @@ function Predictive({ data, risks, refresh }: {
           {risks.slice(0, 15).map(({ a, score, reasons, replaceYear }) => (
             <li key={a.id} className="flex flex-wrap items-center gap-4 rounded-xl border border-[var(--border)] px-4 py-3">
               <div className="w-16 shrink-0 text-center">
-                <p className={`font-mono text-2xl font-semibold ${score >= 70 ? "text-red-600 dark:text-red-400" : score >= 40 ? "text-[#8a5a06] dark:text-[#e8a13a]" : "text-emerald-700 dark:text-emerald-300"}`}>{score}</p>
-                <p className="font-mono text-[9px] tracking-wide text-[var(--dim)]">RISK</p>
+                <p className={`font-mono text-2xl font-semibold ${score >= 70 ? "text-[var(--danger)]" : score >= 40 ? "text-[var(--warning-text)]" : "text-[var(--success)]"}`}>{score}</p>
+                <p className="font-mono text-[11px] tracking-wide text-[var(--dim)]">Risk</p>
               </div>
               <div className="min-w-[200px] flex-1">
                 <p className="font-bold tracking-tight">
@@ -472,7 +472,7 @@ function Predictive({ data, risks, refresh }: {
                 <ul className="mt-1 space-y-0.5 text-sm text-[var(--dim)]">
                   {reasons.map((r) => <li key={r}>• {r}</li>)}
                 </ul>
-                <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">
+                <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--dim)]">
                   {(() => {
                     const facts = [
                       a.installedDate ? `installed ${fmtDate(a.installedDate)}` : null,
@@ -487,7 +487,7 @@ function Predictive({ data, risks, refresh }: {
                       {" "}Confidence: <span className="font-bold">{confidence}</span> ({facts.length}/5 key facts recorded).</>;
                   })()}
                 </p>
-                <div className="mt-2 max-w-sm"><ProgressBar pct={score} color={score >= 70 ? "#d64545" : score >= 40 ? "#e8a13a" : "#1d9e75"} label={`${a.name} risk`} /></div>
+                <div className="mt-2 max-w-sm"><ProgressBar pct={score} color={score >= 70 ? "var(--danger)" : score >= 40 ? "var(--amber)" : "var(--success)"} label={`${a.name} risk`} /></div>
               </div>
               {score >= 40 && (
                 <button type="button" disabled={schedule.isPending} onClick={() => schedule.mutate(a)} className={ghostBtn}>
@@ -541,7 +541,7 @@ function Lifecycle({ data, refresh }: { data: Detail; refresh: () => void }) {
   const total25 = plan.reduce((s, [, r]) => s + r.today, 0);
 
   return (
-    <Panel title="Lifecycle replacement plan"
+    <Panel id="twin-lifecycle" title="Lifecycle replacement plan"
       sub="Twenty-five years of renewals from installation dates, expected lives and replacement costs you record. This is the number that turns a building from a purchase into a budget."
       action={plan.length ? (
         <button type="button" className={ghostBtn} onClick={() => downloadFile(`${slugName(p.name)}-lifecycle-plan.csv`,
@@ -570,7 +570,7 @@ function Lifecycle({ data, refresh }: { data: Detail; refresh: () => void }) {
       ) : (
         <Bars format={(x) => compactMoney(p.currency, x)}
           rows={plan.slice(0, 20).map(([y, r]) => ({
-            label: String(y), value: r.today, color: y <= thisYear + 2 ? "#d64545" : "#c19a5b",
+            label: String(y), value: r.today, color: y <= thisYear + 2 ? "var(--danger)" : "var(--bronze)",
             note: `${r.items.slice(0, 3).join(", ")}${r.items.length > 3 ? ` +${r.items.length - 3} more` : ""} · inflated ${compactMoney(p.currency, r.inflated)}`,
           }))} />
       )}

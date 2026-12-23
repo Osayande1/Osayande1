@@ -568,3 +568,242 @@ deployment records) were not exercised live in the probe; they build
 and are server-gated to the platform owner. Real Paystack/Flutterwave
 test checkout remains unverified because no publishable key exists.
 No new external source was added in Phase 6.
+
+### Phase 4 — Platform intelligence and integration (new directive, 2026-12-23)
+
+Prove-and-strengthen pass over the existing Graph, Impact Engine,
+Document Control, Timeline, Decision Register, Risk Centre and
+Intelligence orchestration. No new external source; no prices,
+suppliers or project data invented; annual discount stays 15%;
+Paystack/Flutterwave stay NOT CONNECTED, invoice-first.
+
+- Migration 0021 adds `decisions.responsible_person`,
+  `decisions.related_documents`, `decisions.consequences`,
+  `risks.explanation`, `boq_change_proposals.section` and
+  `boq_change_proposals.unit`. Risk categories expand to budget,
+  schedule, design, procurement, material, site, quality and
+  compliance (legacy technical/financial/operational kept). Risk
+  scores ship with their factors and limitations; the score is a
+  recorded judgement aid, never a prediction.
+- Graph nodes now state location, width/depth, structural
+  relationship, related doors/windows, related services, drawing/
+  document references and revision/change history from real records;
+  rooms summarise components/openings/services. Missing data reads
+  "None recorded", never assumed.
+- Impact Engine integrity: simulatable fields are whitelisted per
+  target, the starting value is always the recorded current value,
+  dimensions/quantities must be positive, and `proposeChange`
+  re-simulates on the server — client-supplied title/impact/cost are
+  overridden. Manual proposals carry no simulated cost.
+- Approved-budget gate: once a BOQ revision is frozen, direct line
+  add/edit/delete, material sync and cost-setting changes are refused
+  with the proposal path named. Approved BOQ proposals can create a
+  new variation line (section/unit/quantity/rate). Change events post
+  to the BOQ only when approved/instructed by a named person.
+- Document Control: supersede only the same project's live version,
+  version = group max + 1; approved/published versions cannot be
+  deleted, renamed, recategorised or re-divisioned in place;
+  superseded/holding documents cannot be approved. Categories gain
+  Models, Engineering documents, Site reports, Purchase orders and
+  Images. Intelligence still reads titles/categories only.
+- Timeline: one event, one entry — activity echoes of structured
+  records are dropped; construction milestones (flagged or 100%)
+  appear; handover shows the responsible person. Journey step 5
+  counts modelled spaces; step 15 counts inspections.
+- Sandbox verification (2026-12-23, fresh sandbox account/project,
+  test records only, nothing seeded): 17-step workflow passed with
+  material prices honestly empty (no feed connected); fabricated
+  proposal cost NGN 999,999,999 overridden by server simulation to
+  the recorded-rate impact; direct BOQ edit after freeze refused;
+  approved variation created its line; approved document delete and
+  superseded review refused; graph showed door width/location/host
+  wall/change history; timeline deduplicated; deterministic AI suite
+  re-run 36/36 (orchestration suite, not a live-model evaluation).
+
+## Phase 6 — Construction and commercial intelligence (2026-12-23)
+
+No new external source. All figures trace to recorded lines; no price,
+supplier or transaction invented. Migration 0023 adds directory
+submitter/verifier/featured provenance, material-price supplier
+location + last-confirmed date, supplier-submission supplier location
++ delivery charge + submitting account, and invoice controlled-document
+fields (doc number, version, review status, append-only audit history).
+
+- Directory verification: founder or founder-appointed independent
+  verifier only (active internal Organisation admin/Project lead in the
+  founder organisation, email-matched); own-workspace submissions
+  refused; featured = verified Premium Supplier only; verifier/date/
+  reason + billing/audit event recorded.
+- Seat limits hard-blocked for internal members beyond active company
+  plan seats (founder exempt, external collaborators free).
+- Extra AI/rendering/processing credits: not yet priced — stated in
+  catalogue/Billing/Admin; requests recorded, never charged/invoiced.
+- Regional pricing: none published; billing stays NGN, no conversions.
+- Exposure/re-pricing never compare across currencies; staleness from
+  last-confirmed date; history/forecast one unit+currency.
+- Sandbox verification (test records only): catalogue exact at 15%
+  annual; Paystack/Flutterwave NOT CONNECTED, invoice-first; cement
+  8,000→9,200 (+15%) alert triggered, exposure +NGN 1,350,000 flagged,
+  frozen budget unmoved until named approval; RFQ→award→PO-0001→BOQ
+  proposal; owner self-verify and invented-verifier submission both
+  refused; internal seat blocked with no company plan, external allowed;
+  Student annual invoice NGN 25,500 as controlled document v1/issued
+  with audit event; schedule slip raised QS cost/cashflow-timing impact.
+
+## Phase 7 — Collaboration and lifecycle management (2026-12-23)
+
+No new external source. Migrations 0024–0025 add `project_access` grants,
+single-use claim codes (hash-only storage, 14-day expiry) and
+`invitations.access_level` (existing invitations default to viewer, so
+nobody gains write access retroactively; grants are created when an
+invitation is next marked sent/accepted or an external member is saved).
+
+- External collaborators have a real login path: invitation/external
+  member → pending grant + single-use code sent to the invited email →
+  the account with that email enters the code to claim → that one
+  project opens at the granted
+  access level (viewer/contributor/approver/admin), server-enforced.
+  No other project, directory, billing or workspace access. Revoke/
+  remove closes access. Internal invitations reserve paid seats like
+  internal members (hard block; founder exempt); external never do.
+- Collaborators act in their own account name (messages, comments,
+  decisions, document reviews, checked calculations); workspace-only
+  documents are restricted inside shared projects.
+- Sandbox verification (test accounts/records only): seat refusals,
+  email-alone-opens-nothing, wrong/reused code refused, correct code
+  claims, project-scoped visibility, role refusals,
+  supplier quotation, named approvals, frozen-BOQ proposal path,
+  Twin handover/asset/maintenance/reading, revocation. Founder-only
+  and active-plan paths implemented but not verified (no founder
+  identity in sandbox). AI suite not touched, not re-run.
+
+## Phase 3 landing preview (2026-12-23)
+- `client/src/assets/workspace-home.webp` is a genuine screenshot of the real ARCHSPHERE Home, captured in the audit sandbox after signing up a test account (empty workspace, New/Open/Team guided tour), cropped to exclude the account header. It is the floating product-interface preview on the landing hero. No invented interface or data.
+
+## Phase 4 Command Centre visual (2026-12-23)
+- `client/src/assets/command-centre.webp` (+640/1024 variants): generated architectural concept illustration (exploded axonometric, graphite/teal/bronze, no text) via media.image_gen for the signed-in Command Centre empty state. Concept illustration only, captioned as such; never presented as a real project.
+
+## Phase 6 typography and content pass (2026-12-23, redesign)
+No new external source; no data, prices or records changed. Type scale
+raised (body 15–16px, page titles 24/30px, sentence-case labels, mono
+for codes/figures only), 8–10px text eliminated, long explanations
+folded into expandable panels with safety caveats kept visible,
+reading views capped at ~1280px while the project workspace canvas
+stays full-width. Saved-view storage confirmed in code and labelled
+in the UI: Build/Studio views are device-local (localStorage), BIM
+Explorer views are server records (`savedViews` table via `saveView`).
+
+## Partner Hub in Connect (2026-12-23)
+
+No new external source; no partner data seeded or invented. Migration
+0035 adds `partners`, `partner_collaborations` and
+`partner_collaboration_responses`. The hub starts empty.
+
+- A company applies from its own signed-in account (Technology,
+  Practice/firm, Supplier/manufacturer, Academic; what they bring,
+  what they are looking for, country, project-type groups). The
+  founder approves/declines in Connect (reason required to decline or
+  suspend, decision + decider + date recorded); only approved partners
+  are listed in the Connect partner directory and in Market, with the
+  Verified Partner badge. Reference companies are not listed as
+  partners by association — they must apply and be approved like
+  anyone else. The founder approves and never applies; an approved
+  partner's company name/type/country/contact email are locked
+  identity, other profile fields are editable, and withdrawal or
+  founder suspension takes listings/badge down immediately.
+- Partners partnering with each other: directory search/filter by
+  type, country, project type and need/offer text; a collaboration
+  board (approved partners post, approved partners of the sought type
+  answer, poster accepts/declines, founder can close as moderation;
+  answers visible only to poster, responder and founder); and
+  partner-to-partner project invitations reusing the existing
+  invitation + `project_access` single-use claim-code path (external,
+  project-scoped viewer/contributor/approver). Partnership alone
+  grants no access to any private project, and accepting a
+  collaboration answer opens nothing by itself.
+- Market listing: approved partner profile + badge for every partner;
+  catalogue prices only where the partner explicitly opted in, from
+  their own workspace's recorded lines with source/date. No payments
+  in the hub — Billing stays invoice-first until Paystack is
+  connected.
+
+## Email, Google and Apple sign-in (2026-12-23)
+
+No new user data seeded or invented. Migration 0036 adds provider
+identity fields to `app_users` (`auth_provider`, `google_subject`,
+`google_linked_at`, `apple_subject`, `apple_linked_at`, unique indexes
+on the subjects) and an `oauth_states` table holding only hashes of
+single-use state/nonce/PKCE verifier, intent (sign-in or link), the
+sign-up profession/organisation/theme carried through the flow, expiry
+and used-at. Existing password hashes/salts, sessions and MFA are
+untouched; OAuth sign-in runs the same MFA challenge/setup path as
+password sign-in, and existing sessions are never invalidated by
+signing in or linking.
+
+Configuration is deployment secrets only, read in
+`server/src/privileged.ts`; no provider key is stored in the app
+database, client code or chat, and no secret value is ever returned
+to the client — only connected/configured status, missing-item names,
+redirect URIs and setup steps.
+
+- Email (Resend first, SendGrid also wired):
+  `ARCHSPHERE_EMAIL_PROVIDER`, `RESEND_API_KEY` (or
+  `SENDGRID_API_KEY`), `ARCHSPHERE_EMAIL_FROM` on a domain the founder
+  owns and has verified with the provider (DKIM/SPF DNS). Sign-up,
+  email change and self-service verification requests email the
+  6-digit code; `requestPasswordReset` and founder
+  `issuePasswordReset` email the reset code through the same
+  `sendEmail` path. Founder-issued hand-delivery remains the fallback
+  until a real test code arrives in a real inbox; a failed send never
+  consumes the code and no email is ever claimed sent unless the
+  provider accepted it. `requestPasswordReset` answers generically
+  (no account enumeration) and throttles emailed re-issue per account.
+  Founder-only `sendEmailDeliveryTest` proves provider acceptance.
+- Google: `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`,
+  `GOOGLE_OAUTH_REDIRECT_URI` (exact authorised redirect URI, no
+  query/fragment; recommended `https://<domain>/auth/callback`).
+  Authorization-code flow with state, nonce and PKCE S256; ID token
+  RS256 signature verified against Google JWKS with issuer, audience,
+  expiry and subject checks.
+- Apple: `APPLE_SERVICE_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID`,
+  `APPLE_PRIVATE_KEY` (full `.p8` PEM, literal `\n` accepted),
+  `APPLE_REDIRECT_URI` (registered Return URL on a public HTTPS
+  domain). Client secret is a short-lived ES256 JWT signed with the
+  `.p8` key; ID token verified against Apple JWKS (issuer
+  `https://appleid.apple.com`, audience = Services ID). Apple requires
+  `response_mode=form_post` for `name email` scope, so the Return URL
+  endpoint must accept that POST and hand `code`, `state` and the
+  first-time `user` name back to the app callback — a static page
+  alone cannot read Apple's POST.
+- Account matching: stable provider subject first; an existing
+  account is matched/linked by email only when the provider verified
+  that email, otherwise sign-in is refused and the user links from
+  Account settings while signed in. Google/Apple buttons render only
+  when that provider is actually configured.
+- Sandbox-only API-base overrides for tests
+  (`ARCHSPHERE_RESEND_API_BASE`, `ARCHSPHERE_SENDGRID_API_BASE`,
+  `ARCHSPHERE_GOOGLE_API_BASE`, `ARCHSPHERE_APPLE_API_BASE`) must never
+  be set in production. Provider-layer behaviour is covered by
+  `tests/auth-providers.test.ts` (mock servers, throwaway keys).
+
+Honest state at build time (2026-12-23): no email, Google or Apple
+secrets were present in this runtime, so email is NOT connected and
+Google/Apple are NOT configured — `getEmailDeliveryStatus` reports
+`connected: false` and no provider buttons show. Real delivery and
+real provider sign-in can only be proven after the founder creates
+the Resend domain/key, Google Cloud OAuth client and Apple Developer
+Service ID/key, sets the deployment secrets above, redeploys, and
+tests with a real inbox and real accounts. Administration → Users &
+roles carries the live status, exact missing items and step-by-step
+setup for all three.
+
+Sources consulted (official provider documentation, verbatim URLs):
+
+- https://resend.com/docs/guides/dns/vercel
+- https://resend.com/docs/llms-full.txt
+- https://developers.google.com/identity/openid-connect/openid-connect
+- https://developers.google.com/identity/gsi/web/guides/verify-google-id-token
+- https://developer.apple.com/help/account/capabilities/configure-sign-in-with-apple-for-the-web
+- https://developer.apple.com/documentation/signinwithapple/verifying-a-user
+- https://developer.apple.com/help/account/capabilities/create-a-sign-in-with-apple-private-key
+- https://developer.apple.com/documentation/signinwithapplerestapi

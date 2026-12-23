@@ -3,8 +3,10 @@ import { useMutation } from "@tanstack/react-query";
 import { api } from "./api";
 import { gfaOf, siteMetrics, type Detail } from "./analysis";
 import { DeleteBtn, Empty, ErrorLine, Field, Panel, errMsg, ghostBtn, inputCls, primaryBtn, FIELDS } from "./ui";
+import { InfoItem } from "./DivisionChrome";
 import { OpsHeading, pill, useOps, useOpsInvalidate } from "./ops";
 import { downloadFile, slugName } from "./tools";
+import { FrameAnalysis } from "./FrameAnalysis";
 
 /**
  * Preliminary engineering calculation sheets for every discipline.
@@ -499,13 +501,17 @@ export function EngineeringCalcs({ data, invalidate }: { data: Detail; invalidat
     onSettled: refresh,
   });
   const sheets = ops.data?.calcs ?? [];
+  const [compareA, setCompareA] = useState<number | null>(null);
+  const [compareB, setCompareB] = useState<number | null>(null);
+  const sheetA = sheets.find((x) => x.id === compareA) ?? null;
+  const sheetB = sheets.find((x) => x.id === compareB) ?? null;
 
   return (
-    <div>
+    <div id="engineering-calcs" className="scroll-mt-3">
       <OpsHeading code="04 ENGINEERING · CALCULATION SHEETS"
         title="Size it before you coordinate it"
         sub="Preliminary calculations for structure, civil, electrical, HVAC, plumbing and fire, prefilled from your model and site where they can be. Every assumption is on screen and editable, because a number you can't argue with isn't engineering." />
-      <div className="mt-5 rounded-xl border border-[#e8a13a]/60 bg-[#e8a13a]/[0.08] px-4 py-3 text-sm leading-relaxed" role="note">
+      <div className="mt-5 rounded-xl border border-[color-mix(in_srgb,var(--amber)_60%,transparent)] bg-[var(--amber)]/[0.08] px-4 py-3 text-sm leading-relaxed" role="note">
         <span className="font-bold">These sheets are not certified design.</span> They size things well
         enough to coordinate the model, price the BOQ and have an informed conversation with the
         engineer who will sign the real calculations. Soil, codes and loads for{" "}
@@ -518,7 +524,7 @@ export function EngineeringCalcs({ data, invalidate }: { data: Detail; invalidat
           <button key={c.id} type="button" aria-pressed={calcId === c.id}
             onClick={() => { setCalcId(c.id); setSaved(""); setTitle(""); setAssumptions(""); setReferences(""); }}
             className={`min-h-10 rounded-full px-4 text-sm font-semibold ${
-              calcId === c.id ? "bg-[var(--ink)] text-white dark:bg-[#c19a5b] dark:text-[#221806]" : "border border-[var(--border)] bg-[var(--surface)]"
+              calcId === c.id ? "bg-[var(--ink)] text-[var(--text)]" : "border border-[var(--border)] bg-[var(--surface)]"
             }`}>
             {c.name}
           </button>
@@ -526,16 +532,24 @@ export function EngineeringCalcs({ data, invalidate }: { data: Detail; invalidat
       </nav>
 
       <Panel className="mt-4" title={`${def.discipline} — ${def.name}`} sub={def.what}>
-        <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
-          <span className="font-mono text-[11px] font-bold text-[#8a6a35] dark:text-[#dcb87a]">METHOD </span>
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-y border-[var(--border)] py-2.5">
+          <span className="rounded bg-[color-mix(in_srgb,var(--amber)_15%,transparent)] px-2 py-1 text-xs font-semibold text-[var(--warning-text)]">Preliminary — never certified</span>
+          <InfoItem label="Discipline" value={def.discipline} />
+          <InfoItem label="Sheet" value={title.trim() || `${def.name} — ${data.today}`} />
+          <InfoItem label="Checker" value={checkedBy.trim() || "Not named yet"} />
+          <InfoItem label="State" value={checkedBy.trim() ? "Review (on save)" : "Draft"} />
+          <span className="text-xs font-semibold text-[var(--dim)]">DRAFT → REVIEW → APPROVED</span>
+        </div>
+        <p className="mt-3 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
+          <span className="font-mono text-[11px] font-bold text-[var(--accent-soft)]">Method</span>
           {def.method}
         </p>
         <p className="mt-1.5 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
-          <span className="font-mono text-[11px] font-bold text-[#8a6a35] dark:text-[#dcb87a]">ASSUMPTIONS </span>
+          <span className="font-mono text-[11px] font-bold text-[var(--accent-soft)]">Assumptions</span>
           {def.assumptions}
         </p>
         <p className="mt-1.5 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
-          <span className="font-mono text-[11px] font-bold text-[#8a6a35] dark:text-[#dcb87a]">REFERENCES </span>
+          <span className="font-mono text-[11px] font-bold text-[var(--accent-soft)]">References</span>
           {def.references}
         </p>
         <div className="mt-5 grid items-start gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
@@ -544,7 +558,7 @@ export function EngineeringCalcs({ data, invalidate }: { data: Detail; invalidat
               <Field key={i.key} label={`${i.label} (${i.unit})`}>
                 <input type="number" step="any" value={current(i)} className={inputCls}
                   onChange={(e) => setValues((v) => ({ ...v, [def.id]: { ...v[def.id], [i.key]: e.target.value } }))} />
-                {i.hint && <span className="mt-1 block text-xs leading-relaxed text-[var(--dim)]">{i.hint}</span>}
+                {i.hint && <span className="mt-1 block text-[13px] leading-relaxed text-[var(--dim)]">{i.hint}</span>}
               </Field>
             ))}
             <button type="button" className={`${ghostBtn} self-end`}
@@ -552,18 +566,16 @@ export function EngineeringCalcs({ data, invalidate }: { data: Detail; invalidat
               Reset to model values
             </button>
           </div>
-          <div className="overflow-hidden rounded-xl bg-[#10161f] text-[#e8eef5]">
-            <p className="border-b border-white/10 px-5 py-3 font-mono text-[11px] tracking-[0.18em] text-[#dcb87a]">
-              RESULT · LIVE AS YOU TYPE
-            </p>
-            <dl className="divide-y divide-white/[0.07]">
+          <div className="overflow-hidden rounded-xl bg-[var(--surface-3)] text-[var(--text)]">
+            <p className="border-b border-[var(--border)] px-5 py-3 text-xs font-semibold text-[var(--bronze-bright)]">Result · live as you type</p>
+            <dl className="divide-y divide-[var(--border)]/[0.07]">
               {results.map(([label, value, note]) => (
                 <div key={label} className="grid gap-1 px-5 py-3 sm:grid-cols-[minmax(0,4fr)_minmax(0,3fr)]">
-                  <dt className="text-sm text-[#93a5ba]">
+                  <dt className="text-sm text-[var(--dim)]">
                     {label}
-                    <span className="block text-xs leading-relaxed text-[#6d8098]">{note}</span>
+                    <span className="block text-[13px] leading-relaxed text-[var(--dim)]">{note}</span>
                   </dt>
-                  <dd className="font-mono text-lg font-semibold text-white sm:text-right">{value}</dd>
+                  <dd className="font-mono text-lg font-semibold text-[var(--text)] sm:text-right">{value}</dd>
                 </div>
               ))}
             </dl>
@@ -589,11 +601,11 @@ export function EngineeringCalcs({ data, invalidate }: { data: Detail; invalidat
           </Field>
           <div className="flex flex-wrap items-end gap-2">
             <button type="button" disabled={save.isPending} onClick={() => save.mutate("draft")} className={ghostBtn}>Save draft</button>
-            <button type="button" disabled={save.isPending} onClick={() => save.mutate("checked")} className={primaryBtn}>Save as checked</button>
+            <button type="button" disabled={save.isPending} onClick={() => save.mutate("checked")} className={primaryBtn}>Save checked — to Review</button>
           </div>
         </div>
         <ErrorLine error={error} />
-        {saved && <p className="mt-2 text-sm font-medium text-emerald-700 dark:text-emerald-300" role="status">{saved}</p>}
+        {saved && <p className="mt-2 text-sm font-medium text-[var(--success)]" role="status">{saved}</p>}
       </Panel>
 
       <Panel className="mt-6" title="Saved calculation sheets"
@@ -618,7 +630,7 @@ export function EngineeringCalcs({ data, invalidate }: { data: Detail; invalidat
                         {res.slice(0, 3).map((r) => `${r[0]}: ${r[1]}`).join(" · ")}
                       </p>
                       {(s.assumptions || s.referenceText) && (
-                        <p className="mt-0.5 text-xs leading-relaxed text-[var(--dim)]">
+                        <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--dim)]">
                           {s.assumptions && <>Assumptions: {s.assumptions} </>}
                           {s.referenceText && <>References: {s.referenceText}</>}
                         </p>
@@ -648,6 +660,61 @@ export function EngineeringCalcs({ data, invalidate }: { data: Detail; invalidat
           </ul>
         )}
       </Panel>
+
+      {sheets.length >= 2 && (
+        <Panel className="mt-6" title="Version compare"
+          sub="Two saved sheets side by side — inputs and results exactly as recorded. Approval still needs a named approval record; a checked sheet is in Review, not Approved.">
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            {([["Version A", compareA, setCompareA], ["Version B", compareB, setCompareB]] as const).map(([label, value, set]) => (
+              <label key={label} className="block">
+                <span className="text-xs font-semibold text-[var(--dim)]">{label}</span>
+                <select aria-label={label} value={value ?? ""} onChange={(e) => set(e.target.value ? Number(e.target.value) : null)}
+                  className="mt-1 min-h-11 w-full rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm font-semibold">
+                  <option value="">Choose a saved sheet…</option>
+                  {sheets.map((x) => (
+                    <option key={x.id} value={x.id}>{x.discipline} · {x.title} · {x.status} · {x.createdAt.slice(0, 10)}</option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
+          {sheetA && sheetB ? (
+            <div className="mt-4 grid gap-3 lg:grid-cols-2">
+              {[sheetA, sheetB].map((x, idx) => (
+                <article key={x.id} className="rounded-md border border-[var(--border)] px-4 py-3" aria-label={`Version ${idx === 0 ? "A" : "B"}: ${x.title}`}>
+                  <p className="text-xs font-semibold text-[var(--accent-soft)]">
+                    VERSION {idx === 0 ? "A" : "B"} · {x.discipline.toUpperCase()} · {x.status === "checked" ? "REVIEW" : "DRAFT"} · {x.createdAt.slice(0, 10)}
+                  </p>
+                  <h4 className="mt-1 font-bold tracking-tight">{x.title}</h4>
+                  <p className="text-xs text-[var(--dim)]">Checker: {x.checkedBy || "not named"} · Preliminary, never certified</p>
+                  <h5 className="mt-3 text-xs font-semibold text-[var(--dim)]">Inputs</h5>
+                  <ul className="mt-1 space-y-1 text-[13px]">
+                    {safeRows(x.inputs).map((r) => (
+                      <li key={r[0]} className="flex justify-between gap-3"><span className="text-[var(--dim)]">{r[0]}</span><span className="font-mono font-semibold">{r[1]}</span></li>
+                    ))}
+                  </ul>
+                  <h5 className="mt-3 text-xs font-semibold text-[var(--dim)]">Results</h5>
+                  <ul className="mt-1 space-y-1 text-[13px]">
+                    {safeRows(x.results).map((r) => (
+                      <li key={r[0]} className="flex justify-between gap-3"><span className="text-[var(--dim)]">{r[0]}</span><span className="font-mono font-semibold">{r[1]}</span></li>
+                    ))}
+                  </ul>
+                  {(x.assumptions || x.referenceText) && (
+                    <p className="mt-3 text-[13px] leading-relaxed text-[var(--dim)]">
+                      {x.assumptions && <>Assumptions: {x.assumptions} </>}
+                      {x.referenceText && <>References: {x.referenceText}</>}
+                    </p>
+                  )}
+                </article>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-3 text-sm text-[var(--dim)]">Choose two saved sheets to compare them. Nothing is recalculated — both sides show the recorded numbers.</p>
+          )}
+        </Panel>
+      )}
+
+      <FrameAnalysis data={data} invalidate={invalidate} />
 
       <EquipmentSchedule data={data} />
     </div>

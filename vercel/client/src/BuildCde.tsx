@@ -12,8 +12,8 @@ import {
 
 /**
  * The common data environment and the 4D programme. Containers, versions and
- * transmittals from BIMWorkplace's CDE; a Gantt that lights up the rooms each
- * phase is building, the way SYNCHRO taught the industry to expect.
+ * transmittals in ARCHSPHERE's own CDE; a Gantt that lights up the rooms each
+ * phase is building.
  */
 
 export const CDE_FOLDERS = [
@@ -24,11 +24,11 @@ export const CDE_FOLDERS = [
 ] as const;
 
 const DOC_STATUS: Record<string, [string, string]> = {
-  wip: ["Draft (WIP)", "bg-white/10 text-slate-300"],
-  shared: ["In review (shared)", "bg-[#2fb6d9]/20 text-[#7fd4ec]"],
-  published: ["Approved (published)", "bg-emerald-500/20 text-emerald-300"],
-  holding: ["Holding — needs review", "bg-[#e8a13a]/25 text-[#f2c14e]"],
-  superseded: ["Superseded", "bg-white/6 text-slate-500"],
+  wip: ["Draft (WIP)", "bg-[var(--surface-3)] text-[var(--dim)]"],
+  shared: ["In review (shared)", "bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] text-[var(--accent-soft)]"],
+  published: ["Approved (published)", "bg-[color-mix(in_srgb,var(--success)_20%,transparent)] text-[var(--success)]"],
+  holding: ["Holding — needs review", "bg-[color-mix(in_srgb,var(--amber)_25%,transparent)] text-[var(--warning-text)]"],
+  superseded: ["Superseded", "bg-[var(--surface-3)] text-[var(--dim)]"],
 };
 
 export function CommonDataEnvironment({ data, invalidate }: { data: Detail; invalidate: () => void }) {
@@ -97,17 +97,17 @@ export function CommonDataEnvironment({ data, invalidate }: { data: Detail; inva
   });
 
   return (
-    <DarkPanel id="build-cde" kicker="COMMON DATA ENVIRONMENT · AFTER BIMWORKPLACE"
+    <DarkPanel id="build-cde" kicker="Common data environment · ARCHSPHERE CDE"
       title="One place for every file, with its history"
       sub="The same Central Document Control register the Documents tab governs — numbered containers, stable document numbers, real versions, review status, transmittals that freeze what was issued, and a holding area for files whose names don't carry a drawing reference. Nothing is overwritten — superseded is a status, not a deletion.">
-      {message && <p className="mb-3 rounded-lg bg-[#2fb6d9]/10 px-4 py-2.5 text-sm leading-relaxed text-[#aee6f5]">{message}</p>}
+      {message && <p className="mb-3 rounded-lg bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] px-4 py-2.5 text-sm leading-relaxed text-[var(--accent-soft)]">{message}</p>}
       <ErrorLine error={error} />
       <input ref={fileRef} type="file" multiple className="sr-only" id="cde-upload"
         onChange={(e) => upload(e.target.files)} />
 
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,8fr)]">
-        <div className="rounded-lg border border-white/10 bg-[#141e2c] px-3 py-3">
-          <p className="px-1.5 font-mono text-[10px] font-bold tracking-[0.18em] text-slate-400">
+        <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-3)] px-3 py-3">
+          <p className="px-1.5 text-xs font-semibold text-[var(--dim)]">
             CDE · {p.name.toUpperCase().slice(0, 26)}
           </p>
           <ul className="mt-2 space-y-1">
@@ -116,28 +116,28 @@ export function CommonDataEnvironment({ data, invalidate }: { data: Detail; inva
               return (
                 <li key={f.id}>
                   <button type="button" aria-pressed={folder === f.id} onClick={() => setFolder(f.id)}
-                    className={`w-full rounded-md px-2.5 py-2 text-left ${folder === f.id ? "bg-[#2fb6d9]/15" : "hover:bg-white/[0.04]"}`}>
-                    <span className={`flex items-center gap-2 text-sm font-bold ${folder === f.id ? "text-[#aee6f5]" : ""}`}>
+                    className={`w-full rounded-md px-2.5 py-2 text-left ${folder === f.id ? "bg-[color-mix(in_srgb,var(--accent)_15%,transparent)]" : "hover:bg-[var(--surface-3)]"}`}>
+                    <span className={`flex items-center gap-2 text-sm font-bold ${folder === f.id ? "text-[var(--accent-soft)]" : ""}`}>
                       <span aria-hidden>{folder === f.id ? "▾" : "▸"}</span>
                       <span className="flex-1">{f.id}</span>
-                      <span className="font-mono text-xs text-slate-500">{count}</span>
+                      <span className="font-mono text-xs text-[var(--dim)]">{count}</span>
                     </span>
-                    <span className="block pl-5 text-xs text-slate-500">{f.note}</span>
+                    <span className="block pl-5 text-xs text-[var(--dim)]">{f.note}</span>
                   </button>
                 </li>
               );
             })}
-            <li className="border-t border-white/8 pt-1.5">
-              <p className={`flex items-center gap-2 px-2.5 py-1.5 text-sm font-bold ${holding.length ? "text-[#f2c14e]" : "text-slate-400"}`}>
+            <li className="border-t border-[var(--border)] pt-1.5">
+              <p className={`flex items-center gap-2 px-2.5 py-1.5 text-sm font-bold ${holding.length ? "text-[var(--warning-text)]" : "text-[var(--dim)]"}`}>
                 <span aria-hidden>⚠</span><span className="flex-1">Holding area</span>
                 <span className="font-mono text-xs">{holding.length}</span>
               </p>
-              <p className="px-2.5 pb-1 pl-8 text-xs text-slate-500">Non-conforming names wait here</p>
+              <p className="px-2.5 pb-1 pl-8 text-xs text-[var(--dim)]">Non-conforming names wait here</p>
             </li>
           </ul>
-          <label className="mt-3 flex items-center gap-2 px-1.5 text-xs text-slate-400">
+          <label className="mt-3 flex items-center gap-2 px-1.5 text-xs text-[var(--dim)]">
             <input type="checkbox" checked={showSuperseded} onChange={(e) => setShowSuperseded(e.target.checked)}
-              className="h-4 w-4 accent-[#c19a5b]" />
+              className="h-4 w-4 accent-[var(--bronze)]" />
             Show superseded versions
           </label>
         </div>
@@ -145,7 +145,7 @@ export function CommonDataEnvironment({ data, invalidate }: { data: Detail; inva
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h4 className="font-bold">{folder}</h4>
-            <span className="font-mono text-[10px] text-slate-500">{container.note.toUpperCase()}</span>
+            <span className="font-mono text-[11px] text-[var(--dim)]">{container.note.toUpperCase()}</span>
             <span className="flex-1" />
             <button type="button" className={bronzeBtn}
               onClick={() => { versionTarget.current = null; fileRef.current?.click(); }}>
@@ -162,10 +162,10 @@ export function CommonDataEnvironment({ data, invalidate }: { data: Detail; inva
               </DarkEmpty>
             </div>
           ) : (
-            <div className="mt-3 overflow-x-auto rounded-lg border border-white/10">
+            <div className="mt-3 overflow-x-auto rounded-lg border border-[var(--border)]">
               <table className="w-full min-w-[640px] border-collapse text-sm">
-                <thead className="bg-[#1c232e]">
-                  <tr className="text-left font-mono text-[10px] uppercase tracking-[0.12em] text-slate-400">
+                <thead className="bg-[var(--surface-3)]">
+                  <tr className="text-left text-xs font-semibold text-[var(--dim)]">
                     <th className="px-3 py-2"><span className="sr-only">For transmittal</span></th>
                     <th className="px-2 py-2">File name</th><th className="px-2 py-2">Modified</th>
                     <th className="px-2 py-2">Version</th><th className="px-2 py-2">Status</th>
@@ -177,34 +177,34 @@ export function CommonDataEnvironment({ data, invalidate }: { data: Detail; inva
                     const [label, cls] = DOC_STATUS[d.status]!;
                     const versions = d.groupKey ? docs.filter((x) => x.groupKey === d.groupKey).length : 1;
                     return (
-                      <tr key={d.id} className={`border-t border-white/6 ${d.status === "superseded" ? "opacity-55" : ""}`}>
+                      <tr key={d.id} className={`border-t border-[var(--border)] ${d.status === "superseded" ? "opacity-55" : ""}`}>
                         <td className="px-3 py-2">
                           <input type="checkbox" aria-label={`Include ${d.name} in the transmittal`}
                             checked={selectedDocs.has(d.id)} disabled={d.status === "superseded"}
                             onChange={(e) => setSelectedDocs((s) => { const n = new Set(s); if (e.target.checked) n.add(d.id); else n.delete(d.id); return n; })}
-                            className="h-4 w-4 accent-[#c19a5b]" />
+                            className="h-4 w-4 accent-[var(--bronze)]" />
                         </td>
                         <td className="px-2 py-2">
                           {d.url ? (
-                            <a href={d.url} target="_blank" rel="noreferrer" className="font-semibold text-[#aee6f5] hover:underline">
+                            <a href={d.url} target="_blank" rel="noreferrer" className="font-semibold text-[var(--accent-soft)] hover:underline">
                               {d.name}
                             </a>
                           ) : (
-                            <span className="font-semibold text-slate-300">
+                            <span className="font-semibold text-[var(--dim)]">
                               {d.name}
-                              <span className="ml-2 font-mono text-[9px] font-bold tracking-wide text-[#f2c14e]">APPROVERS ONLY</span>
+                              <span className="ml-2 font-mono text-[11px] font-bold tracking-wide text-[var(--warning-text)]">Approvers only</span>
                             </span>
                           )}
-                          <span className="block font-mono text-[10px] text-slate-500">
+                          <span className="block font-mono text-[11px] text-[var(--dim)]">
                             {d.docNumber} · {d.category.toUpperCase()} · {(d.sizeBytes / 1024).toFixed(0)} KB
                             {" · REVIEW: "}{d.reviewStatus.replace(/_/g, " ").toUpperCase()}
                             {versions > 1 ? ` · ${versions} VERSIONS ON RECORD` : ""}
                           </span>
                         </td>
-                        <td className="whitespace-nowrap px-2 py-2 font-mono text-xs text-slate-400">
+                        <td className="whitespace-nowrap px-2 py-2 font-mono text-xs text-[var(--dim)]">
                           {new Date(d.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
                         </td>
-                        <td className="px-2 py-2 font-mono font-bold text-[#dcb87a]">V{d.version}</td>
+                        <td className="px-2 py-2 font-mono font-bold text-[var(--bronze-bright)]">V{d.version}</td>
                         <td className="px-2 py-2">
                           <StatusSelect doc={d} refresh={refresh} label={label} cls={cls} />
                         </td>
@@ -225,11 +225,11 @@ export function CommonDataEnvironment({ data, invalidate }: { data: Detail; inva
           )}
 
           {holding.length > 0 && (
-            <div className="mt-4 rounded-lg border border-[#e8a13a]/50 bg-[#e8a13a]/7 px-4 py-3.5">
-              <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-[#f2c14e]">
+            <div className="mt-4 rounded-lg border border-[color-mix(in_srgb,var(--amber)_50%,transparent)] bg-[color-mix(in_srgb,var(--amber)_7%,transparent)] px-4 py-3.5">
+              <p className="text-xs font-semibold text-[var(--warning-text)]">
                 HOLDING AREA · {holding.length} NON-CONFORMING
               </p>
-              <p className="mt-1 text-sm leading-relaxed text-slate-300">
+              <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
                 These drawings arrived without a reference in the name, so they haven't been filed.
                 Give each one its proper name and container — it's thirty seconds now or an argument
                 about which plan was built later.
@@ -243,9 +243,9 @@ export function CommonDataEnvironment({ data, invalidate }: { data: Detail; inva
       </div>
 
       <div className="mt-6 grid items-start gap-4 lg:grid-cols-2">
-        <div className="rounded-lg border border-white/10 bg-[#141e2c] px-4 py-4">
-          <p className="font-mono text-[10px] font-bold tracking-[0.18em] text-[#dcb87a]">ISSUE A TRANSMITTAL</p>
-          <p className="mt-1 text-sm leading-relaxed text-slate-400">
+        <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-3)] px-4 py-4">
+          <p className="text-xs font-semibold text-[var(--bronze-bright)]">Issue a transmittal</p>
+          <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
             Tick files above — across containers if you like — and issue them as a numbered package.
             The transmittal freezes those exact versions.
           </p>
@@ -280,11 +280,11 @@ export function CommonDataEnvironment({ data, invalidate }: { data: Detail; inva
         </div>
 
         <div>
-          <p className="font-mono text-[10px] font-bold tracking-[0.18em] text-slate-400">
+          <p className="text-xs font-semibold text-[var(--dim)]">
             TRANSMITTALS · {(tools.data?.transmittals ?? []).length}
           </p>
           {(tools.data?.transmittals ?? []).length === 0 ? (
-            <p className="mt-2 text-sm leading-relaxed text-slate-400">
+            <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
               Nothing issued yet. The first transmittal is usually the survey and the approved plan,
               sent to whoever is pricing the job.
             </p>
@@ -293,27 +293,27 @@ export function CommonDataEnvironment({ data, invalidate }: { data: Detail; inva
               {(tools.data?.transmittals ?? []).map((t) => {
                 const files = parseIds(t.documentIds).map((id) => docs.find((d) => d.id === id)).filter(Boolean);
                 return (
-                  <li key={t.id} className="rounded-lg border border-white/10 px-4 py-3">
+                  <li key={t.id} className="rounded-lg border border-[var(--border)] px-4 py-3">
                     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                      <span className="font-mono text-sm font-bold text-[#dcb87a]">{t.reference}</span>
+                      <span className="font-mono text-sm font-bold text-[var(--bronze-bright)]">{t.reference}</span>
                       <span className="min-w-0 flex-1 font-semibold">{t.title}</span>
-                      <span className="font-mono text-[10px] text-slate-500">
+                      <span className="font-mono text-[11px] text-[var(--dim)]">
                         {fmtDate(t.issuedDate).toUpperCase()} · {t.purpose.toUpperCase()}
                         {t.recipient ? ` · TO ${t.recipient.toUpperCase()}` : ""}
                       </span>
                     </div>
-                    <ul className="mt-1.5 space-y-0.5 text-sm text-slate-400">
+                    <ul className="mt-1.5 space-y-0.5 text-sm text-[var(--dim)]">
                       {files.map((d) => (
                         <li key={d!.id} className="font-mono text-xs">
-                          {d!.folder} / {d!.name} <span className="text-[#dcb87a]">V{d!.version}</span>
-                          {d!.status === "superseded" && <span className="text-[#f2c14e]"> — since superseded</span>}
+                          {d!.folder} / {d!.name} <span className="text-[var(--bronze-bright)]">V{d!.version}</span>
+                          {d!.status === "superseded" && <span className="text-[var(--warning-text)]"> — since superseded</span>}
                         </li>
                       ))}
                       {files.length < parseIds(t.documentIds).length && (
-                        <li className="text-xs text-red-300">A document in this issue has since been deleted from the register.</li>
+                        <li className="text-xs text-[var(--danger-soft)]">A document in this issue has since been deleted from the register.</li>
                       )}
                     </ul>
-                    {t.notes && <p className="mt-1.5 text-sm text-slate-400">{t.notes}</p>}
+                    {t.notes && <p className="mt-1.5 text-sm text-[var(--dim)]">{t.notes}</p>}
                     <button type="button" className={`${darkBtn} mt-2`}
                       onClick={() => downloadFile(`${slugName(p.name)}-${t.reference.toLowerCase()}.md`, [
                         `# Transmittal ${t.reference} — ${t.title}`, "",
@@ -344,15 +344,15 @@ function StatusSelect({ doc, refresh, cls }: {
     onSettled: refresh,
   });
   if (doc.status === "superseded")
-    return <span className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${cls}`}>SUPERSEDED</span>;
+    return <span className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${cls}`}>Superseded</span>;
   return (
     <select aria-label={`Status of ${doc.name}`} value={doc.status} disabled={save.isPending}
       onChange={(e) => save.mutate(e.target.value as typeof doc.status)}
-      className="min-h-9 rounded-full border border-white/15 bg-[#1c232e] px-2 font-mono text-[11px] font-bold text-slate-200 [color-scheme:dark]">
-      <option value="wip">DRAFT (WIP)</option>
-      <option value="shared">IN REVIEW (SHARED)</option>
-      <option value="published">APPROVED (PUBLISHED)</option>
-      <option value="holding">HOLDING — NEEDS REVIEW</option>
+      className="min-h-9 rounded-full border border-[var(--border)] bg-[var(--surface-3)] px-2 font-mono text-[11px] font-bold text-[var(--text)] [color-scheme:dark]">
+      <option value="wip">Draft (WIP)</option>
+      <option value="shared">In review (shared)</option>
+      <option value="published">Approved (published)</option>
+      <option value="holding">Holding — needs review</option>
     </select>
   );
 }
@@ -368,8 +368,8 @@ function HoldingRow({ doc, refresh }: { doc: Detail["documents"][number]; refres
   });
   const conforms = /[A-Za-z]{1,}[-_. ]?\d{2,}/.test(name);
   return (
-    <li className="rounded-lg bg-[#10161f] px-3.5 py-3">
-      <p className="font-mono text-xs text-slate-400">
+    <li className="rounded-lg bg-[var(--surface-3)] px-3.5 py-3">
+      <p className="font-mono text-xs text-[var(--dim)]">
         ARRIVED AS “{doc.name}” · {doc.category.toUpperCase()} · {doc.createdAt.slice(0, 10)}
       </p>
       <div className="mt-2 flex flex-wrap items-end gap-2">
@@ -388,7 +388,7 @@ function HoldingRow({ doc, refresh }: { doc: Detail["documents"][number]; refres
         </button>
       </div>
       {!conforms && (
-        <p className="mt-1.5 text-xs text-slate-500">
+        <p className="mt-1.5 text-xs text-[var(--dim)]">
           Still no reference in that name. You can file it anyway — it's your project — but the audit
           trail will show it left the holding area unreferenced.
         </p>
@@ -450,7 +450,7 @@ export function FourDProgramme({ data, invalidate, goTab }: {
 
   if (!items.length)
     return (
-      <DarkPanel kicker="4D PROGRAMME · AFTER SYNCHRO"
+      <DarkPanel kicker="4D programme · ARCHSPHERE"
         title="The programme, standing up"
         sub="Phases linked to the rooms they build, so a Gantt bar lights up its scope in the model.">
         <DarkEmpty title="No programme to link yet">
@@ -474,13 +474,13 @@ export function FourDProgramme({ data, invalidate, goTab }: {
   const linked = items.filter((i) => parseIds(i.roomIds).length).length;
 
   return (
-    <DarkPanel kicker="4D PROGRAMME · AFTER SYNCHRO"
+    <DarkPanel kicker="4D programme · ARCHSPHERE"
       title="The programme, standing up"
       sub="Pick a Gantt bar and the building shows what that phase builds. Drag the date and the model shows what's supposed to be happening then — the fastest way to spot a sequence that can't work.">
-      {message && <p className="mb-3 rounded-lg bg-[#2fb6d9]/10 px-4 py-2.5 text-sm leading-relaxed text-[#aee6f5]">{message}</p>}
+      {message && <p className="mb-3 rounded-lg bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] px-4 py-2.5 text-sm leading-relaxed text-[var(--accent-soft)]">{message}</p>}
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-baseline justify-between gap-2 font-mono text-[10px] text-slate-500">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 font-mono text-[11px] text-[var(--dim)]">
             <span>{fmtDate(min).toUpperCase()}</span>
             <span>{linked} OF {items.length} PHASES LINKED TO THE MODEL</span>
             <span>{fmtDate(max).toUpperCase()}</span>
@@ -494,22 +494,22 @@ export function FourDProgramme({ data, invalidate, goTab }: {
                 <li key={i.id}>
                   <button type="button" aria-pressed={active}
                     onClick={() => { setSelectedId(active ? null : i.id); setMessage(""); }}
-                    className={`block w-full rounded-md px-2 py-1.5 text-left ${active ? "bg-[#c19a5b]/12" : "hover:bg-white/[0.03]"}`}
+                    className={`block w-full rounded-md px-2 py-1.5 text-left ${active ? "bg-[color-mix(in_srgb,var(--bronze)_12%,transparent)]" : "hover:bg-[var(--surface-3)]"}`}
                     aria-label={`${i.name}, ${fmtDate(i.startDate)} to ${fmtDate(i.endDate)}, ${i.progress} percent, ${ids.length} rooms in scope`}>
                     <span className="flex flex-wrap items-baseline gap-x-2">
-                      <span className={`min-w-0 flex-1 truncate text-sm font-semibold ${active ? "text-[#dcb87a]" : ""}`}>{i.name}</span>
-                      <span className={`font-mono text-[10px] ${late ? "font-bold text-red-300" : "text-slate-500"}`}>
+                      <span className={`min-w-0 flex-1 break-words text-sm font-semibold ${active ? "text-[var(--bronze-bright)]" : ""}`}>{i.name}</span>
+                      <span className={`font-mono text-[11px] ${late ? "font-bold text-[var(--danger-soft)]" : "text-[var(--dim)]"}`}>
                         {i.progress}%{late ? " LATE" : ""} · {ids.length ? `${ids.length} ROOMS` : "NO SCOPE"}
                       </span>
                     </span>
-                    <span className="relative mt-1 block h-4 rounded bg-white/6">
-                      <span className={`absolute inset-y-0.5 overflow-hidden rounded ${late ? "bg-red-500/30" : "bg-[#2fb6d9]/25"}`}
+                    <span className="relative mt-1 block h-4 rounded bg-[var(--surface-3)]">
+                      <span className={`absolute inset-y-0.5 overflow-hidden rounded ${late ? "bg-[color-mix(in_srgb,var(--danger)_30%,transparent)]" : "bg-[color-mix(in_srgb,var(--accent)_25%,transparent)]"}`}
                         style={{ left: `${pct(i.startDate)}%`, width: `${Math.max(1.5, pct(i.endDate) - pct(i.startDate))}%` }}>
-                        <span className={`block h-full ${i.progress === 100 ? "bg-emerald-400" : late ? "bg-red-400" : active ? "bg-[#dcb87a]" : "bg-[#2fb6d9]"}`}
+                        <span className={`block h-full ${i.progress === 100 ? "bg-[var(--success)]" : late ? "bg-[var(--danger)]" : active ? "bg-[var(--bronze-bright)]" : "bg-[var(--accent)]"}`}
                           style={{ width: `${i.progress}%` }} />
                       </span>
                       {date >= min && date <= max && (
-                        <span className="absolute inset-y-0 w-px bg-[#f2c14e]" style={{ left: `${pct(date)}%` }} aria-hidden />
+                        <span className="absolute inset-y-0 w-px bg-[var(--warning-text)]" style={{ left: `${pct(date)}%` }} aria-hidden />
                       )}
                     </span>
                   </button>
@@ -520,8 +520,8 @@ export function FourDProgramme({ data, invalidate, goTab }: {
 
           <label className="mt-4 block">
             <span className="flex flex-wrap items-baseline justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-300">Building as of</span>
-              <span className="font-mono text-xs text-[#f2c14e]">
+              <span className="text-xs font-semibold text-[var(--dim)]">Building as of</span>
+              <span className="font-mono text-xs text-[var(--warning-text)]">
                 {fmtDate(date).toUpperCase()}{date === data.today ? " · TODAY" : ""}
               </span>
             </span>
@@ -533,15 +533,15 @@ export function FourDProgramme({ data, invalidate, goTab }: {
                 setAsOf(d.toISOString().slice(0, 10));
                 setSelectedId(null);
               }}
-              className="mt-1 w-full accent-[#f2c14e]" />
+              className="mt-1 w-full accent-[var(--warning-text)]" />
           </label>
-          <p className="mt-1.5 text-sm leading-relaxed text-slate-400">
+          <p className="mt-1.5 text-sm leading-relaxed text-[var(--dim)]">
             {activeThen.length
               ? `On ${fmtDate(date)} the programme says ${activeThen.map((i) => i.name).join(", ")} ${activeThen.length === 1 ? "is" : "are"} underway, with ${builtBy.length} phase${builtBy.length === 1 ? "" : "s"} already finished.`
               : `Nothing is programmed on ${fmtDate(date)} — either a gap in the sequence or a date outside the job.`}
           </p>
-          <div className="mt-4 rounded-lg border border-white/10 px-4 py-3">
-            <MeterBar label="Project progress" pct={overall} color="#c19a5b"
+          <div className="mt-4 rounded-lg border border-[var(--border)] px-4 py-3">
+            <MeterBar label="Project progress" pct={overall} color="var(--bronze)"
               note="The same number the material dashboard and the home dashboard show, because there's one programme." />
           </div>
         </div>
@@ -559,20 +559,20 @@ export function FourDProgramme({ data, invalidate, goTab }: {
               });
             }} />
           {selected ? (
-            <div className="mt-3 rounded-lg border border-white/10 bg-[#141e2c] px-4 py-3.5">
-              <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-[#dcb87a]">
+            <div className="mt-3 rounded-lg border border-[var(--border)] bg-[var(--surface-3)] px-4 py-3.5">
+              <p className="text-xs font-semibold text-[var(--bronze-bright)]">
                 SCOPE · {selected.name.toUpperCase()}
               </p>
-              <p className="mt-1 text-sm text-slate-400">
+              <p className="mt-1 text-sm text-[var(--dim)]">
                 {fmtDate(selected.startDate)} → {fmtDate(selected.endDate)} · {scope.length} of {data.rooms.length} rooms.
                 Tap rooms in the model, or tick them here.
               </p>
               <label className="mt-3 block">
-                <span className="text-xs font-semibold text-slate-300">Progress — {selected.progress}%</span>
+                <span className="text-xs font-semibold text-[var(--dim)]">Progress — {selected.progress}%</span>
                 <input type="range" min={0} max={100} step={5} value={selected.progress}
                   aria-label={`Progress of ${selected.name}`}
                   onChange={(e) => setProgress.mutate({ item: selected, progress: Number(e.target.value) })}
-                  className="mt-1 w-full accent-[#c19a5b]" />
+                  className="mt-1 w-full accent-[var(--bronze)]" />
               </label>
               <div className="mt-2 flex flex-wrap gap-2">
                 <button type="button" onClick={suggest} className={darkBtn}>Suggest scope from the name</button>
@@ -586,21 +586,21 @@ export function FourDProgramme({ data, invalidate, goTab }: {
                 </button>
               </div>
               {data.rooms.length === 0 ? (
-                <p className="mt-3 text-sm text-slate-400">
-                  No rooms to link. <button type="button" onClick={() => goTab("studio")} className="font-bold text-[#7fd4ec]">Draw the model in Studio</button> and the phases will have something to build.
+                <p className="mt-3 text-sm text-[var(--dim)]">
+                  No rooms to link. <button type="button" onClick={() => goTab("studio")} className="font-bold text-[var(--accent-soft)]">Draw the model in Studio</button> and the phases will have something to build.
                 </p>
               ) : (
                 <ul className="mt-3 max-h-52 space-y-1 overflow-auto">
                   {data.rooms.map((r) => (
                     <li key={r.id}>
-                      <label className="flex min-h-9 items-center gap-2 rounded-md px-2 text-sm hover:bg-white/[0.04]">
-                        <input type="checkbox" checked={scope.includes(r.id)} className="h-4 w-4 accent-[#c19a5b]"
+                      <label className="flex min-h-9 items-center gap-2 rounded-md px-2 text-sm hover:bg-[var(--surface-3)]">
+                        <input type="checkbox" checked={scope.includes(r.id)} className="h-4 w-4 accent-[var(--bronze)]"
                           onChange={(e) => saveScope.mutate({
                             item: selected,
                             roomIds: e.target.checked ? [...scope, r.id] : scope.filter((x) => x !== r.id),
                           })} />
-                        <span className="min-w-0 flex-1 truncate">{r.name}</span>
-                        <span className="font-mono text-[10px] text-slate-500">
+                        <span className="min-w-0 flex-1 break-words">{r.name}</span>
+                        <span className="font-mono text-[11px] text-[var(--dim)]">
                           {floorName(r.floor).toUpperCase()} · {(r.width * r.length).toFixed(0)} M²
                         </span>
                       </label>
@@ -610,7 +610,7 @@ export function FourDProgramme({ data, invalidate, goTab }: {
               )}
             </div>
           ) : (
-            <p className="mt-3 text-sm leading-relaxed text-slate-400">
+            <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
               {linked
                 ? "Bronze rooms are being built on the date above; everything else is ghosted. Pick a phase to edit its scope or progress."
                 : "No phase has rooms yet. Pick a bar and suggest its scope — substructure takes the ground floor, roofing takes the top, plumbing takes the wet rooms."}

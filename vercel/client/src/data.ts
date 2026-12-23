@@ -112,6 +112,7 @@ export const DIVISIONS: Division[] = [
       "Team collaboration & communication",
       "Client and contractor connections",
       "Supplier & manufacturer directories",
+      "Partner Hub — founder-approved companies partnering with ARCHSPHERE and each other",
       "Building material marketplace",
       "Quotations, approvals & document sharing",
     ],
@@ -172,8 +173,47 @@ import { CURRENCIES } from "./global";
 export { CURRENCIES, PROJECT_TYPE_OPTIONS };
 export const PROJECT_TYPES = PROJECT_TYPE_OPTIONS.map((x) => x.value);
 
+/* ---- Settings-driven formatting (see prefs.ts) ----
+ * App sets this from the account/device Settings choice; every date,
+ * amount and measurement below follows it. Defaults match a fresh
+ * account: English (UK) dates, metric units. Amounts always stay in
+ * the currency they were recorded in \u2014 the preferred currency seeds
+ * new projects and billing, it never silently converts a record. */
+let formatLocale = "en-GB";
+let formatUnits: "metric" | "imperial" = "metric";
+export function setFormatPrefs(prefs: { language: string; units: "metric" | "imperial" }) {
+  formatLocale = prefs.language || "en-GB";
+  formatUnits = prefs.units;
+}
+export function currentUnits(): "metric" | "imperial" { return formatUnits; }
+
 export function money(currency: string, value: number): string {
-  return `${currency} ${value.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+  try {
+    return new Intl.NumberFormat(formatLocale, {
+      style: "currency", currency: currency || "NGN",
+      currencyDisplay: "code", maximumFractionDigits: 0,
+    }).format(value);
+  } catch {
+    return `${currency} ${value.toLocaleString(formatLocale, { maximumFractionDigits: 0 })}`;
+  }
+}
+
+/** A length recorded in metres, shown in the chosen units. */
+export function fmtLength(metres: number, digits = 1): string {
+  if (formatUnits === "imperial") {
+    const ft = metres * 3.28084;
+    return `${ft.toLocaleString(formatLocale, { maximumFractionDigits: digits })} ft`;
+  }
+  return `${metres.toLocaleString(formatLocale, { maximumFractionDigits: digits })} m`;
+}
+
+/** An area recorded in square metres, shown in the chosen units. */
+export function fmtArea(m2: number, digits = 0): string {
+  if (formatUnits === "imperial") {
+    const sqft = m2 * 10.7639;
+    return `${sqft.toLocaleString(formatLocale, { maximumFractionDigits: digits })} ft\u00b2`;
+  }
+  return `${m2.toLocaleString(formatLocale, { maximumFractionDigits: digits })} m\u00b2`;
 }
 
 export function divisionById(id: string): Division {
@@ -191,24 +231,24 @@ export const BOQ_SECTIONS = [
 ];
 
 export const ROOM_KINDS: { kind: string; width: number; length: number; finish: string; color: string }[] = [
-  { kind: "Living room", width: 5, length: 4.5, finish: "Tiles", color: "#2fb6d9" },
-  { kind: "Bedroom", width: 4, length: 3.6, finish: "Tiles", color: "#5b8def" },
-  { kind: "Kitchen", width: 3.6, length: 3, finish: "Tiles", color: "#e8a13a" },
-  { kind: "Bathroom", width: 2.4, length: 1.8, finish: "Wall & floor tiles", color: "#3ec6b8" },
-  { kind: "Dining", width: 4, length: 3.5, finish: "Tiles", color: "#f2c14e" },
-  { kind: "Office", width: 4, length: 3.5, finish: "Carpet tiles", color: "#8f7fe8" },
-  { kind: "Retail / open plan", width: 10, length: 8, finish: "Polished concrete", color: "#e87a5d" },
-  { kind: "Staircase", width: 2.4, length: 4.5, finish: "Tiles", color: "#94a3b8" },
-  { kind: "Corridor / lobby", width: 5, length: 1.8, finish: "Tiles", color: "#cbd5e1" },
-  { kind: "Store / utility", width: 2.4, length: 2, finish: "Screed", color: "#a8a29e" },
-  { kind: "Plant / services", width: 3, length: 2.5, finish: "Screed", color: "#78716c" },
-  { kind: "Garage / parking", width: 5.5, length: 5, finish: "Concrete", color: "#64748b" },
-  { kind: "Balcony / terrace", width: 4, length: 1.8, finish: "External tiles", color: "#6fcF97" },
-  { kind: "Other", width: 4, length: 3, finish: "", color: "#9db2c8" },
+  { kind: "Living room", width: 5, length: 4.5, finish: "Tiles", color: "#14606e" },
+  { kind: "Bedroom", width: 4, length: 3.6, finish: "Tiles", color: "#2a7d8c" },
+  { kind: "Kitchen", width: 3.6, length: 3, finish: "Tiles", color: "#d99a2b" },
+  { kind: "Bathroom", width: 2.4, length: 1.8, finish: "Wall & floor tiles", color: "#3aa981" },
+  { kind: "Dining", width: 4, length: 3.5, finish: "Tiles", color: "#b08d57" },
+  { kind: "Office", width: 4, length: 3.5, finish: "Carpet tiles", color: "#5b6066" },
+  { kind: "Retail / open plan", width: 10, length: 8, finish: "Polished concrete", color: "#d64545" },
+  { kind: "Staircase", width: 2.4, length: 4.5, finish: "Tiles", color: "#8a8f94" },
+  { kind: "Corridor / lobby", width: 5, length: 1.8, finish: "Tiles", color: "#9aa0a6" },
+  { kind: "Store / utility", width: 2.4, length: 2, finish: "Screed", color: "#8a6d3f" },
+  { kind: "Plant / services", width: 3, length: 2.5, finish: "Screed", color: "#6f747a" },
+  { kind: "Garage / parking", width: 5.5, length: 5, finish: "Concrete", color: "#4a4f55" },
+  { kind: "Balcony / terrace", width: 4, length: 1.8, finish: "External tiles", color: "#047857" },
+  { kind: "Other", width: 4, length: 3, finish: "", color: "#9aa0a6" },
 ];
 
 export function roomColor(kind: string): string {
-  return ROOM_KINDS.find((r) => r.kind === kind)?.color ?? "#9db2c8";
+  return ROOM_KINDS.find((r) => r.kind === kind)?.color ?? "#9aa0a6";
 }
 
 export const floorName = (f: number) =>
@@ -304,10 +344,11 @@ export const PROC_STATUSES = [
 
 export const DOC_CATEGORIES = [
   "Architectural drawings", "Structural drawings", "MEP drawings",
-  "Site documents", "Survey & title", "Specifications", "Reports",
-  "BOQs", "Contracts", "Quotations", "Invoices", "Inspection records",
+  "Models", "Engineering documents",
+  "Site documents", "Site reports", "Survey & title", "Specifications", "Reports",
+  "BOQs", "Contracts", "Quotations", "Purchase orders", "Invoices", "Inspection records",
   "Correspondence", "Approvals & permits", "Handover documents",
-  "Site photos", "Drawings", "Structural / MEP", "Quotations & contracts", "Other",
+  "Images", "Site photos", "Drawings", "Structural / MEP", "Quotations & contracts", "Other",
 ];
 
 export const TEAM_ROLES = [
@@ -349,15 +390,17 @@ export const UTILITIES = ["Mains water", "Well / borehole", "Grid power", "Sewer
 
 export function compactMoney(currency: string, value: number): string {
   const abs = Math.abs(value);
-  if (abs >= 1e9) return `${currency} ${(value / 1e9).toFixed(2)}bn`;
-  if (abs >= 1e6) return `${currency} ${(value / 1e6).toFixed(1)}m`;
-  if (abs >= 1e3) return `${currency} ${(value / 1e3).toFixed(0)}k`;
+  const num = (v: number, digits: number) =>
+    v.toLocaleString(formatLocale, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  if (abs >= 1e9) return `${currency} ${num(value / 1e9, 2)}bn`;
+  if (abs >= 1e6) return `${currency} ${num(value / 1e6, 1)}m`;
+  if (abs >= 1e3) return `${currency} ${num(value / 1e3, 0)}k`;
   return money(currency, value);
 }
 
 export function fmtDate(date: string | null | undefined): string {
   if (!date) return "—";
-  return new Date(`${date}T00:00:00`).toLocaleDateString("en-GB", {
+  return new Date(`${date}T00:00:00`).toLocaleDateString(formatLocale, {
     day: "numeric", month: "short", year: "numeric",
   });
 }
@@ -489,16 +532,16 @@ export type SpaceKind = { kind: string; width: number; length: number; finish: s
 
 export function spaceKindsForType(type: string): SpaceKind[] {
   const family = projectFamily(type);
-  const make = (kind: string, width = 8, length = 5, finish = "", color = "#2fb6d9"): SpaceKind => ({ kind, width, length, finish, color });
-  if (family === "bridge") return [make("Deck segment", 30, 12, "Deck / surfacing"), make("Span", 40, 12), make("Pier", 4, 12, "Concrete", "#94a3b8"), make("Abutment", 8, 14, "Concrete", "#64748b"), make("Approach", 25, 10, "Pavement", "#e8a13a"), make("Bearing zone", 3, 8), make("Drainage zone", 20, 2, "Drainage", "#3ec6b8"), make("Inspection access", 10, 2)];
-  if (family === "road") return [make("Carriageway segment", 50, 14, "Pavement"), make("Junction", 30, 30, "Pavement", "#e8a13a"), make("Drainage zone", 50, 3, "Drainage", "#3ec6b8"), make("Footway / cycleway", 50, 4), make("Utility corridor", 50, 3, "", "#8f7fe8"), make("Structure", 20, 12), make("Lighting zone", 50, 2), make("Landscape strip", 50, 5, "Planting", "#6fcf97")];
-  if (family === "tower") return [make("Typical floor", 35, 25), make("Core", 12, 10, "", "#e8a13a"), make("Plant level", 30, 22, "Plant", "#78716c"), make("Refuge level", 30, 22), make("Podium", 45, 35), make("Lobby", 20, 14), make("Roof plant", 18, 12, "Plant"), make("Facade zone", 35, 2, "Facade", "#7fd4ec")];
-  if (family === "transport" || family === "infrastructure") return [make("Alignment segment", 50, 12), make("Structure", 20, 12), make("Systems room", 10, 6, "Plant"), make("Access zone", 20, 6), make("Chamber / shaft", 5, 5), make("Plant area", 20, 14, "Plant", "#78716c"), make("Safety zone", 15, 6), make("External works", 30, 15)];
+  const make = (kind: string, width = 8, length = 5, finish = "", color = "#14606e"): SpaceKind => ({ kind, width, length, finish, color });
+  if (family === "bridge") return [make("Deck segment", 30, 12, "Deck / surfacing"), make("Span", 40, 12), make("Pier", 4, 12, "Concrete", "#8a8f94"), make("Abutment", 8, 14, "Concrete", "#4a4f55"), make("Approach", 25, 10, "Pavement", "#d99a2b"), make("Bearing zone", 3, 8), make("Drainage zone", 20, 2, "Drainage", "#3aa981"), make("Inspection access", 10, 2)];
+  if (family === "road") return [make("Carriageway segment", 50, 14, "Pavement"), make("Junction", 30, 30, "Pavement", "#d99a2b"), make("Drainage zone", 50, 3, "Drainage", "#3aa981"), make("Footway / cycleway", 50, 4), make("Utility corridor", 50, 3, "", "#5b6066"), make("Structure", 20, 12), make("Lighting zone", 50, 2), make("Landscape strip", 50, 5, "Planting", "#047857")];
+  if (family === "tower") return [make("Typical floor", 35, 25), make("Core", 12, 10, "", "#d99a2b"), make("Plant level", 30, 22, "Plant", "#6f747a"), make("Refuge level", 30, 22), make("Podium", 45, 35), make("Lobby", 20, 14), make("Roof plant", 18, 12, "Plant"), make("Facade zone", 35, 2, "Facade", "#2a7d8c")];
+  if (family === "transport" || family === "infrastructure") return [make("Alignment segment", 50, 12), make("Structure", 20, 12), make("Systems room", 10, 6, "Plant"), make("Access zone", 20, 6), make("Chamber / shaft", 5, 5), make("Plant area", 20, 14, "Plant", "#6f747a"), make("Safety zone", 15, 6), make("External works", 30, 15)];
   if (/hospital|healthcare/i.test(type)) return [make("Ward", 18, 12), make("Emergency", 20, 14), make("Theatre", 9, 8), make("Imaging", 10, 8), make("Clinic", 14, 10), make("Plant", 12, 8, "Plant"), make("Staff area", 12, 8), make("Public area", 16, 10)];
   if (/school|university|education/i.test(type)) return [make("Classroom", 8, 7), make("Hall", 20, 14), make("Laboratory", 12, 9), make("Sports", 30, 18), make("Dining", 18, 12), make("Admin", 12, 8), make("Library", 16, 12), make("Plant", 8, 6, "Plant")];
   if (/hotel|hospitality/i.test(type)) return [make("Guestroom floor", 35, 18), make("Lobby", 20, 14), make("Restaurant / bar", 18, 12), make("Function space", 24, 16), make("Back of house", 18, 12), make("Plant", 12, 8, "Plant"), make("Spa / leisure", 18, 12), make("Parking", 35, 25, "Concrete")];
   if (family === "industrial") return [make("Production hall", 60, 35), make("Warehouse bay", 40, 30), make("Loading dock", 30, 8), make("Plant", 15, 10, "Plant"), make("Office", 18, 12), make("Yard", 50, 30, "Concrete"), make("Storage", 30, 20), make("Welfare", 12, 8)];
-  if (family === "landscape") return [make("Plot", 40, 30), make("Street", 60, 12, "Pavement"), make("Public square", 35, 30), make("Park", 60, 45, "Planting", "#6fcf97"), make("Drainage landscape", 40, 15, "SuDS", "#3ec6b8"), make("Play area", 20, 15), make("Planting zone", 30, 12, "Planting"), make("Utility corridor", 50, 4)];
+  if (family === "landscape") return [make("Plot", 40, 30), make("Street", 60, 12, "Pavement"), make("Public square", 35, 30), make("Park", 60, 45, "Planting", "#047857"), make("Drainage landscape", 40, 15, "SuDS", "#3aa981"), make("Play area", 20, 15), make("Planting zone", 30, 12, "Planting"), make("Utility corridor", 50, 4)];
   return ROOM_KINDS;
 }
 

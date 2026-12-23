@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { PROC_STATUSES, UNITS, boqSectionsForType, compactMoney, daysFrom, dueLabel, fmtDate, money, scheduleTemplateForType } from "../data";
 import { boqSummary, costPerM2, gfaOf, type Detail } from "../analysis";
@@ -8,6 +8,8 @@ import { MaterialQuantity } from "../Materials";
 import { CommonDataEnvironment, FourDProgramme } from "../BuildCde";
 import { FieldLoop, RfiChain } from "../BuildField";
 import { BoqControlPanel, downloadBoqPdf } from "../BuildBoqTools";
+import { useTools } from "../tools";
+import { KpiStrip, SegmentedTabs, SummaryStrip, jumpTo } from "../DivisionChrome";
 
 export function BuildDivision({ data, invalidate, goTab }: {
   data: Detail; invalidate: () => void; goTab: (t: string) => void;
@@ -15,54 +17,263 @@ export function BuildDivision({ data, invalidate, goTab }: {
   const p = data.project!;
   const sum = boqSummary(data);
   const perM2 = costPerM2(data);
-  const cards: { label: string; value: string; note?: string; warn?: boolean }[] = [
-    { label: "Budget", value: p.budget != null ? compactMoney(p.currency, p.budget) : "Not set", note: p.budget != null ? money(p.currency, p.budget) : "Edit project details" },
-    { label: "BOQ total", value: data.boq.length ? compactMoney(p.currency, sum.total) : "No lines",
-      note: p.budget && data.boq.length ? `${((sum.total / p.budget) * 100).toFixed(0)}% of budget` : perM2 ?? undefined,
-      warn: !!(p.budget && sum.total > p.budget) },
-    { label: "Committed", value: sum.committed ? compactMoney(p.currency, sum.committed) : "—",
-      note: sum.total && sum.committed ? `${((sum.committed / sum.total) * 100).toFixed(0)}% of BOQ ordered` : "Orders placed" },
-    { label: "Delivered", value: sum.delivered ? compactMoney(p.currency, sum.delivered) : "—", note: "On site or installed" },
+  const tools = useTools(p.id);
+  const queryClient = useQueryClient();
+  const refreshViews = () => { void queryClient.invalidateQueries({ queryKey: ["tools", p.id] }); invalidate(); };
+  const rfis = tools.data?.rfis ?? [];
+  const field = tools.data?.fieldRecords ?? [];
+  const [tableTab, setTableTab] = useState("boq");
+  const [viewName, setViewName] = useState("");
+  const [viewError, setViewError] = useState("");
+  /* Saved views live on the project record on the server (like BIM
+     Explorer views), so they follow the account across devices and
+     sign-in. Views saved on this device before that change are offered
+     a one-tap move onto the record, then the device copy is cleared. */
+  const savedViews = (tools.data?.savedViews ?? [])
+    .filter((v) => v.surface === "build")
+    .map((v) => {
+      let tab = "boq";
+      try { tab = (JSON.parse(v.config) as { tab?: string }).tab ?? "boq"; } catch { /* keep default */ }
+      return { id: v.id, name: v.name, tab };
+    });
+  const [deviceViews, setDeviceViews] = useState<{ name: string; tab: string }[]>(() => {
+    try { return JSON.parse(localStorage.getItem(`archsphere-build-views-${p.id}`) ?? "[]") as { name: string; tab: string }[]; }
+    catch { return []; }
+  });
+  const saveViewMut = useMutation({
+    mutationFn: (v: { name: string; tab: string }) =>
+      api.saveView({ projectId: p.id, surface: "build", name: v.name, config: JSON.stringify({ tab: v.tab }) }),
+    onSuccess: () => { setViewName(""); setViewError(""); },
+    onError: (e) => setViewError(errMsg(e, "That view couldn't be saved to the project record.")),
+    onSettled: refreshViews,
+  });
+  const deleteViewMut = useMutation({
+    mutationFn: (id: number) => api.deleteView({ id }),
+    onError: (e) => setViewError(errMsg(e, "That view couldn't be deleted.")),
+    onSettled: refreshViews,
+  });
+  const moveDeviceViews = useMutation({
+    mutationFn: async () => {
+      for (const v of deviceViews)
+        await api.saveView({ projectId: p.id, surface: "build", name: v.name, config: JSON.stringify({ tab: v.tab }) });
+    },
+    onSuccess: () => {
+      try { localStorage.removeItem(`archsphere-build-views-${p.id}`); } catch { /* private mode */ }
+      setDeviceViews([]); setViewError("");
+    },
+    onError: (e) => setViewError(errMsg(e, "Those device views couldn't be moved to the project record.")),
+    onSettled: refreshViews,
+  });
+  const saveView = () => {
+    const name = viewName.trim();
+    if (!name) { setViewError("Name the view first — for example “QS weekly”."); return; }
+    saveViewMut.mutate({ name, tab: tableTab });
+  };
+  const dateStatus = (due: string | null, done: boolean): { label: string; cls: string } =>
+    done ? { label: "Complete", cls: "text-[var(--success)]" }
+    : !due ? { label: "No date set", cls: "text-[var(--dim)]" }
+    : due < data.today ? { label: `Overdue · ${dueLabel(daysFrom(data.today, due)).toLowerCase()}`, cls: "text-[var(--danger)]" }
+    : daysFrom(data.today, due) <= 7 ? { label: `Off-track risk · due ${fmtDate(due)}`, cls: "text-[var(--warning-text)]" }
+    : { label: `On-track · due ${fmtDate(due)}`, cls: "text-[var(--success)]" };
+  type OpenItem = { key: string; kind: string; title: string; withWhom: string; due: string | null; done: boolean; target: string };
+  const openItems: OpenItem[] = [
+    ...data.tasks.filter((t) => !t.done && t.division === "build").map((t): OpenItem => ({
+      key: `task-${t.id}`, kind: "Task", title: t.title, withWhom: t.assignee || "Unassigned",
+      due: t.dueDate, done: false, target: "build-field",
+    })),
+    ...rfis.filter((r) => r.status === "open").map((r): OpenItem => ({
+      key: `rfi-${r.id}`, kind: `RFI ${r.number}`, title: r.subject, withWhom: r.assignedTo || "Unassigned",
+      due: r.dueDate, done: false, target: "build-rfi",
+    })),
+    ...field.filter((f) => f.kind === "punch" && f.status !== "closed").map((f): OpenItem => ({
+      key: `punch-${f.id}`, kind: "Punch / snag", title: f.title, withWhom: f.assignee || "Unassigned",
+      due: f.date, done: false, target: "build-field",
+    })),
+    ...data.schedule.filter((x) => x.progress < 100 && x.endDate < data.today).map((x): OpenItem => ({
+      key: `sched-${x.id}`, kind: "Programme", title: x.name, withWhom: x.assignee || "Unassigned",
+      due: x.endDate, done: false, target: "build-programme",
+    })),
+  ].sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999"));
+  const schedDone = data.schedule.filter((x) => x.progress >= 100).length;
+  const currentDocs = data.documents.filter((d) => d.status !== "superseded").length;
+  const supersededDocs = data.documents.filter((d) => d.status === "superseded").length;
+  const TABLE_TABS = [
+    { id: "boq", label: "BOQ", target: "build-boq", badge: String(data.boq.length) },
+    { id: "valuations", label: "Valuations", target: "build-valuations" },
+    { id: "cashflow", label: "Cashflow", target: "build-cashflow" },
+    { id: "schedule", label: "Schedule", target: "build-programme", badge: String(data.schedule.length) },
+    { id: "procurement", label: "Procurement", target: "build-procurement", badge: String(data.procurement.length) },
   ];
   return (
-    <div className="space-y-6">
-      <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--border)] sm:grid-cols-4">
-        {cards.map((c) => (
-          <div key={c.label} className={`px-4 py-3 ${c.warn ? "bg-red-500/[0.07]" : "bg-[var(--surface)]"}`}>
-            <dt className="font-mono text-[11px] uppercase tracking-wide text-[var(--dim)]">{c.label}</dt>
-            <dd className={`mt-0.5 text-xl font-bold ${c.warn ? "text-red-600 dark:text-red-400" : ""}`}>{c.value}</dd>
-            {c.note && <dd className="truncate text-xs text-[var(--dim)]" title={c.note}>{c.note}</dd>}
+    <div className="space-y-3">
+      <KpiStrip items={[
+        { label: "Budget", value: p.budget != null ? compactMoney(p.currency, p.budget) : "Not set",
+          note: p.budget != null ? money(p.currency, p.budget) : "Edit project details" },
+        { label: "Spent / committed", value: sum.committed ? compactMoney(p.currency, sum.committed) : "—",
+          note: sum.delivered ? `${compactMoney(p.currency, sum.delivered)} delivered on site` : "Orders placed, none delivered yet" },
+        { label: "Forecast (BOQ total)", value: data.boq.length ? compactMoney(p.currency, sum.total) : "No lines",
+          note: p.budget && data.boq.length ? `${((sum.total / p.budget) * 100).toFixed(0)}% of budget${perM2 ? ` · ${perM2}` : ""}` : perM2 ?? "Price the BOQ to forecast",
+          tone: p.budget && sum.total > p.budget ? "danger" : undefined },
+        { label: "Programme position", value: data.schedule.length ? `${schedDone} / ${data.schedule.length}` : "—",
+          note: data.schedule.length ? `${openItems.filter((i) => i.kind === "Programme").length} overdue · ${data.schedule.length - schedDone} remaining` : "No programme recorded",
+          tone: openItems.some((i) => i.kind === "Programme") ? "warning" : undefined },
+      ]} />
+
+      <section className="app-panel" aria-label="My open items">
+        <div className="app-panel-head flex flex-wrap items-center gap-3 px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-[var(--accent-soft)]">Build home</p>
+            <h3 className="text-[15px] font-bold tracking-tight">My open items</h3>
+            <p className="text-xs text-[var(--dim)]">Everything waiting on a person, oldest due date first. Ball in Court names who holds it.</p>
           </div>
-        ))}
-      </dl>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Quick create">
+            {([
+              ["+ RFI", "build-rfi"], ["+ Site log", "build-field"], ["+ Observation", "build-field"],
+              ["+ Punch / snag", "build-field"], ["+ Task", "build-field"], ["+ Valuation", "build-valuations"],
+            ] as [string, string][]).map(([label, target]) => (
+              <button key={label} type="button" onClick={() => jumpTo(target)}
+                className="min-h-10 rounded-md border border-[var(--border-strong)] px-3 text-xs font-bold hover:border-[var(--accent)]">
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {openItems.length === 0 ? (
+          <p className="px-4 py-4 text-sm leading-relaxed text-[var(--dim)]">
+            Nothing open — no build tasks, open RFIs, punch items or overdue programme work.
+            Quick Create above starts the first one; on site, the field loop below is photo-first.
+          </p>
+        ) : (
+          <ul className="divide-y divide-[var(--border)]">
+            {openItems.slice(0, 12).map((item) => {
+              const st = dateStatus(item.due, item.done);
+              return (
+                <li key={item.key}>
+                  <button type="button" onClick={() => jumpTo(item.target)}
+                    className="flex min-h-11 w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-left hover:bg-[var(--surface-3)]">
+                    <span className="shrink-0 rounded bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] px-2 py-0.5 font-mono text-[11px] font-bold tracking-wide text-[var(--accent-soft)]">
+                      {item.kind.toUpperCase()}
+                    </span>
+                    <span className="min-w-40 flex-1 break-words text-sm font-semibold" title={item.title}>{item.title}</span>
+                    <span className="text-xs text-[var(--dim)]">With: <span className="font-bold text-[var(--text)]">{item.withWhom}</span></span>
+                    <span className={`font-mono text-[11px] font-bold ${st.cls}`}>{st.label}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {openItems.length > 12 && (
+          <p className="border-t border-[var(--border)] px-4 py-2 font-mono text-[11px] text-[var(--dim)]">
+            + {openItems.length - 12} MORE OPEN ITEMS BELOW
+          </p>
+        )}
+      </section>
+
+      <SummaryStrip label="Current set"
+        tone={supersededDocs ? "warning" : "neutral"}
+        verdict={data.documents.length ? `${currentDocs} current document${currentDocs === 1 ? "" : "s"}${supersededDocs ? ` · ${supersededDocs} superseded, kept for history` : ""}` : "No controlled documents yet"}
+        detail="Work only from the current set — superseded revisions stay visible, never silently replaced"
+        action={(
+          <span className="flex shrink-0 flex-wrap gap-1.5">
+            <button type="button" onClick={() => jumpTo("build-boq-control")}
+              className="min-h-10 rounded-md bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--on-accent)]">
+              Lock budget
+            </button>
+            <button type="button" onClick={() => jumpTo("build-boq-control")}
+              className="min-h-10 rounded-md border border-[var(--border-strong)] px-3.5 text-xs font-bold hover:border-[var(--accent)]">
+              Snapshot
+            </button>
+            <button type="button" onClick={() => goTab("documents")}
+              className="min-h-10 rounded-md border border-[var(--border-strong)] px-3.5 text-xs font-bold hover:border-[var(--accent)]">
+              Current set →
+            </button>
+          </span>
+        )} />
+
+      <div className="app-panel px-3 py-3" aria-label="Table workspace">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <SegmentedTabs label="Table workspace" active={tableTab}
+              tabs={TABLE_TABS.map(({ id, label, badge }) => ({ id, label, badge }))}
+              onPick={(id) => { setTableTab(id); jumpTo(TABLE_TABS.find((t) => t.id === id)!.target); }} />
+          </div>
+        </div>
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+          <span className="text-xs font-semibold text-[var(--dim)]">Saved views</span>
+          {savedViews.map((v) => (
+            <span key={v.id} className="inline-flex items-center gap-0.5 rounded-full border border-[var(--border)] pl-3 pr-1">
+              <button type="button" onClick={() => { setTableTab(v.tab); jumpTo(TABLE_TABS.find((t) => t.id === v.tab)?.target ?? "build-boq"); }}
+                className="min-h-9 text-xs font-bold hover:text-[var(--accent-soft)]">
+                {v.name}
+              </button>
+              <button type="button" aria-label={`Delete saved view ${v.name}`} disabled={deleteViewMut.isPending}
+                onClick={() => deleteViewMut.mutate(v.id)}
+                className="min-h-9 px-1.5 text-[var(--dim)] hover:text-[var(--danger-soft)]">✕</button>
+            </span>
+          ))}
+          {savedViews.length === 0 && (
+            <span className="text-xs text-[var(--dim)]">
+              {tools.isPending ? "Loading saved views from the project record…" : "None yet — name this table view and save it."}
+            </span>
+          )}
+          <span className="ml-auto flex flex-wrap items-center gap-1.5">
+            <input {...FIELDS.saveView.name} aria-label="Name for this saved view" value={viewName} onChange={(e) => setViewName(e.target.value)}
+              placeholder="View name, e.g. QS weekly"
+              className="min-h-9 w-44 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 text-xs" />
+            <button type="button" disabled={saveViewMut.isPending} onClick={saveView}
+              className="min-h-9 rounded-md border border-[var(--border-strong)] px-3 text-xs font-bold hover:border-[var(--accent)] disabled:opacity-50">
+              {saveViewMut.isPending ? "Saving…" : "Save view"}
+            </button>
+          </span>
+        </div>
+        {deviceViews.length > 0 && (
+          <p className="mt-2 flex flex-wrap items-center gap-2 text-xs leading-relaxed text-[var(--dim)]">
+            <span>
+              {deviceViews.length} older view{deviceViews.length === 1 ? "" : "s"} ({deviceViews.map((v) => v.name).join(", ")})
+              {deviceViews.length === 1 ? " is" : " are"} still kept on this device only.
+            </span>
+            <button type="button" disabled={moveDeviceViews.isPending} onClick={() => moveDeviceViews.mutate()}
+              className="min-h-9 rounded-md border border-[var(--border-strong)] px-3 text-xs font-bold text-[var(--text)] hover:border-[var(--accent)] disabled:opacity-50">
+              {moveDeviceViews.isPending ? "Moving…" : "Move to project record"}
+            </button>
+          </p>
+        )}
+        {viewError && <p role="alert" className="mt-2 text-sm font-semibold text-[var(--danger-soft)]">{viewError}</p>}
+        <p className="help-text mt-2">
+          Saved views remember which table you were on. They are saved on the
+          project record on the server — they follow your account to any phone
+          or browser when you sign in.
+        </p>
+      </div>
       {p.budget != null && data.boq.length > 0 && (
         <div>
           <div className="flex flex-wrap justify-between gap-2 font-mono text-xs text-[var(--dim)]">
-            <span>BOQ AGAINST BUDGET{perM2 ? ` · ${perM2} OF FLOOR AREA` : ""}</span>
-            <span className={sum.total > p.budget ? "font-bold text-red-600 dark:text-red-400" : ""}>
+            <span>BOQ against budget{perM2 ? ` · ${perM2} of floor area` : ""}</span>
+            <span className={sum.total > p.budget ? "font-bold text-[var(--danger)]" : ""}>
               {sum.total > p.budget
                 ? `${money(p.currency, sum.total - p.budget)} OVER`
                 : `${money(p.currency, p.budget - sum.total)} HEADROOM`}
             </span>
           </div>
           <div className="relative mt-1.5">
-            <ProgressBar pct={(sum.total / p.budget) * 100} color={sum.total > p.budget ? "#d64545" : "#2fb6d9"}
+            <ProgressBar pct={(sum.total / p.budget) * 100} color={sum.total > p.budget ? "var(--danger)" : "var(--accent)"}
               label={`Bill of quantities is ${((sum.total / p.budget) * 100).toFixed(0)} percent of budget`} />
             {sum.committed > 0 && (
-              <div className="absolute inset-y-0 left-0 rounded-full bg-[#0c1a2e] dark:bg-white"
+              <div className="absolute inset-y-0 left-0 rounded-full bg-[var(--text)]"
                 style={{ width: `${Math.min(100, (sum.committed / p.budget) * 100)}%`, height: 4, top: 2 }} aria-hidden />
             )}
           </div>
           {sum.committed > 0 && <p className="mt-1 text-xs text-[var(--dim)]">Dark line: value already committed in procurement.</p>}
           {sum.total <= p.budget && sum.total >= p.budget * 0.9 && (
-            <p className="mt-2 rounded-md border border-[#e8a13a]/60 bg-[#e8a13a]/[0.08] px-3 py-2 text-sm" role="alert">
+            <p className="mt-2 rounded-md border border-[color-mix(in_srgb,var(--amber)_60%,transparent)] bg-[var(--amber)]/[0.08] px-3 py-2 text-sm" role="alert">
               <span className="font-bold">Budget alert:</span> the BOQ is at {((sum.total / p.budget) * 100).toFixed(0)}% of
               budget with {money(p.currency, p.budget - sum.total)} headroom. Any further change should
               arrive as a BOQ proposal for a named approver, not a quiet edit.
             </p>
           )}
           {sum.total > p.budget && (
-            <p className="mt-2 rounded-md border border-red-400/60 bg-red-500/[0.06] px-3 py-2 text-sm" role="alert">
+            <p className="mt-2 rounded-md border border-[color-mix(in_srgb,var(--danger)_60%,transparent)] bg-[color-mix(in_srgb,var(--danger)_6%,transparent)] px-3 py-2 text-sm" role="alert">
               <span className="font-bold">Over budget by {money(p.currency, sum.total - p.budget)}.</span>{" "}
               Freeze a BOQ revision so the position is on record, then work the proposals below.
             </p>
@@ -197,7 +408,7 @@ function Boq({ data, invalidate, goTab }: { data: Detail; invalidate: () => void
         <Field label={`Equipment rate (${p.currency})`}>
           <input inputMode="decimal" step="any" value={equipment} onChange={(e) => setEquipment(e.target.value)} placeholder="Optional" className={inputCls} {...FIELDS.addBoqItem.equipmentRate} />
         </Field>
-        <p className="self-end text-xs leading-relaxed text-slate-500 sm:col-span-3">
+        <p className="self-end text-[13px] leading-relaxed text-[var(--dim)] sm:col-span-3">
           Source, date and confidence travel with the rate into validation, the agents and the
           exports. The labour/material/equipment build-up is optional, but if recorded it must
           add up to the rate — ARCHSPHERE checks the arithmetic.
@@ -223,7 +434,7 @@ function Boq({ data, invalidate, goTab }: { data: Detail; invalidate: () => void
               const subtotal = lines.reduce((x, b) => x + b.quantity * b.rate, 0);
               return (
                 <div key={s}>
-                  <div className="flex flex-wrap items-baseline justify-between gap-2 border-b-2 border-[var(--ink)] pb-1.5 dark:border-[#2fb6d9]">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 border-b-2 border-[var(--ink)] pb-1.5">
                     <h4 className="font-bold tracking-tight">{s}</h4>
                     <p className="font-mono text-sm">
                       {money(p.currency, subtotal)}
@@ -237,10 +448,10 @@ function Boq({ data, invalidate, goTab }: { data: Detail; invalidate: () => void
                       <div key={b.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2.5">
                         <span className="min-w-0 flex-1">
                           <span className="font-medium">{b.description}</span>
-                          {b.source && <span className="ml-2 rounded-full bg-[#2fb6d9]/12 px-2 py-0.5 font-mono text-[10px] font-semibold text-[#0b5a73] dark:text-[#7fd4ec]">{b.source.toUpperCase()}</span>}
-                          {b.rate === 0 && <span className="ml-2 font-mono text-[10px] font-bold text-[#8a5a06] dark:text-[#e8a13a]">UNPRICED</span>}
-                          {b.rate > 0 && !b.source && <span className="ml-2 font-mono text-[10px] font-bold text-[#e8a13a]">NO RATE SOURCE</span>}
-                          <span className="block text-[11px] leading-snug text-slate-500">
+                          {b.source && <span className="ml-2 rounded-full bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--accent-soft)]">{b.source.toUpperCase()}</span>}
+                          {b.rate === 0 && <span className="ml-2 font-mono text-[11px] font-bold text-[var(--warning-text)]">Unpriced</span>}
+                          {b.rate > 0 && !b.source && <span className="ml-2 font-mono text-[11px] font-bold text-[var(--amber)]">No rate source</span>}
+                          <span className="block text-[11px] leading-snug text-[var(--dim)]">
                             {b.labourRate + b.materialRate + b.equipmentRate > 0
                               ? `Build-up L ${money(p.currency, b.labourRate)} · M ${money(p.currency, b.materialRate)} · E ${money(p.currency, b.equipmentRate)} · `
                               : ""}
@@ -253,7 +464,7 @@ function Boq({ data, invalidate, goTab }: { data: Detail; invalidate: () => void
                           {b.quantity.toLocaleString()} {b.unit} × {money(p.currency, b.rate)}
                         </span>
                         <span className="w-36 text-right font-mono text-sm font-semibold">{money(p.currency, b.quantity * b.rate)}</span>
-                        <button type="button" onClick={() => setEditingId(b.id)} className="min-h-9 px-2 font-mono text-xs text-[var(--accent)]">EDIT</button>
+                        <button type="button" onClick={() => setEditingId(b.id)} className="min-h-9 px-2 font-mono text-xs text-[var(--accent)]">Edit</button>
                         <DeleteBtn label={`Delete BOQ line ${b.description}`} onClick={() => remove.mutate(b.id)} />
                       </div>
                     ))}
@@ -441,7 +652,7 @@ function Programme({ data, invalidate }: { data: Detail; invalidate: () => void 
         <div className="mt-5">
           <div className="relative ml-0 h-5 sm:ml-44">
             {months.filter((_, i) => months.length <= 8 || i % 2 === 0).map((m) => (
-              <span key={m.label + m.left} className="absolute -translate-x-1/2 font-mono text-[10px] text-[var(--dim)]" style={{ left: `${m.left}%` }}>
+              <span key={m.label + m.left} className="absolute -translate-x-1/2 font-mono text-[11px] text-[var(--dim)]" style={{ left: `${m.left}%` }}>
                 {m.label}
               </span>
             ))}
@@ -449,8 +660,8 @@ function Programme({ data, invalidate }: { data: Detail; invalidate: () => void 
           <div className="relative space-y-1.5">
             {todayInRange && (
               <div className="pointer-events-none absolute inset-y-0 z-10 hidden sm:block" style={{ left: `calc(11rem + (100% - 11rem) * ${pct(data.today) / 100})` }} aria-hidden>
-                <div className="h-full w-px bg-[#e8a13a]" />
-                <span className="absolute -top-1 left-1 font-mono text-[9px] font-bold text-[#8a5a06] dark:text-[#e8a13a]">TODAY</span>
+                <div className="h-full w-px bg-[var(--amber)]" />
+                <span className="absolute -top-1 left-1 font-mono text-[11px] font-bold text-[var(--warning-text)]">Today</span>
               </div>
             )}
             {items.map((i) => {
@@ -463,7 +674,7 @@ function Programme({ data, invalidate }: { data: Detail; invalidate: () => void 
                     <button type="button" onClick={() => setEditingId(editingId === i.id ? null : i.id)}
                       className="pr-3 text-left text-sm font-medium leading-tight" title={`${i.name} — tap to edit`}>
                       {i.milestone ? "◆ " : ""}{i.name}
-                      <span className={`ml-1.5 font-mono text-[11px] ${isLate ? "font-bold text-red-600 dark:text-red-400" : "text-[var(--dim)]"}`}>
+                      <span className={`ml-1.5 font-mono text-[11px] ${isLate ? "font-bold text-[var(--danger)]" : "text-[var(--dim)]"}`}>
                         {i.progress}%{isLate ? " LATE" : ""}
                         {i.baselineEnd && daysFrom(i.baselineEnd, i.endDate) > 0
                           ? ` · +${daysFrom(i.baselineEnd, i.endDate)}d vs baseline` : ""}
@@ -472,13 +683,13 @@ function Programme({ data, invalidate }: { data: Detail; invalidate: () => void 
                     </button>
                     <div className="relative h-7 rounded-md bg-[var(--bg)]">
                       {i.milestone && (
-                        <span className="absolute top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 text-[#dcb87a]"
+                        <span className="absolute top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 text-[var(--bronze-bright)]"
                           style={{ left: `${left + width}%` }} aria-hidden>◆</span>
                       )}
-                      <div className={`absolute inset-y-1 overflow-hidden rounded ${isLate ? "bg-red-500/25" : "bg-[#2fb6d9]/25"}`}
+                      <div className={`absolute inset-y-1 overflow-hidden rounded ${isLate ? "bg-[color-mix(in_srgb,var(--danger)_25%,transparent)]" : "bg-[color-mix(in_srgb,var(--accent)_25%,transparent)]"}`}
                         style={{ left: `${left}%`, width: `${width}%` }}
                         role="img" aria-label={`${i.name}: ${fmtDate(i.startDate)} to ${fmtDate(i.endDate)}, ${i.progress} percent complete${isLate ? ", late" : ""}`}>
-                        <div className={`h-full ${i.progress === 100 ? "bg-emerald-500" : isLate ? "bg-red-500" : "bg-[#2fb6d9]"}`} style={{ width: `${i.progress}%` }} />
+                        <div className={`h-full ${i.progress === 100 ? "bg-[var(--success)]" : isLate ? "bg-[var(--danger)]" : "bg-[var(--accent)]"}`} style={{ width: `${i.progress}%` }} />
                       </div>
                     </div>
                   </div>
@@ -526,11 +737,11 @@ function ScheduleEditor({ item, today, onSave, onDelete, onProgress }: {
         {item.progress < 100 ? ` · ${dueLabel(days).toUpperCase()}` : " · COMPLETE"}
       </p>
       <label className="mt-3 block">
-        <span className="text-xs font-semibold uppercase tracking-wide text-[var(--dim)]">Progress — {f.progress}%</span>
+        <span className="text-[13px] font-semibold text-[var(--dim)]">Progress — {f.progress}%</span>
         <input type="range" min={0} max={100} step={5} value={f.progress}
           onChange={(e) => setF({ ...f, progress: Number(e.target.value) })}
           onPointerUp={() => onProgress(f.progress)} onKeyUp={() => onProgress(f.progress)}
-          className="mt-1 w-full accent-[#0e7ea3]" aria-label={`Progress of ${item.name}`} />
+          className="mt-1 w-full accent-[var(--accent)]" aria-label={`Progress of ${item.name}`} />
       </label>
       <div className="mt-2 grid gap-2 sm:grid-cols-3">
         <Field label="Name"><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} className={inputCls} {...FIELDS.updateScheduleItem.name} /></Field>
@@ -542,7 +753,7 @@ function ScheduleEditor({ item, today, onSave, onDelete, onProgress }: {
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <button type="button" aria-pressed={f.milestone} onClick={() => setF({ ...f, milestone: !f.milestone })}
-          className={`min-h-10 rounded-full px-3.5 text-xs font-bold ${f.milestone ? "bg-[#c19a5b] text-[#221806]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+          className={`min-h-10 rounded-full px-3.5 text-xs font-bold ${f.milestone ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
           ◆ Milestone
         </button>
         <button type="button" className={ghostBtn}
@@ -550,7 +761,7 @@ function ScheduleEditor({ item, today, onSave, onDelete, onProgress }: {
           Set baseline = current dates
         </button>
         {f.baselineEnd && (
-          <span className={`font-mono text-xs ${daysFrom(f.baselineEnd, f.endDate) > 0 ? "font-bold text-red-600 dark:text-red-400" : "text-[var(--dim)]"}`}>
+          <span className={`font-mono text-xs ${daysFrom(f.baselineEnd, f.endDate) > 0 ? "font-bold text-[var(--danger)]" : "text-[var(--dim)]"}`}>
             {daysFrom(f.baselineEnd, f.endDate) > 0
               ? `${daysFrom(f.baselineEnd, f.endDate)} days behind baseline`
               : daysFrom(f.baselineEnd, f.endDate) < 0
@@ -562,7 +773,7 @@ function ScheduleEditor({ item, today, onSave, onDelete, onProgress }: {
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" onClick={() => onSave(f)} className={primaryBtn}>Save phase</button>
         <button type="button" onClick={() => onProgress(100)} className={ghostBtn}>Mark complete</button>
-        <button type="button" onClick={onDelete} className="min-h-11 rounded-lg border border-red-300 px-4 text-sm font-semibold text-red-600 dark:border-red-900 dark:text-red-400">Delete</button>
+        <button type="button" onClick={onDelete} className="min-h-11 rounded-lg border border-[color-mix(in_srgb,var(--danger)_45%,transparent)] px-4 text-sm font-semibold text-[var(--danger)]">Delete</button>
       </div>
     </div>
   );
@@ -662,7 +873,7 @@ function Procurement({ data, invalidate, goTab }: { data: Detail; invalidate: ()
               const n = s.id === "all" ? data.procurement.length : data.procurement.filter((o) => o.status === s.id).length;
               return (
                 <button key={s.id} type="button" aria-pressed={filter === s.id} onClick={() => setFilter(s.id)}
-                  className={`min-h-9 rounded-full px-3.5 text-xs font-bold ${filter === s.id ? "bg-[var(--ink)] text-white dark:bg-[#2fb6d9] dark:text-[#06222e]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+                  className={`min-h-9 rounded-full px-3.5 text-xs font-bold ${filter === s.id ? "bg-[var(--ink)] text-[var(--text)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
                   {s.name} {n}
                 </button>
               );
@@ -673,7 +884,7 @@ function Procurement({ data, invalidate, goTab }: { data: Detail; invalidate: ()
               const isLate = o.neededBy && o.neededBy < data.today && !["delivered", "installed"].includes(o.status);
               const step = PROC_STATUSES.findIndex((s) => s.id === o.status);
               return (
-                <li key={o.id} className={`rounded-xl border px-4 py-3 ${isLate ? "border-red-400/60 bg-red-500/[0.04]" : "border-[var(--border)]"}`}>
+                <li key={o.id} className={`rounded-xl border px-4 py-3 ${isLate ? "border-[color-mix(in_srgb,var(--danger)_60%,transparent)] bg-[color-mix(in_srgb,var(--danger)_4%,transparent)]" : "border-[var(--border)]"}`}>
                   <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                     <span className="min-w-0 flex-1">
                       <span className="font-semibold">{o.item}</span>
@@ -688,7 +899,7 @@ function Procurement({ data, invalidate, goTab }: { data: Detail; invalidate: ()
                   <p className="mt-0.5 font-mono text-[11px] text-[var(--dim)]">
                     {o.poNumber ? `${o.poNumber} · ` : ""}
                     {o.neededBy ? (
-                      <span className={isLate ? "font-bold text-red-600 dark:text-red-400" : ""}>
+                      <span className={isLate ? "font-bold text-[var(--danger)]" : ""}>
                         NEEDED {fmtDate(o.neededBy).toUpperCase()}
                         {!["delivered", "installed"].includes(o.status) ? ` · ${dueLabel(daysFrom(data.today, o.neededBy)).toUpperCase()}` : ""}
                       </span>
@@ -696,7 +907,7 @@ function Procurement({ data, invalidate, goTab }: { data: Detail; invalidate: ()
                     {o.expectedDelivery ? ` · EXPECTED ${fmtDate(o.expectedDelivery).toUpperCase()}` : ""}
                     {o.deliveredDate ? ` · DELIVERED ${fmtDate(o.deliveredDate).toUpperCase()}` : ""}
                     {o.expectedDelivery && o.expectedDelivery < data.today && !["delivered", "installed"].includes(o.status)
-                      ? <span className="font-bold text-red-600 dark:text-red-400"> · DELIVERY OVERDUE</span> : null}
+                      ? <span className="font-bold text-[var(--danger)]">· Delivery overdue</span> : null}
                   </p>
                   {o.deliveryNote && <p className="mt-0.5 text-xs text-[var(--dim)]">{o.deliveryNote}</p>}
                   <button type="button" onClick={() => setEditingOrderId(editingOrderId === o.id ? null : o.id)}
@@ -712,8 +923,8 @@ function Procurement({ data, invalidate, goTab }: { data: Detail; invalidate: ()
                       <button key={s.id} type="button" aria-pressed={o.status === s.id} disabled={update.isPending}
                         onClick={() => update.mutate({ ...o, status: s.id })}
                         className={`min-h-9 flex-1 rounded-md px-1 text-[11px] font-bold ${
-                          i < step ? "bg-[#2fb6d9]/30 text-[#0b5a73] dark:text-[#7fd4ec]"
-                          : i === step ? (s.id === "installed" ? "bg-emerald-500 text-white" : "bg-[#2fb6d9] text-[#06222e]")
+                          i < step ? "bg-[color-mix(in_srgb,var(--accent)_30%,transparent)] text-[var(--accent-soft)]"
+                          : i === step ? (s.id === "installed" ? "bg-emerald-500 text-white" : "bg-[var(--accent)] text-[var(--on-accent)]")
                           : "border border-[var(--border)] text-[var(--dim)]"
                         }`}>
                         {s.name}

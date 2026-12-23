@@ -1,9 +1,9 @@
 import { Suspense, lazy, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
-import { DIVISIONS, STAGES, compactMoney, daysFrom, divisionById, dueLabel, fmtDate, money, starterTasksForType } from "./data";
+import { DIVISIONS, STAGES, compactMoney, daysFrom, divisionById, dueLabel, fmtDate, starterTasksForType } from "./data";
 import { boqSummary, coordinationFlags, gfaOf, type Detail } from "./analysis";
-import { HealthChip, Notes, Stats, Tasks, errMsg, type Rag } from "./ui";
+import { HealthChip, Notes, Tasks, errMsg, type Rag } from "./ui";
 const ProjectForm = lazy(() => import("./ProjectForm").then((m) => ({ default: m.ProjectForm })));
 const IntelligenceDivision = lazy(() => import("./divisions/Intelligence").then((m) => ({ default: m.IntelligenceDivision })));
 const SiteDivision = lazy(() => import("./divisions/Site").then((m) => ({ default: m.SiteDivision })));
@@ -22,17 +22,17 @@ const TwinOps = lazy(() => import("./TwinOps").then((m) => ({ default: m.TwinOps
 const ReportsPanel = lazy(() => import("./Reports").then((m) => ({ default: m.ReportsPanel })));
 const StudioDrawings = lazy(() => import("./StudioDrawings").then((m) => ({ default: m.StudioDrawings })));
 const SiteEnvironment = lazy(() => import("./SiteEnvironment").then((m) => ({ default: m.SiteEnvironment })));
-import { Model3D } from "./tools";
+const ProjectStructure = lazy(() => import("./ProjectStructure").then((m) => ({ default: m.ProjectStructure })));
 import { SystemSummary, SystemTab, useProjectSystem } from "./System";
 import { ConnectedTab, SubmittalsPanel } from "./Connected";
-import { ProjectCover } from "./covers";
 import { AppIcon, divisionIcon, type AppIconName } from "./AppIcons";
-import { TypeProfilePanel, TypeSchematic } from "./TypeProfile";
+import { TypeProfilePanel } from "./TypeProfile";
 import { LocationWeatherCard, WeatherPanel, WeatherStrip } from "./Weather";
 import { profileHeadline } from "./global";
+import { DivisionEmpty, DivisionHeader } from "./DivisionHeader";
 
 function TabLoading() {
-  return <div className="app-panel mt-3 px-5 py-8" role="status"><p className="font-mono text-[10px] tracking-[0.22em] text-[#7fd4ec]">LOADING DIVISION</p><div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full w-1/3 animate-pulse rounded-full bg-[#2fb6d9]" /></div></div>;
+  return <div className="app-panel mt-3 px-5 py-8" role="status"><p className="text-xs font-semibold text-[var(--accent-soft)]">Loading division</p><div className="mt-3 h-1.5 overflow-hidden rounded-full bg-[var(--surface-3)]"><div className="h-full w-1/3 animate-pulse rounded-full bg-[var(--accent)]" /></div></div>;
 }
 
 export function Workspace({ projectId, tab, onTabChange, onBack, openConnect }: {
@@ -67,7 +67,7 @@ export function Workspace({ projectId, tab, onTabChange, onBack, openConnect }: 
     return (
       <div className="mx-auto max-w-6xl px-3 py-10 sm:px-4" role="status">
         <div className="app-panel px-5 py-8">
-          <p className="font-mono text-[10px] tracking-[0.22em] text-[#7fd4ec]">PROJECT WORKSPACE</p>
+          <p className="text-xs font-semibold text-[var(--accent-soft)]">Project workspace</p>
           <p className="mt-2 text-xl font-bold tracking-tight">Loading the model, money and record…</p>
         </div>
       </div>
@@ -82,7 +82,7 @@ export function Workspace({ projectId, tab, onTabChange, onBack, openConnect }: 
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
             <button type="button" disabled={detail.isFetching} onClick={() => void detail.refetch()}
-              className="min-h-11 rounded-md bg-[#c19a5b] px-5 text-sm font-bold text-[#221806] disabled:opacity-60">
+              className="min-h-11 rounded-md bg-[var(--bronze)] px-5 text-sm font-bold text-[var(--on-bronze)] disabled:opacity-60">
               {detail.isFetching ? "Retrying…" : "Retry"}
             </button>
             <button type="button" onClick={onBack} className="app-tool min-h-11">← Back to projects</button>
@@ -105,9 +105,7 @@ export function Workspace({ projectId, tab, onTabChange, onBack, openConnect }: 
   const p = data.project;
   const done = data.stages.filter((s) => s.status === "done").length;
   const current = data.stages.find((s) => s.status === "in_progress") ?? data.stages.find((s) => s.status !== "done");
-  const sum = boqSummary(data);
   const openTasks = data.tasks.filter((t) => !t.done);
-  const overdue = openTasks.filter((t) => t.dueDate && t.dueDate < data.today).length;
   const flags = coordinationFlags(data);
   const goTab = (t: string) => {
     setTab(t);
@@ -120,61 +118,76 @@ export function Workspace({ projectId, tab, onTabChange, onBack, openConnect }: 
   };
 
   return (
-    <div className="mx-auto max-w-6xl px-3 pb-8 pt-3 sm:px-4">
-      <header className="app-ribbon px-4 py-3">
+    <div className="workspace-wide mx-auto px-3 pb-8 pt-2 sm:px-4 sm:pt-3">
+      <header className="app-ribbon px-3 py-2.5 sm:px-4 sm:py-3">
         <div className="flex flex-wrap items-start gap-3">
           <button type="button" onClick={onBack} aria-label="Back to projects"
-            className="flex min-h-11 min-w-11 items-center justify-center rounded-md border border-white/15 text-lg text-slate-200 hover:border-[#2fb6d9]">
+            className="flex min-h-11 min-w-11 items-center justify-center rounded-md border border-[var(--border)] text-lg text-[var(--text)] hover:border-[var(--accent)]">
             ←
           </button>
           <div className="min-w-0 flex-1">
-            <p className="flex flex-wrap items-center gap-2 font-mono text-[9px] font-bold tracking-[0.18em] text-slate-500">
-              PROJECT {String(p.id).padStart(3, "0")} · {p.type.toUpperCase()} · {p.currency}
-              {p.status !== "active" && <span className="text-[#f2c14e]">{p.status.replace("_", " ").toUpperCase()}</span>}
+            <p className="section-label flex flex-wrap items-center gap-2">
+              <span className="code-label">Project {String(p.id).padStart(3, "0")}</span> · {p.type} · {p.currency}
+              {p.status !== "active" && <span className="capitalize text-[var(--warning-text)]">{p.status.replace("_", " ")}</span>}
             </p>
-            <h1 className="mt-0.5 flex flex-wrap items-center gap-2.5 text-2xl font-bold leading-tight tracking-tight sm:text-3xl">
+            <h1 className="page-title mt-0.5 flex flex-wrap items-center gap-2.5 text-[20px] leading-tight sm:text-[30px]">
               {p.name}
               {data.health && <HealthChip rag={data.health.rag as Rag} score={data.health.score} />}
             </h1>
-            <p className="mt-0.5 truncate text-sm text-slate-400">
+            <p className="mt-0.5 hidden break-words text-sm leading-snug text-[var(--dim)] sm:block">
               {[p.location, p.jurisdiction, p.country].filter(Boolean).join(", ") || "Location not set"}
               {p.countryCode ? ` (${p.countryCode})` : ""}
               {profileHeadline(p.type, p.profileData, p.floors) ? ` · ${profileHeadline(p.type, p.profileData, p.floors)}` : ""}
+              {current ? ` · Stage ${String(current.stage + 1).padStart(2, "0")} ${STAGES[current.stage]?.name}` : " · Complete"}
               {p.client ? ` · Client: ${p.client}` : ""}
               {p.targetDate ? ` · Target ${fmtDate(p.targetDate)} (${dueLabel(daysFrom(data.today, p.targetDate)).toLowerCase()})` : ""}
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5">
             <button type="button" onClick={() => setInspector(true)}
-              className="flex min-h-11 items-center gap-2 rounded-md border border-[#c19a5b]/70 bg-[#c19a5b]/14 px-3.5 text-sm font-bold text-[#f7e3c0] hover:bg-[#c19a5b]/22">
+              className="app-tool min-h-11">
               <AppIcon name="inspector" className="h-4 w-4" /> Inspector
             </button>
-            <button type="button" onClick={() => setEditing((e) => !e)} className="app-tool min-h-11">
-              {editing ? "Close editor" : "Edit details"}
-            </button>
+            {(!data.access.shared || data.access.accessLevel === "admin") && (
+              <button type="button" onClick={() => setEditing((e) => !e)} className="app-tool min-h-11">
+                {editing ? "Close editor" : "Edit details"}
+              </button>
+            )}
+            {!data.access.shared && (
             <button type="button" onClick={() => setConfirmDelete(true)}
-              className="min-h-11 rounded-md border border-red-400/45 px-3.5 text-sm font-bold text-red-300 hover:bg-red-500/10">
+              className="min-h-11 rounded-md border border-[color-mix(in_srgb,var(--danger)_45%,transparent)] px-3.5 text-sm font-bold text-[var(--danger-soft)] hover:bg-[color-mix(in_srgb,var(--danger)_10%,transparent)]">
               Delete
             </button>
+            )}
           </div>
         </div>
-        <div className="mt-3 grid grid-cols-7 gap-1" role="img" aria-label={`${done} of 14 lifecycle stages done`}>
+        {data.access.shared && (
+          <p className="mt-3 rounded-md border border-[color-mix(in_srgb,var(--bronze)_55%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_10%,transparent)] px-3 py-2 text-sm" role="status">
+            <span className="font-bold">Shared with you — {data.access.accessLevel} access ({data.access.matrixRole}).</span>{" "}
+            {data.access.accessLevel === "viewer"
+              ? "You can read this project; changes need the owner to raise your access in Connect."
+              : data.access.accessLevel === "approver"
+                ? "You can comment, message, raise issues and record decisions in your own name."
+                : data.access.accessLevel === "admin"
+                  ? "You can run this project; billing, roles and deletion stay with the owner."
+                  : "You can work on this project's record within your role; approvals and deletions need an approver or admin."}
+            {" "}Only this project is shared — the owner's other projects and workspace stay private.
+          </p>
+        )}
+        <div className="mt-2 grid grid-cols-7 gap-1 sm:mt-3" role="img" aria-label={`${done} of 14 lifecycle stages done`}>
           {STAGES.map((stage, i) => {
             const status = data.stages.find((x) => x.stage === i)?.status ?? "not_started";
             return (
               <span key={stage.name} title={`${String(i + 1).padStart(2, "0")} ${stage.name}`}
-                className={`h-1.5 rounded-full ${status === "done" ? "bg-emerald-400" : status === "in_progress" ? "bg-[#e8a13a] shadow-[0_0_10px_rgba(232,161,58,0.55)]" : "bg-white/10"}`} />
+                className={`h-1.5 rounded-full ${status === "done" ? "bg-[var(--success)]" : status === "in_progress" ? "bg-[var(--amber)] shadow-[0_0_10px_color-mix(in_srgb,var(--amber)_55%,transparent)]" : "bg-[var(--surface-3)]"}`} />
             );
           })}
         </div>
       </header>
 
-      <div className="app-panel mt-3 overflow-hidden">
-        <ProjectCover project={p} className="h-32 sm:h-40" />
-      </div>
 
       {confirmDelete && (
-        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-md border border-red-400/50 bg-red-500/10 px-4 py-3 text-sm" role="alert">
+        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-md border border-[color-mix(in_srgb,var(--danger)_50%,transparent)] bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] px-4 py-3 text-sm" role="alert">
           <p className="min-w-0 flex-1 font-medium">Delete “{p.name}” with its model, costs, programme, documents and everything else? This can't be undone.</p>
           <button type="button" disabled={deleteProject.isPending} onClick={() => deleteProject.mutate()} className="min-h-11 rounded-md bg-red-600 px-4 font-bold text-white">
             Yes, delete it
@@ -182,14 +195,14 @@ export function Workspace({ projectId, tab, onTabChange, onBack, openConnect }: 
           <button type="button" onClick={() => setConfirmDelete(false)} className="app-tool min-h-11">
             Keep it
           </button>
-          {deleteError && <p role="alert" className="w-full text-sm font-semibold text-red-300">{deleteError}</p>}
+          {deleteError && <p role="alert" className="w-full text-sm font-semibold text-[var(--danger-soft)]">{deleteError}</p>}
         </div>
       )}
 
       {editing && (
         <section className="app-panel mt-3">
           <div className="app-panel-head px-4 py-3">
-            <p className="font-mono text-[9px] font-bold tracking-[0.2em] text-[#dcb87a]">PROJECT FOUNDATION</p>
+            <p className="text-xs font-semibold text-[var(--bronze-bright)]">Project foundation</p>
             <h2 className="font-bold tracking-tight">Edit project details</h2>
           </div>
           <div className="p-4">
@@ -198,19 +211,9 @@ export function Workspace({ projectId, tab, onTabChange, onBack, openConnect }: 
         </section>
       )}
 
-      <div className="mt-3">
-        <Stats items={[
-          ["Current stage", current ? STAGES[current.stage]!.name : "Complete", `${done} / 14 stages done`],
-          ["Budget", p.budget != null ? compactMoney(p.currency, p.budget) : "Not set",
-            data.boq.length ? `BOQ ${compactMoney(p.currency, sum.total)}${p.budget ? ` · ${((sum.total / p.budget) * 100).toFixed(0)}%` : ""}` : "No BOQ yet"],
-          ["Type profile", profileHeadline(p.type, p.profileData, p.floors) || "Not recorded",
-            data.rooms.length ? `${data.rooms.length} spaces/components · ${gfaOf(data.rooms).toFixed(0)} m² modelled` : "Model it in Studio"],
-          ["Open tasks", String(openTasks.length), overdue ? `${overdue} overdue` : data.schedule.length ? `Programme ${Math.round(data.schedule.reduce((s, i) => s + i.progress, 0) / data.schedule.length)}%` : undefined],
-        ]} />
-      </div>
 
-      <nav className="app-ribbon mt-3 grid grid-cols-2 gap-1 p-1.5 sm:flex sm:flex-wrap" aria-label="Workspace divisions">
-        <TabButton active={tab === "overview"} onClick={() => goTab("overview")} label="Overview" icon="home" />
+      <nav className="app-ribbon app-thin-scroll sticky top-2 z-20 mt-2 flex gap-1 overflow-x-auto p-1.5 [mask-image:linear-gradient(90deg,black_92%,transparent)] sm:mt-3 sm:flex-wrap sm:overflow-visible sm:[mask-image:none]" aria-label="Project sections">
+        <TabButton active={tab === "overview"} onClick={() => goTab("overview")} label="Structure" icon="model" />
         <TabButton active={tab === "record"} onClick={() => goTab("record")} label="Record" icon="record" />
         {DIVISIONS.map((d) => (
           <TabButton key={d.id} active={tab === d.id} onClick={() => goTab(d.id)}
@@ -248,18 +251,18 @@ function TabButton({ active, onClick, label, code, icon, badge, alert }: {
 }) {
   return (
     <button type="button" onClick={onClick} aria-pressed={active}
-      className={`relative flex min-h-11 items-center justify-center gap-2 rounded-md px-3 text-sm font-bold transition-colors sm:justify-start ${
+      className={`relative flex min-h-11 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2.5 text-[13px] font-bold transition-colors sm:justify-start sm:gap-2 sm:px-3 sm:text-sm ${
         active
-          ? "bg-[#2fb6d9]/18 text-white shadow-[inset_0_-2px_0_#dcb87a]"
-          : "text-slate-400 hover:bg-white/[0.055] hover:text-white"
+          ? "bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-[var(--text)] shadow-[inset_0_-2px_0_var(--accent)]"
+          : "text-[var(--dim)] hover:bg-[var(--surface-3)] hover:text-[var(--text)]"
       }`}>
-      <span className={active ? "text-[#7fd4ec]" : "text-slate-500"}>
+      <span className={active ? "text-[var(--accent-soft)]" : "text-[var(--dim)]"}>
         <AppIcon name={icon} className="h-[18px] w-[18px]" />
       </span>
-      <span className="truncate">{label}</span>
-      {code && <span className={`hidden font-mono text-[8px] xl:inline ${active ? "text-[#dcb87a]" : "text-slate-600"}`}>{code}</span>}
+      <span className="break-words leading-tight">{label}</span>
+      {code && <span className={`hidden font-mono text-[11px] xl:inline ${active ? "text-[var(--bronze-bright)]" : "text-[var(--dim)]"}`}>{code}</span>}
       {badge ? (
-        <span className={`rounded-full px-1.5 py-px font-mono text-[10px] font-bold ${alert ? "bg-red-500 text-white" : "bg-[#e8a13a] text-[#2a1a02]"}`}>
+        <span className={`rounded-full px-1.5 py-px font-mono text-[11px] font-bold ${alert ? "bg-red-500 text-white" : "bg-[var(--amber)] text-[var(--on-bronze)]"}`}>
           {badge}
         </span>
       ) : null}
@@ -337,17 +340,66 @@ function DivisionPanel({ divisionId, data, invalidate, goTab, openConnect, onIns
     }
   })();
 
+  /* Phase 3 division empty state: shown only when the division's primary
+     record is genuinely empty — what is missing, what to do next, one
+     working action. The division below still renders its real forms. */
+  const empty: { title: string; missing: string; next: string; actionLabel: string; onAction: () => void } | null = (() => {
+    switch (divisionId) {
+      case "intelligence": {
+        const recorded = [!!data.site, data.rooms.length > 0, data.checks.length > 0,
+          data.boq.length > 0, data.schedule.length > 0, data.team.length > 0,
+          data.documents.length > 0].filter(Boolean).length;
+        return recorded === 0 ? {
+          title: "Intelligence has nothing recorded to read yet",
+          missing: "No site analysis, model, checks, BOQ, programme, team or documents are on this project's record, so briefs can only name the gaps — they will not invent facts to fill them.",
+          next: "Record the site first; every other division, and every brief, gets sharper from there. You can still ask the agents general questions any time.",
+          actionLabel: "Record the site →", onAction: () => goTab("site"),
+        } : null;
+      }
+      case "site": return !data.site ? {
+        title: "No site analysis recorded",
+        missing: "Boundaries, dimensions, setbacks, orientation, constraints and feasibility inputs are not on record. Live weather and climate in this division are real, from the project's coordinates, and Live GIS below loads the live OpenStreetMap place, map and nearby features for those coordinates.",
+        next: "Analyse the site below — length, width and setbacks turn the map canvas and coverage into real numbers.",
+        actionLabel: "Analyse the site ↓", onAction: () => jump("site-analysis"),
+      } : null;
+      case "studio": return data.rooms.length === 0 ? {
+        title: "No model yet — the drawing sheet is empty",
+        missing: "No spaces or components are modelled, so there is no plan, 3D model, takeoff or drawing pack to show. Conceptual drawings are never presented as approved construction drawings.",
+        next: "Add the first space on the drafting sheet below; the 3D model, quantities and BOQ link build from those real rooms.",
+        actionLabel: "Open the floor plan ↓", onAction: () => jump("studio-plan"),
+      } : null;
+      case "engineering": return data.checks.length === 0 ? {
+        title: "No engineering checks recorded",
+        missing: "The checks register is empty, so coordination has nothing to verify against. Preliminary calculation sheets below show method, assumptions and units, and are never certified design.",
+        next: "Add the checks for this project type in the register, then work them with a named checker.",
+        actionLabel: "Open the checks register ↓", onAction: () => jump("engineering-checks"),
+      } : null;
+      case "build": return data.boq.length === 0 ? {
+        title: "No bill of quantities yet",
+        missing: "No BOQ lines are recorded, so there is no cost plan, procurement or valuation to control. Prices are never invented — lines price from your recorded rates and quotations.",
+        next: "Start the BOQ below, or take quantities off the Studio model and price them here.",
+        actionLabel: "Start the BOQ ↓", onAction: () => jump("build-boq"),
+      } : null;
+      case "connect": return data.team.length === 0 ? {
+        title: "Nobody on this project's team yet",
+        missing: "No team members, firms or quoted prices are attached to this project. Directory verification labels stay honest — unverified is never shown as verified.",
+        next: "Add the architect, engineers, QS and contractor below, or pull firms from your directory.",
+        actionLabel: "Add the team ↓", onAction: () => jump("connect-team"),
+      } : null;
+      case "twin": return data.assets.length === 0 ? {
+        title: "No assets registered in the Twin",
+        missing: "The asset register is empty, so there is no handover record, maintenance rhythm or meter history to manage. Readings stay source-labelled — manual, bill or named meter — never pretend telemetry.",
+        next: "Register the first asset below, or bring the model across at handover.",
+        actionLabel: "Open the asset register ↓", onAction: () => jump("twin-assets"),
+      } : null;
+      default: return null;
+    }
+  })();
+
   return (
     <section className="mt-3">
-      <div className="app-ribbon flex flex-wrap items-center gap-3 px-4 py-3">
-        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-[#2fb6d9]/40 bg-[#2fb6d9]/13 text-[#7fd4ec]">
-          <AppIcon name={divisionIcon(d.id)} className="h-6 w-6" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="font-mono text-[9px] font-bold tracking-[0.22em] text-[#dcb87a]">{d.code} / 07 · ARCHSPHERE {d.name.toUpperCase()}</p>
-          <h2 className="text-xl font-bold leading-tight tracking-tight">{d.name}</h2>
-          <p className="truncate text-xs text-slate-400 sm:text-sm">{d.tagline}</p>
-        </div>
+      <DivisionHeader divisionId={divisionId}
+        projectLabel={[data.project!.name, data.project!.location, data.project!.country].filter(Boolean).join(" · ")}>
         <div className="flex flex-wrap gap-1.5" role="group" aria-label={`${d.name} tools`}>
           {tools.map((tool) => (
             <button key={tool.label} type="button" onClick={tool.action} className="app-tool">
@@ -355,13 +407,14 @@ function DivisionPanel({ divisionId, data, invalidate, goTab, openConnect, onIns
             </button>
           ))}
         </div>
-      </div>
+      </DivisionHeader>
 
       <div className="mt-3 space-y-3">
-        <TypeProfilePanel project={data.project!} division={divisionId} />
+        {empty && <DivisionEmpty divisionId={divisionId} {...empty} />}
+        {divisionId !== "studio" && <TypeProfilePanel project={data.project!} division={divisionId} />}
         {divisionId === "intelligence" && <IntelligenceDivision data={data} invalidate={invalidate} goTab={goTab} />}
         {divisionId === "site" && <><div id="site-weather" className="scroll-mt-3"><WeatherPanel projectId={data.project!.id} /></div><SiteDivision data={data} invalidate={invalidate} goTab={goTab} /><SiteEnvironment data={data} /></>}
-        {divisionId === "studio" && <><StudioDivision data={data} invalidate={invalidate} goTab={goTab} /><StudioDrawings data={data} invalidate={invalidate} /></>}
+        {divisionId === "studio" && <><StudioDivision data={data} invalidate={invalidate} goTab={goTab} /><TypeProfilePanel project={data.project!} division={divisionId} /><StudioDrawings data={data} invalidate={invalidate} /></>}
         {divisionId === "engineering" && <><WeatherStrip projectId={data.project!.id} division="engineering" title="Weather into engineering checks" onOpenSite={() => goTab("site")} /><EngineeringDivision data={data} invalidate={invalidate} goTab={goTab} /><EngineeringCalcs data={data} invalidate={invalidate} /></>}
         {divisionId === "build" && <><WeatherStrip projectId={data.project!.id} division="build" title="Weather into programme & site work" onOpenSite={() => goTab("site")} /><BuildDivision data={data} invalidate={invalidate} goTab={goTab} /><SubmittalsPanel projectId={data.project!.id} refresh={invalidate} /><BuildCommercial data={data} invalidate={invalidate} goTab={goTab} /></>}
         {divisionId === "connect" && <><ProjectConnect data={data} invalidate={invalidate} goTab={goTab} openConnect={openConnect} /><ConnectOps data={data} invalidate={invalidate} goTab={goTab} /></>}
@@ -429,196 +482,89 @@ function Overview({ data, invalidate, goTab }: { data: Detail; invalidate: () =>
     ...(p.targetDate ? [{ date: p.targetDate, title: "Target completion", kind: "Project", tab: "overview" }] : []),
   ].sort((a, b) => a.date.localeCompare(b.date)).slice(0, 8);
 
-  const programme = data.schedule.length
-    ? Math.round(data.schedule.reduce((total, item) => total + item.progress, 0) / data.schedule.length)
-    : null;
-  const flow = [
-    { tab: "site", label: "Site", value: data.site?.plotLength && data.site.plotWidth ? `${(data.site.plotLength * data.site.plotWidth).toFixed(0)} m²` : "—", detail: "place/corridor" },
-    { tab: "studio", label: "Studio", value: data.rooms.length ? `${gfaOf(data.rooms).toFixed(0)} m²` : "—", detail: `${data.rooms.length} spaces/components` },
-    { tab: "engineering", label: "Engineering", value: String(flags.length), detail: "flags" },
-    { tab: "build", label: "Build", value: data.boq.length ? compactMoney(p.currency, sum.total) : "—", detail: "BOQ" },
-    { tab: "build", label: "Programme", value: programme != null ? `${programme}%` : "—", detail: "progress" },
-    { tab: "twin", label: "Twin", value: String(data.assets.length), detail: "assets" },
-  ];
-
   return (
     <section className="mt-3 space-y-3">
+      {/* Creating the project is the only step the user does: the workspace
+          opens straight into this automatically created structure — 3D
+          model with tree and inspector, material quantity, schedule, BIM
+          explorer, documents and site records — all from this record. It
+          comes first, before any summary, so the model is what greets you. */}
+      <ProjectStructure data={data} invalidate={invalidate} goTab={goTab} />
       <SystemSummary projectId={p.id} goTab={goTab} />
-      <div className="grid items-stretch gap-3 xl:grid-cols-[292px_minmax(0,1fr)_318px]">
-        {/* Module tree */}
-        <aside className="app-panel order-2 flex flex-col xl:order-1" aria-label="Seven divisions on this project">
-          <div className="app-panel-head px-4 py-3">
-            <p className="font-mono text-[9px] font-bold tracking-[0.22em] text-[#7fd4ec]">PROJECT MODULES</p>
-            <h2 className="font-bold tracking-tight">Seven divisions, one record</h2>
-          </div>
-          <nav className="flex-1 px-2 py-2">
-            {divisionCards.map((c) => {
-              const d = divisionById(c.id);
-              const attention = (c.id === "engineering" && flags.some((f) => f.severity === "high")) ||
-                (c.id === "twin" && data.assets.some((a) => a.nextService && a.nextService < data.today));
-              return (
-                <button key={c.id} type="button" onClick={() => goTab(c.id)}
-                  className="flex min-h-[58px] w-full items-center gap-2.5 rounded-md px-2 py-2 text-left hover:bg-white/[0.045]">
-                  <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-md ${attention ? "bg-red-500/14 text-red-300" : "bg-[#2fb6d9]/13 text-[#7fd4ec]"}`}>
-                    <AppIcon name={divisionIcon(c.id)} className="h-[18px] w-[18px]" />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-baseline gap-2">
-                      <span className="truncate text-sm font-bold">{d.name}</span>
-                      <span className="font-mono text-[8px] text-[#dcb87a]">{d.code}</span>
-                    </span>
-                    <span className="block truncate text-xs font-semibold text-slate-300">{c.headline}</span>
-                    <span className="block truncate text-[11px] text-slate-500">{c.detail}</span>
-                  </span>
-                  <span className={`h-2 w-2 shrink-0 rounded-full ${attention ? "bg-red-400" : "bg-emerald-400"}`} aria-hidden />
-                </button>
-              );
-            })}
-            <button type="button" onClick={() => goTab("documents")}
-              className="flex min-h-[58px] w-full items-center gap-2.5 rounded-md px-2 py-2 text-left hover:bg-white/[0.045]">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-white/[0.06] text-[#dcb87a]">
-                <AppIcon name="documents" className="h-[18px] w-[18px]" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-bold">Documents</span>
-                <span className="block truncate text-xs font-semibold text-slate-300">
-                  {data.documents.length ? `${data.documents.length} files on record` : "Register is empty"}
+
+      <section className="app-panel" aria-label="Seven divisions on this project">
+        <div className="app-panel-head px-4 py-3">
+          <p className="text-xs font-semibold text-[var(--accent-soft)]">Project modules</p>
+          <h2 className="font-bold tracking-tight">Seven divisions, one record</h2>
+        </div>
+        <nav className="grid gap-px bg-[var(--surface-3)] sm:grid-cols-2 xl:grid-cols-4">
+          {divisionCards.map((c) => {
+            const d = divisionById(c.id);
+            const attention = (c.id === "engineering" && flags.some((f) => f.severity === "high")) ||
+              (c.id === "twin" && data.assets.some((a) => a.nextService && a.nextService < data.today));
+            return (
+              <button key={c.id} type="button" onClick={() => goTab(c.id)}
+                className="flex min-h-[64px] items-center gap-2.5 bg-[var(--surface-2)] px-3.5 py-2.5 text-left hover:bg-[var(--surface)]">
+                <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-md ${attention ? "bg-[color-mix(in_srgb,var(--danger)_14%,transparent)] text-[var(--danger-soft)]" : "bg-[color-mix(in_srgb,var(--accent)_13%,transparent)] text-[var(--accent-soft)]"}`}>
+                  <AppIcon name={divisionIcon(c.id)} className="h-[18px] w-[18px]" />
                 </span>
-                <span className="block truncate text-[11px] text-slate-500">Surveys, drawings, approvals and site photos</span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-baseline gap-2">
+                    <span className="break-words text-sm font-bold">{d.name}</span>
+                    <span className="font-mono text-[11px] text-[var(--bronze-bright)]">{d.code}</span>
+                  </span>
+                  <span className="block break-words text-xs font-semibold text-[var(--dim)]">{c.headline}</span>
+                  <span className="block break-words text-[11px] text-[var(--dim)]">{c.detail}</span>
+                </span>
+                <span className={`h-2 w-2 shrink-0 rounded-full ${attention ? "bg-[var(--danger)]" : "bg-[var(--success)]"}`} aria-hidden />
+              </button>
+            );
+          })}
+          <button type="button" onClick={() => goTab("documents")}
+            className="flex min-h-[64px] items-center gap-2.5 bg-[var(--surface-2)] px-3.5 py-2.5 text-left hover:bg-[var(--surface)]">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[var(--surface-3)] text-[var(--bronze-bright)]">
+              <AppIcon name="documents" className="h-[18px] w-[18px]" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-bold">Documents</span>
+              <span className="block break-words text-xs font-semibold text-[var(--dim)]">
+                {data.documents.length ? `${data.documents.length} files on record` : "Register is empty"}
               </span>
-            </button>
-          </nav>
-          <p className="border-t border-white/10 px-4 py-3 font-mono text-[9px] leading-relaxed tracking-wide text-slate-500">
-            CHANGE THE MODEL AND COORDINATION, QUANTITIES, COST AND PROGRAMME READ THE NEW GEOMETRY.
-          </p>
-        </aside>
-
-        {/* Central model */}
-        <section className="app-panel order-1 xl:order-2" aria-label="Project model">
-          <div className="app-panel-head flex flex-wrap items-center gap-2 px-4 py-3">
-            <div className="min-w-0 flex-1">
-              <p className="font-mono text-[9px] font-bold tracking-[0.22em] text-[#7fd4ec]">PROJECT INTELLIGENCE MODEL · {p.type.toUpperCase()}</p>
-              <h2 className="truncate text-lg font-bold leading-tight tracking-tight">{p.name}</h2>
-            </div>
-            <button type="button" onClick={() => goTab("studio")} className="app-tool">
-              <AppIcon name="studio" className="h-4 w-4" /> Edit model
-            </button>
-            <button type="button" onClick={() => goTab("engineering")} className="app-tool">
-              <AppIcon name="engineering" className="h-4 w-4" /> Coordinate
-            </button>
-            <button type="button" onClick={() => goTab("build")} className="app-tool">
-              <AppIcon name="money" className="h-4 w-4" /> Price it
-            </button>
-          </div>
-          <div className="p-2.5 sm:p-3">
-            {data.rooms.length ? (
-              <Model3D
-                rooms={data.rooms}
-                interactive
-                status={`${data.rooms.length} SPACES/COMPONENTS · ${gfaOf(data.rooms).toFixed(0)} M² MODELLED`}
-                height="h-[400px] sm:h-[500px] xl:h-[560px]"
-                label={`Interactive 3D model of ${p.name}`}
-                onSelect={() => goTab("studio")}
-              />
-            ) : (
-              <div className="model-viewport">
-                <TypeSchematic project={p} className="block h-[400px] w-full sm:h-[500px] xl:h-[560px]" />
-                <p className="border-t border-white/10 px-3 py-2 text-xs leading-relaxed text-slate-400">
-                  {profileHeadline(p.type, p.profileData, p.floors) || "Type profile not recorded yet — edit project details to add the measurable facts."}
-                  {data.rooms.length ? ` · ${data.rooms.length} modelled spaces/components in Studio.` : " · Model spaces, spans or alignment in Studio."}
-                </p>
-              </div>
-            )}
-            <div className="mt-2.5 grid grid-cols-3 gap-px overflow-hidden rounded-md border border-white/10 bg-white/10 lg:grid-cols-6">
-              {flow.map((f, i) => (
-                <button key={`${f.label}-${i}`} type="button" onClick={() => goTab(f.tab)}
-                  className="relative bg-[#0c1726] px-2.5 py-2.5 text-left hover:bg-[#12233a]">
-                  <span className="block font-mono text-[8.5px] font-bold uppercase tracking-[0.14em] text-slate-500">{f.label}</span>
-                  <span className={`mt-0.5 block truncate text-sm font-bold ${f.label === "Build" ? "text-[#dcb87a]" : f.label === "Engineering" && flags.length ? "text-red-300" : ""}`}>{f.value}</span>
-                  <span className="block truncate text-[10px] text-slate-500">{f.detail}</span>
-                  {i < flow.length - 1 && <span className="absolute right-1 top-1/2 hidden -translate-y-1/2 text-[#2fb6d9]/70 lg:block" aria-hidden>›</span>}
-                </button>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* Properties inspector summary */}
-        <aside className="app-panel order-3 flex flex-col" aria-label="Project properties">
-          <div className="app-panel-head px-4 py-3">
-            <p className="font-mono text-[9px] font-bold tracking-[0.22em] text-[#dcb87a]">PROPERTIES</p>
-            <div className="mt-1 flex items-center justify-between gap-2">
-              <h2 className="font-bold tracking-tight">Project inspector</h2>
-              {data.health && <HealthChip rag={data.health.rag as Rag} score={data.health.score} />}
-            </div>
-          </div>
-          <dl className="divide-y divide-white/8 px-4 text-sm">
-            {([
-              ["Type", p.type],
-              ["Location", [p.location, p.jurisdiction, p.country].filter(Boolean).join(", ") || "Not set"],
-              ["Country / units", `${p.countryCode || "—"} · ${p.unitSystem}`],
-              ["Coordinates", p.latitude != null && p.longitude != null ? `${p.latitude.toFixed(4)}, ${p.longitude.toFixed(4)}` : "Not recorded"],
-              ["Timezone", p.timezone || "Not recorded"],
-              ["Type profile", profileHeadline(p.type, p.profileData, p.floors) || "Not recorded"],
-              ["Client", p.client || "Not set"],
-              ["Currency", p.currency],
-              ["Budget", p.budget != null ? money(p.currency, p.budget) : "Not set"],
-              ["BOQ total", data.boq.length ? money(p.currency, sum.total) : "No lines yet"],
-              ["Committed", sum.committed ? money(p.currency, sum.committed) : "—"],
-              ["Site / corridor", p.plotArea != null ? `${p.plotArea.toLocaleString()} m²` : data.site?.plotLength && data.site.plotWidth ? `${(data.site.plotLength * data.site.plotWidth).toFixed(0)} m²` : "Not set"],
-              ["Floors / levels", p.floors != null ? String(p.floors) : "Not set"],
-              ["Model", data.rooms.length ? `${data.rooms.length} spaces/components · ${gfaOf(data.rooms).toFixed(0)} m²` : "No model units"],
-              ["Team / assets", `${data.team.length} people · ${data.assets.length} assets`],
-            ] as [string, string][]).map(([k, v]) => (
-              <div key={k} className="flex justify-between gap-4 py-2">
-                <dt className="shrink-0 text-slate-500">{k}</dt>
-                <dd className="min-w-0 truncate text-right font-mono text-[12px] font-semibold text-slate-100" title={v}>{v}</dd>
-              </div>
-            ))}
-          </dl>
-          {data.health && (
-            <div className="mt-auto border-t border-white/10 px-4 py-3">
-              <p className="font-mono text-[9px] font-bold tracking-[0.18em] text-slate-500">HEALTH EVIDENCE</p>
-              <ul className="mt-2 space-y-1.5 text-[13px] leading-snug text-slate-400">
-                {data.health.reasons.map((r) => <li key={r}>• {r}</li>)}
-              </ul>
-              <p className="mt-2 text-[11px] leading-relaxed text-slate-600">
-                Scored from overdue work, budget, failed checks, late programme/procurement and servicing.
-              </p>
-            </div>
-          )}
-        </aside>
-      </div>
+              <span className="block break-words text-[11px] text-[var(--dim)]">Surveys, drawings, approvals and site photos</span>
+            </span>
+          </button>
+        </nav>
+      </section>
 
       <LocationWeatherCard projectId={p.id} onOpenSite={() => goTab("site")} />
       <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
         <section className="app-panel" aria-label="Lifecycle">
           <div className="app-panel-head px-4 py-3">
-            <p className="font-mono text-[9px] font-bold tracking-[0.22em] text-[#7fd4ec]">14-STAGE LIFECYCLE</p>
+            <p className="text-xs font-semibold text-[var(--accent-soft)]">14-stage lifecycle</p>
             <h2 className="font-bold tracking-tight">Move each stage as the work actually moves</h2>
-            <p className="mt-0.5 text-xs text-slate-500">Each stage shows its evidence from the record. Home, Intelligence and the status bar read from here — a stage marked done without evidence is flagged, not hidden.</p>
+            <p className="mt-0.5 text-xs text-[var(--dim)]">Each stage shows its evidence from the record. Home, Intelligence and the status bar read from here — a stage marked done without evidence is flagged, not hidden.</p>
           </div>
           <ol className="grid gap-1.5 px-3 py-3 xl:grid-cols-2">
             {STAGES.map((s, i) => {
               const status = data.stages.find((x) => x.stage === i)?.status ?? "not_started";
               return (
                 <li key={s.name} className={`flex flex-wrap items-center gap-2.5 rounded-md border px-3 py-2.5 ${
-                  status === "in_progress" ? "border-[#e8a13a]/70 bg-[#e8a13a]/10" : "border-white/10 bg-white/[0.025]"
+                  status === "in_progress" ? "border-[color-mix(in_srgb,var(--amber)_70%,transparent)] bg-[color-mix(in_srgb,var(--amber)_10%,transparent)]" : "border-[var(--border)] bg-[var(--surface-3)]"
                 }`}>
                   <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-bold ${
-                    status === "done" ? "bg-emerald-400 text-[#052e22]"
-                    : status === "in_progress" ? "bg-[#e8a13a] text-[#2a1a02]"
-                    : "border border-white/15 text-slate-500"
+                    status === "done" ? "bg-[var(--success)] text-[var(--on-accent)]"
+                    : status === "in_progress" ? "bg-[var(--amber)] text-[var(--on-bronze)]"
+                    : "border border-[var(--border)] text-[var(--dim)]"
                   }`}>
                     {status === "done" ? "✓" : String(i + 1).padStart(2, "0")}
                   </span>
                   <div className="min-w-[130px] flex-1">
                     <p className="text-sm font-bold leading-tight">{s.name}</p>
-                    <p className="text-[11px] leading-snug text-slate-500">
+                    <p className="text-[11px] leading-snug text-[var(--dim)]">
                       {system.data?.lifecycle[i]?.evidence ?? s.what}
                     </p>
                     {system.data?.lifecycle[i]?.blocker && (
-                      <p className={`text-[11px] font-semibold leading-snug ${status === "done" ? "text-red-300" : "text-[#e8a13a]"}`}>
+                      <p className={`text-[11px] font-semibold leading-snug ${status === "done" ? "text-[var(--danger-soft)]" : "text-[var(--amber)]"}`}>
                         {status === "done" ? "⚠ Done without evidence: " : "Blocked by: "}
                         {system.data.lifecycle[i]!.blocker}
                       </p>
@@ -631,8 +577,8 @@ function Overview({ data, invalidate, goTab }: { data: Detail; invalidate: () =>
                         aria-pressed={status === st}
                         className={`min-h-9 rounded px-2.5 text-[11px] font-bold ${
                           status === st
-                            ? "bg-[#2fb6d9] text-[#03202b]"
-                            : "border border-white/14 text-slate-400 hover:text-white"
+                            ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                            : "border border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]"
                         }`}>
                         {st === "not_started" ? "To do" : st === "in_progress" ? "Active" : "Done"}
                       </button>
@@ -647,12 +593,12 @@ function Overview({ data, invalidate, goTab }: { data: Detail; invalidate: () =>
         <div className="space-y-3">
           <section className="app-panel" aria-label="Dates that matter">
             <div className="app-panel-head px-4 py-3">
-              <p className="font-mono text-[9px] font-bold tracking-[0.22em] text-[#dcb87a]">PROGRAMME WATCH</p>
+              <p className="text-xs font-semibold text-[var(--bronze-bright)]">Programme watch</p>
               <h2 className="font-bold tracking-tight">Dates that matter</h2>
             </div>
             <div className="px-3 py-3">
               {deadlines.length === 0 ? (
-                <p className="rounded-md border border-dashed border-[#31506f] px-4 py-4 text-sm leading-relaxed text-slate-400">
+                <p className="rounded-md border border-dashed border-[var(--border-strong)] px-4 py-4 text-sm leading-relaxed text-[var(--dim)]">
                   No dated work yet. Due dates on tasks, a programme in Build, or a target completion
                   date will start filling this in.
                 </p>
@@ -663,9 +609,9 @@ function Overview({ data, invalidate, goTab }: { data: Detail; invalidate: () =>
                     return (
                       <li key={`${d.title}-${i}`}>
                         <button type="button" onClick={() => goTab(d.tab)}
-                          className={`w-full rounded-md border px-3.5 py-2.5 text-left ${days < 0 ? "border-red-400/50 bg-red-500/[0.07]" : "border-white/12 bg-white/[0.03] hover:border-[#2fb6d9]/60"}`}>
-                          <span className={`font-mono text-[10px] font-bold ${days < 0 ? "text-red-300" : "text-[#7fd4ec]"}`}>
-                            {d.kind.toUpperCase()} · {fmtDate(d.date).toUpperCase()} · {dueLabel(days).toUpperCase()}
+                          className={`w-full rounded-md border px-3.5 py-2.5 text-left ${days < 0 ? "border-[color-mix(in_srgb,var(--danger)_50%,transparent)] bg-[color-mix(in_srgb,var(--danger)_7%,transparent)]" : "border-[var(--border)] bg-[var(--surface-3)] hover:border-[color-mix(in_srgb,var(--accent)_60%,transparent)]"}`}>
+                          <span className={`font-mono text-[11px] font-bold ${days < 0 ? "text-[var(--danger-soft)]" : "text-[var(--accent-soft)]"}`}>
+                            {d.kind} · {fmtDate(d.date)} · {dueLabel(days)}
                           </span>
                           <span className="block font-semibold leading-snug">{d.title}</span>
                         </button>
@@ -680,10 +626,10 @@ function Overview({ data, invalidate, goTab }: { data: Detail; invalidate: () =>
           {p.description && (
             <section className="app-panel">
               <div className="app-panel-head px-4 py-3">
-                <p className="font-mono text-[9px] font-bold tracking-[0.22em] text-slate-500">PROJECT BRIEF</p>
+                <p className="text-xs font-semibold text-[var(--dim)]">Project brief</p>
                 <h2 className="font-bold tracking-tight">About this project</h2>
               </div>
-              <p className="whitespace-pre-wrap px-4 py-4 text-sm leading-relaxed text-slate-400">{p.description}</p>
+              <p className="whitespace-pre-wrap px-4 py-4 text-sm leading-relaxed text-[var(--dim)]">{p.description}</p>
             </section>
           )}
         </div>

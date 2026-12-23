@@ -2,8 +2,10 @@ import { useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { fmtDate, money } from "./data";
-import { Empty, ErrorLine, FIELDS, Field, Panel, Stats, errMsg, ghostBtn, inputCls, primaryBtn } from "./ui";
+import { Empty, ErrorLine, FIELDS, Field, Panel, errMsg, ghostBtn, inputCls, primaryBtn } from "./ui";
+import { KpiStrip, SkeletonRows, SummaryStrip } from "./DivisionChrome";
 import { SupplierWorkflow } from "./Production";
+import { PartnerMarketListings } from "./PartnerHub";
 
 type Market = ApiResponse<typeof api, "getMarketIntelligence">;
 type Price = Market["prices"][number];
@@ -24,7 +26,7 @@ const selectCls = inputCls;
  * is preserved; stale prices are labelled; estimates are never shown
  * as confirmed quotations. Nothing is seeded: an empty system says so.
  */
-export function MarketPage({ onOpenProjectTab }: { onOpenProjectTab: (id: number, tab: string) => void }) {
+export function MarketPage({ onOpenProjectTab, onOpenConnect }: { onOpenProjectTab: (id: number, tab: string) => void; onOpenConnect?: () => void }) {
   const queryClient = useQueryClient();
   const market = useQuery({ queryKey: ["market"], queryFn: () => api.getMarketIntelligence({}) });
   const [materialFilter, setMaterialFilter] = useState("All materials");
@@ -48,11 +50,25 @@ export function MarketPage({ onOpenProjectTab }: { onOpenProjectTab: (id: number
   const regions = [...new Set((data?.prices ?? []).map((p) => p.region).filter(Boolean))];
   const cities = [...new Set((data?.prices ?? []).map((p) => p.city).filter(Boolean))];
   const selectedMaterial = materialFilter !== "All materials" ? materialFilter : prices[0]?.material;
-  const history = (data?.prices ?? [])
+  const materialHistory = (data?.prices ?? [])
     .filter((p) => p.material === selectedMaterial)
-    .sort((a, b) => a.priceDate.localeCompare(b.priceDate));
+    .sort((a, b) => a.priceDate.localeCompare(b.priceDate) || a.id - b.id);
+  // A trend across different units or currencies would be arithmetic on
+  // unlike things. History and forecast use only observations sharing
+  // the latest observation's unit and currency, and say so.
+  const latestObs = materialHistory[materialHistory.length - 1];
+  const history = latestObs
+    ? materialHistory.filter((p) => p.unit === latestObs.unit && p.currency === latestObs.currency)
+    : materialHistory;
+  const historyScope = latestObs
+    ? `${latestObs.currency} per ${latestObs.unit} · ${history.length} of ${materialHistory.length} observations share this unit and currency`
+    : "";
 
-  if (market.isPending) return <p className="mx-auto max-w-6xl px-4 py-10 text-[var(--dim)]" role="status">Reading material & economic intelligence…</p>;
+  if (market.isPending) return (
+    <main className="mx-auto max-w-6xl px-3 py-10 sm:px-4">
+      <SkeletonRows rows={6} label="Reading material and economic intelligence" />
+    </main>
+  );
   if (market.isError || !data)
     return (
       <div className="mx-auto max-w-6xl px-3 py-10 sm:px-4">
@@ -60,7 +76,7 @@ export function MarketPage({ onOpenProjectTab }: { onOpenProjectTab: (id: number
           <p className="font-bold">Couldn't load market intelligence.</p>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">The connection or server didn't answer. Recorded prices are unchanged.</p>
           <button type="button" disabled={market.isFetching} onClick={() => void market.refetch()}
-            className="mt-4 min-h-11 rounded-md bg-[#c19a5b] px-5 text-sm font-bold text-[#221806] disabled:opacity-60">
+            className="mt-4 min-h-11 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)] disabled:opacity-60">
             {market.isFetching ? "Retrying…" : "Retry"}
           </button>
         </div>
@@ -73,30 +89,55 @@ export function MarketPage({ onOpenProjectTab }: { onOpenProjectTab: (id: number
   return (
     <main className="mx-auto max-w-6xl space-y-3 px-3 pb-8 pt-3 sm:px-4">
       <div className="app-ribbon px-4 py-4">
-        <p className="font-mono text-[9px] font-bold tracking-[0.22em] text-[#7fd4ec]">GLOBAL CONSTRUCTION MATERIAL & ECONOMIC INTELLIGENCE</p>
-        <h1 className="mt-0.5 text-xl font-bold tracking-tight sm:text-2xl">The right price, for the right place, with its source</h1>
-        <p className="mt-1 max-w-3xl text-sm leading-relaxed text-slate-400">
-          A contractor in Lagos gets Nigerian prices; a user in Germany gets German market information —
-          never one global price for every country. Every price shows product, brand, specification, unit,
-          range, country, region, supplier, availability, delivery, date, source and verification status.
-          Sources: supplier integrations, verified submissions, ARCHSPHERE quotations, manufacturer feeds,
-          approved market-data providers, verified local surveys and permitted public information.
+        <p className="text-xs font-semibold text-[var(--accent-soft)]">Global construction material & economic intelligence</p>
+        <h1 className="mt-0.5 page-title">The right price, for the right place, with its source</h1>
+        <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
+          A contractor in Lagos gets Nigerian prices; a user in Germany gets German market
+          information — never one global price for every country. Every price shows its
+          source, date and verification status.
         </p>
+        <details className="explain">
+          <summary>What each price records, and where it comes from</summary>
+          <p className="max-w-3xl pb-1 text-sm leading-relaxed text-[var(--dim)]">
+            Product, brand, specification, unit, range, country, region, supplier,
+            availability and delivery. Sources: supplier integrations, verified submissions,
+            ARCHSPHERE quotations, manufacturer feeds, approved market-data providers,
+            verified local surveys and permitted public information.
+          </p>
+        </details>
       </div>
-      <div className="rounded-md border border-[#c19a5b]/45 bg-[#c19a5b]/[0.07] px-4 py-3" role="status">
-        <p className="font-mono text-[9px] font-bold tracking-[0.2em] text-[#dcb87a]">
-          LIVE FEED: {data.feed.connected ? "CONNECTED" : "NOT CONNECTED"}
+      <div className="rounded-md border border-[color-mix(in_srgb,var(--bronze)_45%,transparent)] bg-[var(--bronze)]/[0.07] px-4 py-3" role="status">
+        <p className="text-xs font-semibold text-[var(--bronze-bright)]">
+          Live feed: {data.feed.connected ? "connected" : "not connected"}
         </p>
-        <p className="mt-1 text-sm leading-relaxed text-slate-300">{data.feed.note}</p>
+        <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">{data.feed.note}</p>
+        {data.feed.feeds.length > 0 && (
+          <ul className="mt-2 space-y-1 text-[13px] leading-relaxed text-[var(--dim)]">
+            {data.feed.feeds.map((f) => (
+              <li key={f.id}>
+                <span className="font-bold text-[var(--text)]">{f.name}</span> — {f.status.replace("_", " ")}
+                {f.lastRun ? ` · last run ${fmtDate(f.lastRun.finishedAt.slice(0, 10))}: ${f.lastRun.rowsAccepted} accepted, ${f.lastRun.rowsRejected} rejected` : " · never run"}
+                {f.lastError ? ` · ${f.lastError}` : ""}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
       <ErrorLine error={error} />
 
-      <Stats items={[
-        ["Recorded prices", String(data.prices.length), data.prices.length ? `${new Set(data.prices.map((p) => p.material)).size} materials · ${countries.length} countries` : "Nothing recorded yet"],
-        ["Verified", String(verified), "Confirmed quotations"],
-        ["Stale (>30 days)", String(stale), stale ? "Request updated prices below" : "All current"],
-        ["Economic indicators", String(data.indicators.length), data.indicators.length ? [...new Set(data.indicators.map((i) => i.country))].join(" · ") : "Record inflation, FX, labour…"],
+      <SupplierFeedsPanel onChanged={refresh} />
+
+      <KpiStrip items={[
+        { label: "Recorded prices", value: String(data.prices.length), note: data.prices.length ? `${new Set(data.prices.map((p) => p.material)).size} materials · ${countries.length} countries` : "Nothing recorded yet — no price is invented" },
+        { label: "Verified", value: String(verified), note: "Confirmed quotations only", tone: verified ? "success" : undefined },
+        { label: "Stale (>30 days)", value: String(stale), note: stale ? "Request updated prices below" : "All current", tone: stale ? "warning" : undefined },
+        { label: "Economic indicators", value: String(data.indicators.length), note: data.indicators.length ? [...new Set(data.indicators.map((i) => i.country))].join(" · ") : "Record inflation, FX, labour…" },
       ]} />
+      <SummaryStrip label="Commissions"
+        verdict="Materials 1–3% · Equipment rental 2–4% · Professional services 3–5%"
+        detail="Quotations and enquiries are free; commission applies only to a recorded transaction, disclosed with its payer" />
+
+      <PartnerMarketListings onOpenConnect={onOpenConnect} />
 
       <SupplierWorkflow />
 
@@ -139,7 +180,7 @@ export function MarketPage({ onOpenProjectTab }: { onOpenProjectTab: (id: number
           <div className="mt-3 overflow-x-auto">
             <table className="w-full min-w-[760px] text-left">
               <thead>
-                <tr className="border-b border-white/10 text-slate-400">
+                <tr className="border-b border-[var(--border)] text-[var(--dim)]">
                   <th className="py-2 pr-3">Material</th><th className="py-2 pr-3">Price</th>
                   <th className="py-2 pr-3">Place & supplier</th><th className="py-2 pr-3">Source & status</th>
                   <th className="py-2">Date</th>
@@ -155,7 +196,7 @@ export function MarketPage({ onOpenProjectTab }: { onOpenProjectTab: (id: number
 
       <div className="grid gap-3 xl:grid-cols-2">
         <Panel title={selectedMaterial ? `${selectedMaterial} — history & movement` : "Price history"}
-          sub="Every observation is kept. A price rise or fall records the new price, effective date and source — the previous price stays in history, never silently overwritten.">
+          sub={`Every observation is kept. A price rise or fall records the new price, effective date and source — the previous price stays in history, never silently overwritten.${historyScope ? ` Trend scope: ${historyScope}; other units/currencies are listed above, never mixed into the trend.` : ""}`}>
           {history.length < 2 ? (
             <Empty title="Not enough history yet">
               Two or more dated observations of the same material draw the trend here, with recent changes
@@ -180,24 +221,28 @@ export function MarketPage({ onOpenProjectTab }: { onOpenProjectTab: (id: number
         ) : (
           <ul className="mt-3 space-y-2">
             {data.exposure.map((e, i) => (
-              <li key={i} className="flex flex-wrap items-center gap-3 rounded-md border border-[#c19a5b]/40 bg-[#c19a5b]/[0.06] px-3.5 py-3">
+              <li key={i} className="flex flex-wrap items-center gap-3 rounded-md border border-[color-mix(in_srgb,var(--bronze)_40%,transparent)] bg-[var(--bronze)]/[0.06] px-3.5 py-3">
                 <div className="min-w-0 flex-1">
                   <p className="font-bold">{e.material} — {e.projectName}</p>
-                  <p className="text-xs leading-relaxed text-slate-400">
+                  <p className="text-[13px] leading-relaxed text-[var(--dim)]">
                     {e.boqLines} BOQ line{e.boqLines === 1 ? "" : "s"} worth {money(e.currency, e.boqValue)} ·
-                    latest recorded {money(e.currency, e.latestPrice)}/{e.latestUnit} on {fmtDate(e.priceDate)} ({SOURCE_LABEL[e.sourceType] ?? e.sourceType}
-                    {e.supplier ? `, ${e.supplier}` : ""}, verification {e.verificationStatus}).
+                    latest recorded {money(e.priceCurrency, e.latestPrice)}/{e.latestUnit} effective {fmtDate(e.priceDate)}
+                    {e.lastConfirmedDate ? `, last confirmed ${fmtDate(e.lastConfirmedDate)}` : ""}
+                    {e.stale ? " — STALE (>30 days since confirmation)" : ""} ({SOURCE_LABEL[e.sourceType] ?? e.sourceType}
+                    {e.supplier ? `, ${e.supplier}` : ""}{e.supplierLocation ? ` (${e.supplierLocation})` : ""}, verification {e.verificationStatus}).
                     {e.estimatedExpenditure != null
                       ? <> Estimated expenditure for the {e.unitMatchedLines} unit-matched line{e.unitMatchedLines === 1 ? "" : "s"}:{" "}
-                          <span className="font-bold text-slate-200">{money(e.currency, e.estimatedExpenditure)}</span>
+                          <span className="font-bold text-[var(--text)]">{money(e.currency, e.estimatedExpenditure)}</span>
                           {e.deliveryCharge != null ? ` including recorded delivery ${money(e.currency, e.deliveryCharge)}` : " (no delivery charge recorded)"}
                           {e.costDelta != null ? ` — ${e.costDelta >= 0 ? "+" : ""}${money(e.currency, e.costDelta)} against the current BOQ rates for those lines.` : "."}</>
-                      : <> No BOQ line shares the recorded unit ({e.latestUnit}), so no expenditure estimate is made rather than guessing a conversion.</>}
+                      : e.currencyMatches
+                        ? <> No BOQ line shares the recorded unit ({e.latestUnit}), so no expenditure estimate is made rather than guessing a conversion.</>
+                        : <> No expenditure estimate is made across currencies.</>}
                     {" "}{e.note}
                   </p>
                 </div>
                 <span className="flex flex-wrap gap-2">
-                  <ProposeRepricing projectId={e.projectId} material={e.material} />
+                  {e.currencyMatches && <ProposeRepricing projectId={e.projectId} material={e.material} />}
                   <button type="button" className={ghostBtn} onClick={() => onOpenProjectTab(e.projectId, "build")}>
                     Review in Build
                   </button>
@@ -234,45 +279,50 @@ function PriceRow({ p, refresh, setError }: { p: Price; refresh: () => void; set
     onSuccess: refresh,
     onError: (e) => setError(errMsg(e, "Couldn't request an update.")),
   });
-  const statusCls = p.verificationStatus === "verified" ? "text-emerald-300"
-    : p.stale || p.verificationStatus === "stale" ? "text-red-300" : "text-[#dcb87a]";
+  const statusCls = p.verificationStatus === "verified" ? "text-[var(--success)]"
+    : p.stale || p.verificationStatus === "stale" ? "text-[var(--danger-soft)]" : "text-[var(--bronze-bright)]";
   return (
-    <tr className="border-b border-white/8 align-top">
+    <tr className="border-b border-[var(--border)] align-top">
       <td className="py-2.5 pr-3">
         <span className="block font-bold">{p.material}</span>
-        <span className="block text-xs text-slate-400">
+        <span className="block text-xs text-[var(--dim)]">
           {[p.productName, p.brand, p.specification].filter(Boolean).join(" · ") || "Specification not recorded"}
         </span>
       </td>
       <td className="py-2.5 pr-3">
-        <span className="block font-mono font-bold">{money(p.currency, p.price)}<span className="text-slate-400">/{p.unit}</span></span>
+        <span className="block font-mono font-bold">{money(p.currency, p.price)}<span className="text-[var(--dim)]">/{p.unit}</span></span>
         {(p.priceLow != null || p.priceHigh != null) && (
-          <span className="block text-xs text-slate-400">range {p.priceLow != null ? money(p.currency, p.priceLow) : "—"}–{p.priceHigh != null ? money(p.currency, p.priceHigh) : "—"}</span>
+          <span className="block text-xs text-[var(--dim)]">range {p.priceLow != null ? money(p.currency, p.priceLow) : "—"}–{p.priceHigh != null ? money(p.currency, p.priceHigh) : "—"}</span>
         )}
-        {p.deliveryCharge != null && <span className="block text-xs text-slate-400">delivery {money(p.currency, p.deliveryCharge)}{p.deliveryLocation ? ` to ${p.deliveryLocation}` : ""}</span>}
+        {p.deliveryCharge != null && <span className="block text-xs text-[var(--dim)]">delivery {money(p.currency, p.deliveryCharge)}{p.deliveryLocation ? ` to ${p.deliveryLocation}` : ""}</span>}
       </td>
       <td className="py-2.5 pr-3 text-[13px]">
         {[p.city, p.region, p.country].filter(Boolean).join(", ") || "Place not recorded"}
-        <span className="block text-xs text-slate-400">{[p.supplier, p.availability].filter(Boolean).join(" · ")}</span>
+        <span className="block text-xs text-[var(--dim)]">
+          {[p.supplier ? `${p.supplier}${p.supplierLocation ? ` (${p.supplierLocation})` : ""}` : "", p.availability].filter(Boolean).join(" · ")}
+        </span>
       </td>
       <td className="py-2.5 pr-3 text-[13px]">
         <span className={`font-bold ${statusCls}`}>
           {p.stale ? "STALE · " : ""}{SOURCE_LABEL[p.sourceType] ?? p.sourceType}
         </span>
-        <span className="block text-xs text-slate-400">{p.source} · {p.verificationStatus}{p.recordedBy ? ` · recorded by ${p.recordedBy}` : ""}</span>
+        <span className="block text-xs text-[var(--dim)]">{p.source} · {p.verificationStatus}{p.recordedBy ? ` · recorded by ${p.recordedBy}` : ""}</span>
       </td>
       <td className="py-2.5">
-        <span className="block text-[13px]">{fmtDate(p.priceDate)}</span>
-        <span className="block text-xs text-slate-400">{p.ageDays === 0 ? "today" : `${p.ageDays}d ago`}</span>
+        <span className="block text-[13px]">Effective {fmtDate(p.priceDate)}</span>
+        <span className="block text-xs text-[var(--dim)]">
+          {p.lastConfirmedDate ? `Confirmed ${fmtDate(p.lastConfirmedDate)} · ` : "Not re-confirmed · "}
+          {p.ageDays === 0 ? "today" : `${p.ageDays}d since confirmation`}
+        </span>
         <span className="mt-1 flex gap-1">
           {(p.stale || p.verificationStatus !== "verified") && (
             <button type="button" onClick={() => request.mutate()} disabled={request.isPending}
-              className="min-h-8 rounded border border-white/15 px-2 text-[11px] font-bold text-slate-200">
+              className="min-h-8 rounded border border-[var(--border)] px-2 text-[11px] font-bold text-[var(--text)]">
               {request.isSuccess ? "Requested" : "Request update"}
             </button>
           )}
           <button type="button" aria-label={`Delete ${p.material} price from ${p.priceDate}`} onClick={() => remove.mutate()}
-            className="min-h-8 rounded border border-white/15 px-2 text-[11px] font-bold text-slate-400">Delete</button>
+            className="min-h-8 rounded border border-[var(--border)] px-2 text-[11px] font-bold text-[var(--dim)]">Delete</button>
         </span>
       </td>
     </tr>
@@ -291,25 +341,25 @@ function PriceChart({ history }: { history: Price[] }) {
   const change = first.price ? ((last.price - first.price) / first.price) * 100 : 0;
   return (
     <div className="mt-3">
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full rounded-md bg-[#0b1624]" role="img"
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full rounded-md bg-[var(--surface)]" role="img"
         aria-label={`${last.material} price history from ${fmtDate(first.priceDate)} to ${fmtDate(last.priceDate)}`}>
-        <polyline points={points} fill="none" stroke="#2fb6d9" strokeWidth="2.5" />
+        <polyline points={points} fill="none" stroke="var(--accent)" strokeWidth="2.5" />
         {history.map((p, i) => (
           <g key={p.id}>
-            <circle cx={x(i)} cy={y(p.price)} r="4" fill={p.verificationStatus === "verified" ? "#34d399" : "#dcb87a"} />
-            <text x={x(i)} y={y(p.price) - 10} textAnchor="middle" fill="#cbd5e1" fontSize="11" fontFamily="IBM Plex Mono, monospace">
+            <circle cx={x(i)} cy={y(p.price)} r="4" fill={p.verificationStatus === "verified" ? "var(--success)" : "var(--bronze-bright)"} />
+            <text x={x(i)} y={y(p.price) - 10} textAnchor="middle" fill="var(--text)" fontSize="11" fontFamily="IBM Plex Mono, monospace">
               {p.price.toLocaleString()}
             </text>
-            <text x={x(i)} y={H - 12} textAnchor="middle" fill="#647b93" fontSize="10" fontFamily="IBM Plex Mono, monospace">
+            <text x={x(i)} y={H - 12} textAnchor="middle" fill="var(--faint)" fontSize="10" fontFamily="IBM Plex Mono, monospace">
               {p.priceDate.slice(5)}
             </text>
           </g>
         ))}
       </svg>
-      <p className="mt-2 text-sm text-slate-300">
+      <p className="mt-2 text-sm text-[var(--dim)]">
         {money(last.currency, first.price)}/{first.unit} on {fmtDate(first.priceDate)} →{" "}
         <span className="font-bold">{money(last.currency, last.price)}/{last.unit}</span> on {fmtDate(last.priceDate)}{" "}
-        (<span className={change > 0 ? "font-bold text-red-300" : change < 0 ? "font-bold text-emerald-300" : ""}>
+        (<span className={change > 0 ? "font-bold text-[var(--danger-soft)]" : change < 0 ? "font-bold text-[var(--success)]" : ""}>
           {change > 0 ? "+" : ""}{change.toFixed(1)}%
         </span> across {history.length} recorded observations
         {new Set(history.map((p) => p.supplier).filter(Boolean)).size > 1
@@ -321,7 +371,7 @@ function PriceChart({ history }: { history: Price[] }) {
 
 function Forecast({ history }: { history: Price[] }) {
   if (history.length < 3)
-    return <p className="mt-2 text-xs leading-relaxed text-slate-500">Forecast unlocks at three dated observations — and will always be labelled an estimate with assumptions and confidence limits, never a guaranteed price.</p>;
+    return <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">Forecast unlocks at three dated observations — and will always be labelled an estimate with assumptions and confidence limits, never a guaranteed price.</p>;
   const t0 = new Date(`${history[0]!.priceDate}T00:00:00Z`).getTime();
   const xs = history.map((p) => (new Date(`${p.priceDate}T00:00:00Z`).getTime() - t0) / 86400000);
   const ys = history.map((p) => p.price);
@@ -334,9 +384,9 @@ function Forecast({ history }: { history: Price[] }) {
   const in90 = Math.max(0, Math.round(last.price + slope * 90));
   const verifiedShare = history.filter((p) => p.verificationStatus === "verified").length / n;
   return (
-    <div className="mt-3 rounded-md border border-dashed border-[#31506f] px-3.5 py-3">
-      <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-[#dcb87a]">FORECAST — ESTIMATE, NOT A GUARANTEED PRICE</p>
-      <p className="mt-1 text-sm leading-relaxed text-slate-300">
+    <div className="mt-3 rounded-md border border-dashed border-[var(--border-strong)] px-3.5 py-3">
+      <p className="text-xs font-semibold text-[var(--bronze-bright)]">Forecast — estimate, not a guaranteed price</p>
+      <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
         Trend over {history[0]!.priceDate} → {last.priceDate} ({n} observations) points to roughly{" "}
         <span className="font-bold">{money(last.currency, in90)}/{last.unit}</span> in 90 days if the recorded
         movement continues ({slope >= 0 ? "+" : ""}{money(last.currency, Math.round(slope * 30))}/month).
@@ -353,8 +403,9 @@ function RecordPrice({ materials, refresh }: { materials: string[]; refresh: () 
   const [f, setF] = useState({
     material: "Cement", productName: "", brand: "", specification: "", unit: "bag",
     price: "", priceLow: "", priceHigh: "", currency: "NGN", country: "", region: "", city: "",
-    supplier: "", availability: "", deliveryLocation: "", deliveryCharge: "",
+    supplier: "", supplierLocation: "", availability: "", deliveryLocation: "", deliveryCharge: "",
     source: "", sourceType: "supplier_submitted", verificationStatus: "unverified", priceDate: today,
+    lastConfirmedDate: today,
   });
   const [error, setError] = useState("");
   const [msg, setMsg] = useState("");
@@ -364,10 +415,12 @@ function RecordPrice({ materials, refresh }: { materials: string[]; refresh: () 
       unit: f.unit, price: Number(f.price),
       priceLow: f.priceLow ? Number(f.priceLow) : null, priceHigh: f.priceHigh ? Number(f.priceHigh) : null,
       currency: f.currency, country: f.country, countryCode: "", region: f.region, city: f.city,
-      supplier: f.supplier, availability: f.availability, deliveryLocation: f.deliveryLocation,
+      supplier: f.supplier, supplierLocation: f.supplierLocation,
+      availability: f.availability, deliveryLocation: f.deliveryLocation,
       deliveryCharge: f.deliveryCharge ? Number(f.deliveryCharge) : null,
       source: f.source, sourceType: f.sourceType as "supplier_submitted",
       verificationStatus: f.verificationStatus as "unverified", priceDate: f.priceDate,
+      lastConfirmedDate: f.lastConfirmedDate || null,
     }),
     onSuccess: () => { setMsg("Price recorded with its source and date. Previous prices stay in history."); setError(""); refresh(); },
     onError: (e) => setError(errMsg(e, "Couldn't record that price.")),
@@ -398,27 +451,35 @@ function RecordPrice({ materials, refresh }: { materials: string[]; refresh: () 
         <Field label="State / region"><input value={f.region} onChange={(e) => set("region", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.region} /></Field>
         <Field label="City / local market"><input value={f.city} onChange={(e) => set("city", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.city} /></Field>
         <Field label="Supplier"><input value={f.supplier} onChange={(e) => set("supplier", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.supplier} /></Field>
+        <Field label="Supplier location"><input value={f.supplierLocation} onChange={(e) => set("supplierLocation", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.supplierLocation} placeholder="Where the supplier is" /></Field>
         <Field label="Availability"><input value={f.availability} onChange={(e) => set("availability", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.availability} placeholder="In stock, lead time…" /></Field>
         <Field label="Delivery location"><input value={f.deliveryLocation} onChange={(e) => set("deliveryLocation", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.deliveryLocation} /></Field>
         <Field label="Delivery charge (optional)"><input type="number" value={f.deliveryCharge} onChange={(e) => set("deliveryCharge", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.deliveryCharge} /></Field>
         <Field label="Source (required)"><input value={f.source} onChange={(e) => set("source", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.source} placeholder="e.g. Supplier quotation Q-118, market survey" /></Field>
-        <Field label="Price date"><input type="date" value={f.priceDate} onChange={(e) => set("priceDate", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.priceDate} /></Field>
+        <Field label="Effective date"><input type="date" value={f.priceDate} onChange={(e) => set("priceDate", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.priceDate} /></Field>
+        <Field label="Last confirmed date"><input type="date" value={f.lastConfirmedDate} onChange={(e) => set("lastConfirmedDate", e.target.value)} className={inputCls} aria-label="Last confirmed date" /></Field>
         <Field label="Source type">
           <select aria-label="Source type" value={f.sourceType} onChange={(e) => set("sourceType", e.target.value)} className={selectCls}>
-            {Object.entries(SOURCE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            {/* Trust control (Phase 1): "Verified supplier quotation" is
+                not a claim a direct recorder can make — a verified
+                quotation enters only through the supplier-submission
+                workflow, where a named verifier checks it. */}
+            {Object.entries(SOURCE_LABEL).filter(([k]) => k !== "verified_quotation").map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </Field>
         <Field label="Verification status">
           <select aria-label="Verification status" value={f.verificationStatus} onChange={(e) => set("verificationStatus", e.target.value)} className={selectCls}>
-            <option value="verified">Verified</option>
             <option value="pending">Pending confirmation</option>
             <option value="unverified">Unverified</option>
-            <option value="stale">Stale</option>
           </select>
         </Field>
+        <p className="text-[13px] leading-relaxed text-[var(--dim)] sm:col-span-2">
+          A price recorded here starts unverified or pending. Only a named independent verifier can mark
+          it verified, through the supplier-submission workflow.
+        </p>
         <div className="sm:col-span-2">
           <button type="submit" disabled={save.isPending} className={primaryBtn}>Record price with source</button>
-          {msg && <p role="status" className="mt-2 text-sm text-emerald-300">{msg}</p>}
+          {msg && <p role="status" className="mt-2 text-sm text-[var(--success)]">{msg}</p>}
           <ErrorLine error={error} />
         </div>
       </form>
@@ -458,17 +519,17 @@ function EconomicDashboard({ data, refresh }: { data: Market; refresh: () => voi
       ) : (
         <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {data.indicators.map((i) => (
-            <article key={i.id} className="rounded-md border border-white/10 bg-white/[0.025] px-3.5 py-3">
-              <p className="font-mono text-[9px] font-bold tracking-[0.16em] text-[#7fd4ec]">
+            <article key={i.id} className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3.5 py-3">
+              <p className="text-xs font-semibold text-[var(--accent-soft)]">
                 {[i.city, i.region, i.country].filter(Boolean).join(", ").toUpperCase()} · {i.status.toUpperCase()}{i.period ? ` · ${i.period.toUpperCase()}` : ""}
               </p>
               <p className="mt-1 font-bold">{i.indicator}</p>
-              <p className="text-2xl font-extrabold tracking-tight">{i.value.toLocaleString()}<span className="text-sm font-semibold text-slate-400"> {i.unit}</span></p>
-              <p className="mt-0.5 text-xs leading-relaxed text-slate-400">
+              <p className="text-2xl font-extrabold tracking-tight">{i.value.toLocaleString()}<span className="text-sm font-semibold text-[var(--dim)]"> {i.unit}</span></p>
+              <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--dim)]">
                 {i.source} · {fmtDate(i.sourceDate)}{i.notes ? ` · ${i.notes}` : ""}
               </p>
               <button type="button" aria-label={`Delete ${i.indicator} for ${i.country}`} onClick={() => remove.mutate(i.id)}
-                className="mt-1.5 min-h-8 rounded border border-white/15 px-2 text-[11px] font-bold text-slate-400">Delete</button>
+                className="mt-1.5 min-h-8 rounded border border-[var(--border)] px-2 text-[11px] font-bold text-[var(--dim)]">Delete</button>
             </article>
           ))}
         </div>
@@ -521,16 +582,16 @@ function PriceRequests({ data, refresh }: { data: Market; refresh: () => void })
     <Panel title="Price-refresh requests" sub="Stale or unverified prices ask for confirmation here. Answering means recording a fresh sourced price above.">
       <ul className="mt-3 space-y-2">
         {data.requests.map((r) => (
-          <li key={r.id} className="flex flex-wrap items-center gap-3 rounded-md border border-white/10 bg-white/[0.025] px-3.5 py-2.5 text-sm">
+          <li key={r.id} className="flex flex-wrap items-center gap-3 rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3.5 py-2.5 text-sm">
             <span className="min-w-0 flex-1">
               <span className="font-bold">{r.material}</span>
-              <span className="text-slate-400"> · {[r.region, r.country, r.supplier].filter(Boolean).join(" · ") || "any supplier"} · {r.status}</span>
-              {r.note && <span className="block text-xs text-slate-500">{r.note}</span>}
+              <span className="text-[var(--dim)]"> · {[r.region, r.country, r.supplier].filter(Boolean).join(" · ") || "any supplier"} · {r.status}</span>
+              {r.note && <span className="block text-xs text-[var(--dim)]">{r.note}</span>}
             </span>
             {(["answered", "closed"] as const).map((s) => (
               <button key={s} type="button" disabled={r.status === s}
                 onClick={() => setStatus.mutate({ id: r.id, status: s })}
-                className="min-h-9 rounded-md border border-white/15 px-2.5 text-xs font-bold text-slate-200 disabled:opacity-40">
+                className="min-h-9 rounded-md border border-[var(--border)] px-2.5 text-xs font-bold text-[var(--text)] disabled:opacity-40">
                 Mark {s}
               </button>
             ))}
@@ -559,7 +620,7 @@ function ProposeRepricing({ projectId, material }: { projectId: number; material
       <button type="button" disabled={propose.isPending} onClick={() => propose.mutate()} className={ghostBtn}>
         {propose.isPending ? "Raising…" : "Propose re-pricing for approval"}
       </button>
-      {msg && <span role="status" className="max-w-xs text-xs leading-relaxed text-slate-400">{msg}</span>}
+      {msg && <span role="status" className="max-w-xs text-[13px] leading-relaxed text-[var(--dim)]">{msg}</span>}
     </span>
   );
 }
@@ -589,19 +650,19 @@ function PriceAlerts({ data, refresh }: { data: Market; refresh: () => void }) {
       ) : (
         <ul className="mt-3 space-y-2">
           {data.alerts.map((a) => (
-            <li key={a.id} className={`rounded-md border px-3.5 py-3 ${a.triggered ? "border-red-400/50 bg-red-500/[0.06]" : "border-white/10 bg-white/[0.025]"}`}>
+            <li key={a.id} className={`rounded-md border px-3.5 py-3 ${a.triggered ? "border-[color-mix(in_srgb,var(--danger)_50%,transparent)] bg-[color-mix(in_srgb,var(--danger)_6%,transparent)]" : "border-[var(--border)] bg-[var(--surface-3)]"}`}>
               <p className="text-sm">
                 <span className="font-bold">{a.material}</span>
-                <span className="text-slate-400"> · {[a.region, a.country].filter(Boolean).join(", ") || "anywhere recorded"} · {a.direction === "any" ? "moves" : a.direction === "rise" ? "rises" : "falls"} ≥ {a.thresholdPct}%</span>
-                {a.triggered && <span className="ml-2 font-mono text-[10px] font-bold tracking-wide text-red-300">TRIGGERED</span>}
+                <span className="text-[var(--dim)]"> · {[a.region, a.country].filter(Boolean).join(", ") || "anywhere recorded"} · {a.direction === "any" ? "moves" : a.direction === "rise" ? "rises" : "falls"} ≥ {a.thresholdPct}%</span>
+                {a.triggered && <span className="ml-2 font-mono text-[11px] font-bold tracking-wide text-[var(--danger-soft)]">Triggered</span>}
               </p>
-              <p className="mt-0.5 text-xs leading-relaxed text-slate-400">
+              <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--dim)]">
                 {a.movementPct == null
                   ? `${a.observations} recorded observation${a.observations === 1 ? "" : "s"} in scope — two dated prices in the same unit and currency are needed before movement can be measured.`
                   : `${money(a.currency, a.fromPrice ?? 0)}/${a.unit} on ${fmtDate(a.fromDate)} → ${money(a.currency, a.toPrice ?? 0)}/${a.unit} on ${fmtDate(a.toDate)} (${a.movementPct >= 0 ? "+" : ""}${a.movementPct.toFixed(1)}% across ${a.observations} observations).`}
               </p>
               <button type="button" aria-label={`Delete ${a.material} alert`} onClick={() => remove.mutate(a.id)}
-                className="mt-1.5 min-h-8 rounded border border-white/15 px-2 text-[11px] font-bold text-slate-400">Delete alert</button>
+                className="mt-1.5 min-h-8 rounded border border-[var(--border)] px-2 text-[11px] font-bold text-[var(--dim)]">Delete alert</button>
             </li>
           ))}
         </ul>
@@ -656,12 +717,12 @@ function RegionalComparison({ data }: { data: Market }) {
           {comparable.map(([material, rows]) => (
             <div key={material}>
               <p className="font-bold">{material}</p>
-              <ul className="mt-1.5 divide-y divide-white/8">
+              <ul className="mt-1.5 divide-y divide-[var(--border)]">
                 {rows.map((r, i) => (
                   <li key={`${r.place}-${r.unit}-${i}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2 text-sm">
                     <span className="min-w-[150px] flex-1">{r.place}</span>
-                    <span className="font-mono font-bold">{money(r.currency, r.latestPrice)}<span className="text-slate-400">/{r.unit}</span></span>
-                    <span className="text-xs text-slate-400">
+                    <span className="font-mono font-bold">{money(r.currency, r.latestPrice)}<span className="text-[var(--dim)]">/{r.unit}</span></span>
+                    <span className="text-xs text-[var(--dim)]">
                       {fmtDate(r.priceDate)} · {r.observations} obs · {r.verificationStatus}
                       {r.availability ? ` · ${r.availability}` : " · availability not recorded"}
                       {r.supplier ? ` · ${r.supplier}` : ""}
@@ -694,14 +755,14 @@ function LocalCategories({ data, refresh }: { data: Market; refresh: () => void 
   return (
     <Panel title="Material categories"
       sub="The built-in catalogue covers cement to finishing materials. Add the local product types your market actually trades — they join the price ledger, alerts and search immediately.">
-      <p className="mt-3 text-sm leading-relaxed text-slate-400">{data.materials.join(" · ")}</p>
+      <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">{data.materials.join(" · ")}</p>
       {data.categories.length > 0 && (
         <ul className="mt-3 flex flex-wrap gap-2">
           {data.categories.map((c) => (
-            <li key={c.id} className="inline-flex items-center gap-2 rounded-full border border-[#c19a5b]/50 py-1 pl-3 pr-1 text-xs font-bold text-[#dcb87a]">
-              {c.name}{c.note ? <span className="font-normal text-slate-400">{c.note}</span> : null}
+            <li key={c.id} className="inline-flex items-center gap-2 rounded-full border border-[color-mix(in_srgb,var(--bronze)_50%,transparent)] py-1 pl-3 pr-1 text-xs font-bold text-[var(--bronze-bright)]">
+              {c.name}{c.note ? <span className="font-normal text-[var(--dim)]">{c.note}</span> : null}
               <button type="button" aria-label={`Remove category ${c.name}`} onClick={() => remove.mutate(c.id)}
-                className="min-h-7 rounded-full px-2 text-slate-400 hover:text-red-300">✕</button>
+                className="min-h-7 rounded-full px-2 text-[var(--dim)] hover:text-[var(--danger-soft)]">✕</button>
             </li>
           ))}
         </ul>
@@ -718,6 +779,166 @@ function LocalCategories({ data, refresh }: { data: Market; refresh: () => void 
         </div>
       </form>
       <ErrorLine error={error} />
+    </Panel>
+  );
+}
+
+/**
+ * Live supplier feeds (item 6). Founder only: register a supplier's
+ * public JSON/CSV price list, run it, and watch accepted rows enter the
+ * verification queue. A feed is NOT CONNECTED until a run succeeds, and
+ * no feed price reaches the ledger without a named verifier.
+ */
+function SupplierFeedsPanel({ onChanged }: { onChanged: () => void }) {
+  const queryClient = useQueryClient();
+  const feeds = useQuery({ queryKey: ["supplier-feeds"], queryFn: () => api.getSupplierFeeds({}) });
+  const [name, setName] = useState("");
+  const [supplierName, setSupplierName] = useState("");
+  const [endpointUrl, setEndpointUrl] = useState("");
+  const [format, setFormat] = useState<"json" | "csv">("json");
+  const [mapping, setMapping] = useState({ materialColumn: "", priceColumn: "", currencyColumn: "", currencyFixed: "", dateColumn: "", unitColumn: "", countryFixed: "", countryCodeFixed: "" });
+  const [showMapping, setShowMapping] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [runResult, setRunResult] = useState<ApiResponse<typeof api, "runSupplierFeed"> | null>(null);
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ["supplier-feeds"] });
+    queryClient.invalidateQueries({ queryKey: ["market"] });
+    onChanged();
+  };
+  const save = useMutation({
+    mutationFn: () => api.saveSupplierFeed({ id: null, name: name.trim(), supplierName: supplierName.trim(), endpointUrl: endpointUrl.trim(), format, enabled: true, ...mapping }),
+    onSuccess: (r) => { setMessage(r.message); setError(""); setName(""); setSupplierName(""); setEndpointUrl(""); setMapping({ materialColumn: "", priceColumn: "", currencyColumn: "", currencyFixed: "", dateColumn: "", unitColumn: "", countryFixed: "", countryCodeFixed: "" }); refresh(); },
+    onError: (e) => setError(errMsg(e, "Couldn't register that feed.")),
+  });
+  const run = useMutation({
+    mutationFn: (id: number) => api.runSupplierFeed({ id }),
+    onSuccess: (r) => { setRunResult(r); setMessage(r.message); setError(""); refresh(); },
+    onError: (e) => setError(errMsg(e, "That feed run failed.")),
+  });
+  const del = useMutation({
+    mutationFn: (id: number) => api.deleteSupplierFeed({ id }),
+    onSuccess: () => { setMessage("Feed deleted. Prices it already submitted stay in the verification queue with their source recorded."); setError(""); refresh(); },
+    onError: (e) => setError(errMsg(e, "Couldn't delete that feed.")),
+  });
+
+  if (feeds.isPending) return null;
+  if (feeds.isError || !feeds.data || !feeds.data.isFounder) return null;
+  const data = feeds.data;
+
+  return (
+    <Panel title="Supplier price feeds" sub="Register a supplier's public price list (JSON or CSV at a URL) and run it. Accepted rows enter the verification queue with the feed as their source — a named verifier still approves each price before it reaches the ledger. No feed is connected until a run succeeds. No API key or secret is ever stored: a list that needs one stays on manual submissions.">
+      <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">{data.formatDoc}</p>
+      <form className="mt-3 grid gap-2 sm:grid-cols-2" onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        if (!name.trim()) { setError("Name the feed."); return; }
+        if (!endpointUrl.trim()) { setError("Paste the feed URL."); return; }
+        setError(""); save.mutate();
+      }}>
+        <Field label="Feed name"><input value={name} onChange={(e) => setName(e.target.value)} className={inputCls} {...FIELDS.saveSupplierFeed.name} placeholder="e.g. Dangote Cement price list" /></Field>
+        <Field label="Supplier"><input value={supplierName} onChange={(e) => setSupplierName(e.target.value)} className={inputCls} {...FIELDS.saveSupplierFeed.supplierName} placeholder="Who publishes this list" /></Field>
+        <Field label="Endpoint URL"><input value={endpointUrl} onChange={(e) => setEndpointUrl(e.target.value)} className={inputCls} {...FIELDS.saveSupplierFeed.endpointUrl} placeholder="https://supplier.example.com/prices.json" /></Field>
+        <Field label="Format">
+          <select aria-label="Feed format" value={format} onChange={(e) => setFormat(e.target.value as "json" | "csv")} className={selectCls}>
+            <option value="json">JSON</option>
+            <option value="csv">CSV</option>
+          </select>
+        </Field>
+        <div className="sm:col-span-2">
+          <button type="button" className={ghostBtn} onClick={() => {
+            const p = data.preset;
+            setName(p.name); setSupplierName(p.supplierName); setEndpointUrl(p.endpointUrl);
+            setFormat(p.format as "json" | "csv"); setMapping({ ...p.mapping }); setShowMapping(true);
+            setMessage(""); setError("");
+          }}>
+            Use the US DOT benchmark list (verified public list)
+          </button>
+          <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
+            {data.preset.name} — median bid unit prices from official US state DOT bid tabs (CC BY 4.0). Filling the form registers it; run it and a named verifier still approves each price before it reaches the ledger.
+          </p>
+        </div>
+        <div className="sm:col-span-2">
+          <button type="button" className={ghostBtn} onClick={() => setShowMapping((v) => !v)} aria-expanded={showMapping}>
+            {showMapping ? "Hide column mapping" : "Column mapping — only if the list uses different column names"}
+          </button>
+          {showMapping && (
+            <div className="mt-2 grid gap-2 sm:grid-cols-2">
+              <Field label="Material column"><input value={mapping.materialColumn} onChange={(e) => setMapping({ ...mapping, materialColumn: e.target.value })} className={inputCls} {...FIELDS.saveSupplierFeed.materialColumn} placeholder="material" /></Field>
+              <Field label="Price column"><input value={mapping.priceColumn} onChange={(e) => setMapping({ ...mapping, priceColumn: e.target.value })} className={inputCls} {...FIELDS.saveSupplierFeed.priceColumn} placeholder="price" /></Field>
+              <Field label="Currency column"><input value={mapping.currencyColumn} onChange={(e) => setMapping({ ...mapping, currencyColumn: e.target.value })} className={inputCls} {...FIELDS.saveSupplierFeed.currencyColumn} placeholder="currency — or a fixed currency below" /></Field>
+              <Field label="Fixed currency (3 letters)"><input value={mapping.currencyFixed} onChange={(e) => setMapping({ ...mapping, currencyFixed: e.target.value })} className={inputCls} {...FIELDS.saveSupplierFeed.currencyFixed} placeholder="e.g. USD" /></Field>
+              <Field label="Date column"><input value={mapping.dateColumn} onChange={(e) => setMapping({ ...mapping, dateColumn: e.target.value })} className={inputCls} {...FIELDS.saveSupplierFeed.dateColumn} placeholder="priceDate" /></Field>
+              <Field label="Unit column"><input value={mapping.unitColumn} onChange={(e) => setMapping({ ...mapping, unitColumn: e.target.value })} className={inputCls} {...FIELDS.saveSupplierFeed.unitColumn} placeholder="unit" /></Field>
+              <Field label="Fixed country"><input value={mapping.countryFixed} onChange={(e) => setMapping({ ...mapping, countryFixed: e.target.value })} className={inputCls} {...FIELDS.saveSupplierFeed.countryFixed} placeholder="e.g. United States" /></Field>
+              <Field label="Fixed country code"><input value={mapping.countryCodeFixed} onChange={(e) => setMapping({ ...mapping, countryCodeFixed: e.target.value })} className={inputCls} {...FIELDS.saveSupplierFeed.countryCodeFixed} placeholder="e.g. US" /></Field>
+            </div>
+          )}
+        </div>
+        <div className="sm:col-span-2">
+          <button type="submit" disabled={save.isPending} className={primaryBtn}>Register feed</button>
+          {message && <p role="status" className="mt-2 text-sm text-[var(--success)]">{message}</p>}
+          <ErrorLine error={error} />
+        </div>
+      </form>
+      {data.status.feeds.length === 0 ? (
+        <Empty title="No supplier feed registered">Register a supplier's public price list above to connect a live feed. Until then the ledger holds only sourced records — nothing is invented.</Empty>
+      ) : (
+        <ul className="mt-3 space-y-2">
+          {data.status.feeds.map((f) => (
+            <li key={f.id} className="rounded-md border border-[var(--border)] px-3 py-2 text-sm">
+              <p>
+                <span className="font-bold">{f.name}</span>
+                {f.supplierName ? ` · ${f.supplierName}` : ""} · {f.format.toUpperCase()} ·{" "}
+                <span className="font-mono text-xs">{f.status.replace("_", " ").toUpperCase()}</span>
+              </p>
+              <p className="mt-0.5 break-all text-[13px] leading-relaxed text-[var(--dim)]">{f.endpointUrl}</p>
+              {(f.mapping.materialColumn !== "material" || f.mapping.priceColumn !== "price" || f.mapping.currencyFixed || f.mapping.currencyColumn || f.mapping.dateColumn !== "priceDate" || f.mapping.unitColumn !== "unit" || f.mapping.countryFixed || f.mapping.countryCodeFixed) && (
+                <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--dim)]">
+                  Columns: {f.mapping.materialColumn} → material · {f.mapping.priceColumn} → price ·{" "}
+                  {f.mapping.currencyFixed ? `currency fixed ${f.mapping.currencyFixed}` : f.mapping.currencyColumn ? `${f.mapping.currencyColumn} → currency` : "currency column"} ·{" "}
+                  {f.mapping.dateColumn} → date · {f.mapping.unitColumn} → unit
+                  {f.mapping.countryFixed ? ` · country ${f.mapping.countryFixed} (${f.mapping.countryCodeFixed})` : ""}
+                </p>
+              )}
+              <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--dim)]">
+                {f.lastRun
+                  ? `Last run ${fmtDate(f.lastRun.finishedAt.slice(0, 10))}: ${f.lastRun.rowsFetched} fetched, ${f.lastRun.rowsAccepted} accepted, ${f.lastRun.rowsRejected} rejected${f.lastRun.error ? ` — ${f.lastRun.error}` : ""}`
+                  : "Never run yet."}
+                {f.lastError && !f.lastRun?.error ? ` · ${f.lastError}` : ""}
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button type="button" disabled={run.isPending} onClick={() => run.mutate(f.id)} className={primaryBtn}>
+                  {run.isPending ? "Running…" : "Run now"}
+                </button>
+                <button type="button" disabled={del.isPending} onClick={() => { if (window.confirm(`Delete feed "${f.name}"? Prices it already submitted stay in the verification queue.`)) del.mutate(f.id); }} className={ghostBtn}>Delete feed</button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {runResult && runResult.rejected.length > 0 && (
+        <div className="mt-3 rounded-md border border-[var(--border)] px-3 py-2">
+          <p className="text-sm font-bold">Rejected rows ({runResult.rejected.length})</p>
+          <ul className="mt-1 space-y-1 text-[13px] leading-relaxed text-[var(--dim)]">
+            {runResult.rejected.map((r) => <li key={r.row}>Row {r.row}: {r.reason}</li>)}
+          </ul>
+        </div>
+      )}
+      {data.status.runs.length > 0 && (
+        <div className="mt-3">
+          <p className="text-sm font-bold">Recent runs</p>
+          <ul className="mt-1 space-y-1 text-[13px] leading-relaxed text-[var(--dim)]">
+            {data.status.runs.slice(0, 5).map((r) => {
+              const feed = data.status.feeds.find((f) => f.id === r.feedId);
+              return (
+                <li key={r.id}>
+                  {feed?.name ?? `Feed ${r.feedId}`} · {fmtDate(r.startedAt.slice(0, 10))} · {r.status} · {r.rowsFetched} fetched, {r.rowsAccepted} accepted, {r.rowsRejected} rejected{r.error ? ` — ${r.error}` : ""}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
     </Panel>
   );
 }

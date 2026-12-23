@@ -49,28 +49,28 @@ export function SystemSummary({ projectId, goTab }: {
     <section className="app-panel" aria-label="One-system status">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 px-4 py-3">
         <span className="flex items-center gap-2">
-          <span className={`h-2.5 w-2.5 rounded-full ${errors ? "bg-red-400" : data?.pendingImpacts ? "bg-[#e8a13a]" : "bg-emerald-400"}`} aria-hidden />
-          <span className="font-mono text-[10px] font-bold tracking-[0.18em] text-[#7fd4ec]">ONE SYSTEM</span>
+          <span className={`h-2.5 w-2.5 rounded-full ${errors ? "bg-[var(--danger)]" : data?.pendingImpacts ? "bg-[var(--amber)]" : "bg-[var(--success)]"}`} aria-hidden />
+          <span className="text-xs font-semibold text-[var(--accent-soft)]">One system</span>
         </span>
         {system.isPending ? (
-          <span className="text-sm text-slate-400">Reading the impact trail…</span>
+          <span className="text-sm text-[var(--dim)]">Reading the impact trail…</span>
         ) : system.isError || !data ? (
-          <span className="text-sm text-slate-400">The system read didn't load — open Impact &amp; Graph to retry.</span>
+          <span className="text-sm text-[var(--dim)]">The system read didn't load — open Impact &amp; Graph to retry.</span>
         ) : (
           <>
-            <button type="button" onClick={() => goTab("system")} className="min-h-9 text-sm font-semibold hover:text-white">
+            <button type="button" onClick={() => goTab("system")} className="min-h-9 text-sm font-semibold hover:text-[var(--text)]">
               {data.pendingImpacts
-                ? <span className="text-[#e8a13a]">{data.pendingImpacts} downstream review{data.pendingImpacts === 1 ? "" : "s"} pending a named person</span>
-                : <span className="text-emerald-300">Every division reads the current record</span>}
+                ? <span className="text-[var(--amber)]">{data.pendingImpacts} downstream review{data.pendingImpacts === 1 ? "" : "s"} pending a named person</span>
+                : <span className="text-[var(--success)]">Every division reads the current record</span>}
             </button>
-            <button type="button" onClick={() => goTab("system")} className="min-h-9 text-sm text-slate-400 hover:text-white">
-              {errors ? <span className="font-bold text-red-300">{errors} validation error{errors === 1 ? "" : "s"}</span> : "No validation errors"}
+            <button type="button" onClick={() => goTab("system")} className="min-h-9 text-sm text-[var(--dim)] hover:text-[var(--text)]">
+              {errors ? <span className="font-bold text-[var(--danger-soft)]">{errors} validation error{errors === 1 ? "" : "s"}</span> : "No validation errors"}
               {warnings ? ` · ${warnings} warning${warnings === 1 ? "" : "s"}` : ""}
             </button>
             {next && (
               <button type="button" onClick={() => goTab(next.tab)}
-                className="min-h-9 min-w-0 text-left text-sm text-slate-400 hover:text-white">
-                Next: <span className="font-semibold text-slate-200">{next.title}</span>
+                className="min-h-9 min-w-0 text-left text-sm text-[var(--dim)] hover:text-[var(--text)]">
+                Next: <span className="font-semibold text-[var(--text)]">{next.title}</span>
               </button>
             )}
           </>
@@ -91,7 +91,7 @@ export function SystemTab({ projectId, invalidate, goTab }: {
   if (system.isPending)
     return (
       <div className="app-panel mt-3 px-5 py-8" role="status">
-        <p className="font-mono text-[10px] tracking-[0.22em] text-[#7fd4ec]">IMPACT &amp; GRAPH</p>
+        <p className="text-xs font-semibold text-[var(--accent-soft)]">Impact &amp; Graph</p>
         <p className="mt-2 text-lg font-bold tracking-tight">Tracing every change through the seven divisions…</p>
       </div>
     );
@@ -99,7 +99,7 @@ export function SystemTab({ projectId, invalidate, goTab }: {
     return (
       <div className="app-panel mt-3 px-5 py-8">
         <p className="font-bold">The system read didn't load.</p>
-        <p className="mt-1 text-sm text-slate-400">{errMsg(system.error, "Try again in a moment.")}</p>
+        <p className="mt-1 text-sm text-[var(--dim)]">{errMsg(system.error, "Try again in a moment.")}</p>
         <button type="button" onClick={() => system.refetch()} className={`${primaryBtn} mt-4`}>Retry</button>
       </div>
     );
@@ -107,25 +107,29 @@ export function SystemTab({ projectId, invalidate, goTab }: {
   return (
     <section className="mt-3 space-y-3">
       <header className="app-ribbon px-4 py-4">
-        <p className="font-mono text-[9px] font-bold tracking-[0.22em] text-[#7fd4ec]">
-          ONE SHARED PROJECT MODEL · NO DIVISION WORKS ON A COPY
+        <p className="text-xs font-semibold text-[var(--accent-soft)]">One shared project model · no division works on a copy</p>
+        <h2 className="page-title mt-1">Impact &amp; Graph</h2>
+        <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
+          Every material change in any division lands here. Approved drawings, priced lines
+          and certified work are never silently rewritten.
         </p>
-        <h2 className="mt-1 text-2xl font-bold tracking-tight">Impact &amp; Graph</h2>
-        <p className="mt-1 max-w-3xl text-sm leading-relaxed text-slate-400">
-          Every material change in any division lands here: what changed, what already updated
-          because it reads the same record, what is flagged for a named person's review, and what
-          has been approved — by whom, and when. Approved drawings, priced lines and certified
-          work are never silently rewritten.
-        </p>
-        <div className="mt-3 flex flex-wrap gap-2 font-mono text-[10px] font-bold tracking-wide">
-          <span className={`rounded-full px-3 py-1.5 ${data.pendingImpacts ? "bg-[#e8a13a]/15 text-[#e8a13a]" : "bg-emerald-500/12 text-emerald-300"}`}>
-            {data.pendingImpacts} PENDING REVIEW{data.pendingImpacts === 1 ? "" : "S"}
+        <details className="explain">
+          <summary>What this trail shows</summary>
+          <p className="max-w-3xl pb-1 text-sm leading-relaxed text-[var(--dim)]">
+            What changed, what already updated because it reads the same record, what is
+            flagged for a named person's review, and what has been approved — by whom,
+            and when.
+          </p>
+        </details>
+        <div className="mt-3 flex flex-wrap gap-2 text-xs font-bold">
+          <span className={`rounded-full px-3 py-1.5 ${data.pendingImpacts ? "bg-[color-mix(in_srgb,var(--amber)_15%,transparent)] text-[var(--amber)]" : "bg-[color-mix(in_srgb,var(--success)_12%,transparent)] text-[var(--success)]"}`}>
+            {data.pendingImpacts} pending review{data.pendingImpacts === 1 ? "" : "s"}
           </span>
-          <span className="rounded-full bg-white/[0.06] px-3 py-1.5 text-slate-300">
-            {data.impacts.length} CHANGES ON THE TRAIL
+          <span className="rounded-full bg-[var(--surface-3)] px-3 py-1.5 text-[var(--dim)]">
+            {data.impacts.length} changes on the trail
           </span>
-          <span className={`rounded-full px-3 py-1.5 ${data.validation.some((v) => v.severity === "error") ? "bg-red-500/12 text-red-300" : "bg-white/[0.06] text-slate-300"}`}>
-            {data.validation.filter((v) => v.severity === "error").length} ERRORS · {data.validation.filter((v) => v.severity === "warning").length} WARNINGS
+          <span className={`rounded-full px-3 py-1.5 ${data.validation.some((v) => v.severity === "error") ? "bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] text-[var(--danger-soft)]" : "bg-[var(--surface-3)] text-[var(--dim)]"}`}>
+            {data.validation.filter((v) => v.severity === "error").length} errors · {data.validation.filter((v) => v.severity === "warning").length} warnings
           </span>
         </div>
       </header>
@@ -150,16 +154,16 @@ function NextSteps({ data, goTab }: { data: ProjectSystem; goTab: (t: string) =>
         {data.nextSteps.map((step, i) => (
           <li key={step.title}>
             <button type="button" onClick={() => goTab(step.tab)}
-              className="flex min-h-[92px] w-full items-start gap-3 rounded-md border border-white/10 bg-white/[0.03] px-3.5 py-3 text-left hover:border-[#2fb6d9]/60">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#2fb6d9]/14 font-mono text-xs font-bold text-[#7fd4ec]">
+              className="flex min-h-[92px] w-full items-start gap-3 rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3.5 py-3 text-left hover:border-[color-mix(in_srgb,var(--accent)_60%,transparent)]">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] font-mono text-xs font-bold text-[var(--accent-soft)]">
                 {i + 1}
               </span>
               <span className="min-w-0">
                 <span className="flex items-center gap-1.5 text-sm font-bold leading-tight">
-                  <AppIcon name={divisionIcon(step.division)} className="h-4 w-4 shrink-0 text-[#dcb87a]" />
+                  <AppIcon name={divisionIcon(step.division)} className="h-4 w-4 shrink-0 text-[var(--bronze-bright)]" />
                   {step.title}
                 </span>
-                <span className="mt-1 block text-xs leading-relaxed text-slate-400">{step.detail}</span>
+                <span className="mt-1 block text-[13px] leading-relaxed text-[var(--dim)]">{step.detail}</span>
               </span>
             </button>
           </li>
@@ -222,25 +226,25 @@ function ImpactTrail({ data, projectId, invalidate, goTab }: {
       ) : (
         <ol className="mt-4 space-y-3">
           {events.map(({ event, items }) => (
-            <li key={event.id} className="rounded-md border border-white/10 bg-white/[0.025] px-4 py-3.5">
+            <li key={event.id} className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-4 py-3.5">
               <div className="flex flex-wrap items-start gap-2.5">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[#2fb6d9]/13 text-[#7fd4ec]">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--accent)_13%,transparent)] text-[var(--accent-soft)]">
                   <AppIcon name={divisionIcon(event.origin)} className="h-[18px] w-[18px]" />
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="font-bold leading-snug">{event.title}</p>
-                  <p className="mt-0.5 font-mono text-[10px] tracking-wide text-slate-500">
+                  <p className="mt-0.5 font-mono text-[11px] tracking-wide text-[var(--dim)]">
                     {divisionName(event.origin).toUpperCase()} · BY {event.actor.toUpperCase()} · {when(event.createdAt).toUpperCase()}
                   </p>
-                  {event.detail && <p className="mt-1 text-[13px] leading-relaxed text-slate-400">{event.detail}</p>}
+                  {event.detail && <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">{event.detail}</p>}
                 </div>
                 {items.some((i) => i.state === "needs_review") && (
-                  <span className="rounded-full bg-[#e8a13a]/15 px-2.5 py-1 font-mono text-[10px] font-bold text-[#e8a13a]">
+                  <span className="rounded-full bg-[color-mix(in_srgb,var(--amber)_15%,transparent)] px-2.5 py-1 font-mono text-[11px] font-bold text-[var(--amber)]">
                     {items.filter((i) => i.state === "needs_review").length} PENDING
                   </span>
                 )}
               </div>
-              <ul className="mt-3 space-y-2 border-t border-white/8 pt-3">
+              <ul className="mt-3 space-y-2 border-t border-[var(--border)] pt-3">
                 {items.map((item) => (
                   <ImpactItemRow key={item.id} item={item} projectId={projectId}
                     invalidate={invalidate} goTab={goTab} />
@@ -272,28 +276,28 @@ function ImpactItemRow({ item, projectId, invalidate, goTab }: {
     resolve.mutate(state);
   };
   return (
-    <li className="rounded-md bg-[#0b1624]/70 px-3.5 py-3">
+    <li className="rounded-md bg-[color-mix(in_srgb,var(--surface)_70%,transparent)] px-3.5 py-3">
       <div className="flex flex-wrap items-center gap-2">
         <StatusChip status={item.state} />
         <button type="button" onClick={() => goTab(item.division)}
-          className="min-h-9 text-left text-sm font-bold hover:text-[#7fd4ec]">
+          className="min-h-9 text-left text-sm font-bold hover:text-[var(--accent-soft)]">
           {item.area}
         </button>
-        <span className="font-mono text-[10px] tracking-wide text-slate-500">
+        <span className="font-mono text-[11px] tracking-wide text-[var(--dim)]">
           {divisionName(item.division).toUpperCase()}
         </span>
         {item.state === "needs_review" && (
-          <span className="ml-auto text-xs font-semibold text-[#e8a13a]">
+          <span className="ml-auto text-xs font-semibold text-[var(--amber)]">
             Needs {item.suggestedOwner || item.requiredRole || "a named reviewer"}
             {item.suggestedOwner && item.requiredRole ? ` (${item.requiredRole})` : ""}
           </span>
         )}
       </div>
-      <p className="mt-1 text-[13px] leading-relaxed text-slate-400">{item.effect}</p>
+      <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">{item.effect}</p>
       {(item.state === "approved" || item.state === "not_applicable") && item.decidedBy && (
-        <p className="mt-1.5 text-xs text-slate-500">
+        <p className="mt-1.5 text-xs text-[var(--dim)]">
           {item.state === "approved" ? "Approved" : "Marked not applicable"} by{" "}
-          <span className="font-semibold text-slate-300">{item.decidedBy}</span>
+          <span className="font-semibold text-[var(--dim)]">{item.decidedBy}</span>
           {item.decidedAt ? ` · ${when(item.decidedAt)}` : ""}
           {item.decisionNote ? ` · “${item.decisionNote}”` : ""}
         </p>
@@ -345,8 +349,8 @@ function Validation({ data, goTab }: { data: ProjectSystem; goTab: (t: string) =
           <button key={value} type="button" aria-pressed={severity === value}
             onClick={() => setSeverity(value)}
             className={`min-h-10 rounded-md px-3.5 text-sm font-bold ${severity === value
-              ? "bg-[#2fb6d9] text-[#03202b]"
-              : "border border-white/14 text-slate-300 hover:border-[#2fb6d9]"}`}>
+              ? "bg-[var(--accent)] text-[var(--on-accent)]"
+              : "border border-[var(--border)] text-[var(--dim)] hover:border-[var(--accent)]"}`}>
             {label}
           </button>
         ))}
@@ -369,25 +373,25 @@ function Validation({ data, goTab }: { data: ProjectSystem; goTab: (t: string) =
             <li key={v.id}>
               <button type="button" onClick={() => goTab(v.tab)}
                 className={`flex w-full items-start gap-3 rounded-md border px-3.5 py-3 text-left ${
-                  v.severity === "error" ? "border-red-400/45 bg-red-500/[0.06] hover:border-red-400"
-                  : v.severity === "warning" ? "border-[#e8a13a]/40 bg-[#e8a13a]/[0.05] hover:border-[#e8a13a]"
-                  : "border-white/10 bg-white/[0.025] hover:border-[#2fb6d9]/60"}`}>
+                  v.severity === "error" ? "border-[color-mix(in_srgb,var(--danger)_45%,transparent)] bg-[color-mix(in_srgb,var(--danger)_6%,transparent)] hover:border-[var(--danger)]"
+                  : v.severity === "warning" ? "border-[color-mix(in_srgb,var(--amber)_40%,transparent)] bg-[var(--amber)]/[0.05] hover:border-[var(--amber)]"
+                  : "border-[var(--border)] bg-[var(--surface-3)] hover:border-[color-mix(in_srgb,var(--accent)_60%,transparent)]"}`}>
                 <span className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md ${
-                  v.severity === "error" ? "bg-red-500/15 text-red-300"
-                  : v.severity === "warning" ? "bg-[#e8a13a]/15 text-[#e8a13a]"
-                  : "bg-[#2fb6d9]/13 text-[#7fd4ec]"}`} aria-hidden>
+                  v.severity === "error" ? "bg-[color-mix(in_srgb,var(--danger)_15%,transparent)] text-[var(--danger-soft)]"
+                  : v.severity === "warning" ? "bg-[color-mix(in_srgb,var(--amber)_15%,transparent)] text-[var(--amber)]"
+                  : "bg-[color-mix(in_srgb,var(--accent)_13%,transparent)] text-[var(--accent-soft)]"}`} aria-hidden>
                   <AppIcon name={divisionIcon(v.division)} className="h-4 w-4" />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-baseline gap-x-2">
                     <span className="font-bold leading-snug">{v.title}</span>
-                    <span className="font-mono text-[9px] font-bold tracking-[0.14em] text-slate-500">
+                    <span className="text-xs font-semibold text-[var(--dim)]">
                       {v.severity.toUpperCase()} · {divisionName(v.division).toUpperCase()}
                     </span>
                   </span>
-                  <span className="mt-0.5 block text-[13px] leading-relaxed text-slate-400">{v.detail}</span>
+                  <span className="mt-0.5 block text-[13px] leading-relaxed text-[var(--dim)]">{v.detail}</span>
                 </span>
-                <span className="shrink-0 self-center text-[#2fb6d9]" aria-hidden>→</span>
+                <span className="shrink-0 self-center text-[var(--accent)]" aria-hidden>→</span>
               </button>
             </li>
           ))}
@@ -489,17 +493,17 @@ function Graph({ data, projectId, invalidate, goTab }: {
         {q && (
           <div className="flex flex-wrap items-center gap-1.5">
             {matches.length === 0
-              ? <span className="text-sm text-slate-400">No record matches “{query}”.</span>
+              ? <span className="text-sm text-[var(--dim)]">No record matches “{query}”.</span>
               : matches.slice(0, 8).map((n) => (
                 <button key={n.id} type="button" onClick={() => setSelectedId(n.id)}
-                  className="min-h-9 rounded-full border border-[#2fb6d9]/50 px-3 text-xs font-semibold text-[#7fd4ec] hover:bg-[#2fb6d9]/12">
+                  className="min-h-9 rounded-full border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] px-3 text-xs font-semibold text-[var(--accent-soft)] hover:bg-[color-mix(in_srgb,var(--accent)_12%,transparent)]">
                   {n.label}
                 </button>
               ))}
           </div>
         )}
       </div>
-      <p className="mt-2 font-mono text-[10px] tracking-wide text-slate-500">
+      <p className="mt-2 font-mono text-[11px] tracking-wide text-[var(--dim)]">
         {nodes.length} COMPONENTS &amp; RECORDS · {edges.length} RELATIONSHIPS · {data.links.length} STATED BY THE TEAM · {data.changeProposals.filter((x) => x.status === "pending").length} CHANGE PROPOSALS PENDING
       </p>
 
@@ -526,7 +530,7 @@ function Graph({ data, projectId, invalidate, goTab }: {
                 return (
                   <g key={i}>
                     <line x1={a.x + NODE_W} y1={a.y + NODE_H / 2} x2={b.x} y2={b.y + NODE_H / 2}
-                      stroke={active ? "#dcb87a" : "rgba(47,182,217,0.35)"}
+                      stroke={active ? "var(--bronze-bright)" : "color-mix(in srgb, var(--accent) 35%, transparent)"}
                       strokeWidth={active ? 1.8 : 1} />
                     <title>{`${labelOf(edge.from)} — ${edge.label} — ${labelOf(edge.to)}`}</title>
                   </g>
@@ -543,13 +547,13 @@ function Graph({ data, projectId, invalidate, goTab }: {
                     onClick={() => setSelectedId(node.id)} role="button"
                     aria-label={`${node.kind}: ${node.label}`}>
                     <rect width={NODE_W} height={NODE_H} rx={7}
-                      fill={active ? "rgba(193,154,91,0.22)" : "rgba(13,26,42,0.92)"}
-                      stroke={active ? "#dcb87a" : node.kind === "Issue" ? "rgba(248,113,113,0.7)" : "rgba(47,182,217,0.55)"}
+                      fill={active ? "color-mix(in srgb, var(--bronze) 22%, transparent)" : "var(--surface-2)"}
+                      stroke={active ? "var(--bronze-bright)" : node.kind === "Issue" ? "color-mix(in srgb, var(--danger) 70%, transparent)" : "color-mix(in srgb, var(--accent) 55%, transparent)"}
                       strokeWidth={active ? 1.8 : 1.1} />
-                    <text x={10} y={16} fill="#7fd4ec" fontSize={8.5} fontFamily="IBM Plex Mono, monospace" letterSpacing={1.2}>
+                    <text x={10} y={16} fill="var(--accent-soft)" fontSize={8.5} fontFamily="IBM Plex Mono, monospace" letterSpacing={1.2}>
                       {node.kind.toUpperCase()}
                     </text>
-                    <text x={10} y={32} fill="#e9f0f7" fontSize={12} fontWeight={700}>
+                    <text x={10} y={32} fill="var(--text)" fontSize={12} fontWeight={700}>
                       {node.label.length > 24 ? `${node.label.slice(0, 23)}…` : node.label}
                     </text>
                     <title>{`${node.label} — ${node.detail}`}</title>
@@ -559,14 +563,14 @@ function Graph({ data, projectId, invalidate, goTab }: {
             </svg>
           </div>
           {selected && (
-            <div className="mt-3 rounded-md border border-[#c19a5b]/45 bg-[#c19a5b]/[0.07] px-4 py-3.5">
+            <div className="mt-3 rounded-md border border-[color-mix(in_srgb,var(--bronze)_45%,transparent)] bg-[var(--bronze)]/[0.07] px-4 py-3.5">
               <div className="flex flex-wrap items-start gap-3">
                 <div className="min-w-0 flex-1">
-                  <p className="font-mono text-[9px] font-bold tracking-[0.18em] text-[#dcb87a]">
+                  <p className="text-xs font-semibold text-[var(--bronze-bright)]">
                     {selected.kind.toUpperCase()} · {divisionName(selected.division).toUpperCase()}
                   </p>
                   <p className="mt-0.5 text-lg font-bold leading-tight">{selected.label}</p>
-                  <p className="mt-1 text-sm leading-relaxed text-slate-300">{selected.detail}</p>
+                  <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">{selected.detail}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {(selected.refKind === "element" || selected.refKind === "room") && (
@@ -581,11 +585,11 @@ function Graph({ data, projectId, invalidate, goTab }: {
               </div>
 
               {selected.properties.length > 0 && (
-                <dl className="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-md border border-white/10 bg-white/10 sm:grid-cols-3 lg:grid-cols-4">
+                <dl className="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-md border border-[var(--border)] bg-[var(--surface-3)] sm:grid-cols-3 lg:grid-cols-4">
                   {selected.properties.map((prop) => (
-                    <div key={prop.label} className="bg-[#0c1726] px-3 py-2">
-                      <dt className="font-mono text-[8.5px] font-bold uppercase tracking-[0.14em] text-slate-500">{prop.label}</dt>
-                      <dd className="mt-0.5 break-words text-[13px] font-semibold text-slate-100">{prop.value}</dd>
+                    <div key={prop.label} className="bg-[var(--surface-2)] px-3 py-2">
+                      <dt className="text-[11px] font-semibold text-[var(--dim)]">{prop.label}</dt>
+                      <dd className="mt-0.5 break-words text-[13px] font-semibold text-[var(--text)]">{prop.value}</dd>
                     </div>
                   ))}
                 </dl>
@@ -593,7 +597,7 @@ function Graph({ data, projectId, invalidate, goTab }: {
 
               {connected.length > 0 && (
                 <>
-                  <p className="mt-3 font-mono text-[9px] font-bold tracking-[0.16em] text-slate-500">
+                  <p className="mt-3 text-xs font-semibold text-[var(--dim)]">
                     RELATIONSHIPS · {connected.length}
                   </p>
                   <ul className="mt-1.5 flex flex-wrap gap-1.5">
@@ -602,7 +606,7 @@ function Graph({ data, projectId, invalidate, goTab }: {
                       return (
                         <li key={i}>
                           <button type="button" onClick={() => setSelectedId(otherId)}
-                            className="min-h-9 rounded-full border border-white/16 px-3 text-xs font-semibold text-slate-200 hover:border-[#dcb87a]">
+                            className="min-h-9 rounded-full border border-[var(--border)] px-3 text-xs font-semibold text-[var(--text)] hover:border-[var(--bronze-bright)]">
                             {edge.from === selected.id ? `${edge.label} → ${labelOf(otherId)}` : `${labelOf(otherId)} → ${edge.label}`}
                           </button>
                         </li>
@@ -613,32 +617,30 @@ function Graph({ data, projectId, invalidate, goTab }: {
               )}
 
               {selected.refKind && selected.refId != null && LINKABLE.includes(selected.refKind) && (
-                <div className="mt-4 border-t border-white/10 pt-3">
-                  <p className="font-mono text-[9px] font-bold tracking-[0.16em] text-slate-500">
-                    STATED RELATIONSHIPS
-                  </p>
+                <div className="mt-4 border-t border-[var(--border)] pt-3">
+                  <p className="text-xs font-semibold text-[var(--dim)]">Stated relationships</p>
                   {selectedLinks.length > 0 ? (
                     <ul className="mt-2 space-y-1.5">
                       {selectedLinks.map((l) => (
-                        <li key={l.id} className="flex flex-wrap items-center gap-2 text-sm text-slate-300">
+                        <li key={l.id} className="flex flex-wrap items-center gap-2 text-sm text-[var(--dim)]">
                           <span>
                             {l.fromKind === selected.refKind && l.fromId === selected.refId
-                              ? <>{selected.label} <strong className="text-[#7fd4ec]">{l.relation}</strong> {refLabel(l.toKind, l.toId)}</>
-                              : <>{refLabel(l.fromKind, l.fromId)} <strong className="text-[#7fd4ec]">{l.relation}</strong> {selected.label}</>}
-                            {l.note ? <span className="text-slate-500"> · {l.note}</span> : null}
-                            <span className="text-slate-500"> · by {l.createdBy}</span>
+                              ? <>{selected.label} <strong className="text-[var(--accent-soft)]">{l.relation}</strong> {refLabel(l.toKind, l.toId)}</>
+                              : <>{refLabel(l.fromKind, l.fromId)} <strong className="text-[var(--accent-soft)]">{l.relation}</strong> {selected.label}</>}
+                            {l.note ? <span className="text-[var(--dim)]"> · {l.note}</span> : null}
+                            <span className="text-[var(--dim)]"> · by {l.createdBy}</span>
                           </span>
                           <button type="button" disabled={removeLink.isPending}
                             onClick={() => removeLink.mutate(l.id)}
                             aria-label={`Remove relationship ${l.relation} ${refLabel(l.toKind, l.toId)}`}
-                            className="min-h-8 rounded border border-red-400/35 px-2 text-xs font-bold text-red-300">
+                            className="min-h-8 rounded border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] px-2 text-xs font-bold text-[var(--danger-soft)]">
                             Remove
                           </button>
                         </li>
                       ))}
                     </ul>
                   ) : (
-                    <p className="mt-1.5 text-[13px] leading-relaxed text-slate-400">
+                    <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--dim)]">
                       None stated yet. Link this {selected.kind.toLowerCase()} to its drawing,
                       quantity, check, calculation or asset and the graph — and every impact
                       report — will carry that relationship.
@@ -685,25 +687,25 @@ function LifecycleEvidence({ data, goTab }: { data: ProjectSystem; goTab: (t: st
           <li key={stage.stage}>
             <button type="button" onClick={() => goTab(stage.tab)}
               className={`flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-md border px-3.5 py-2.5 text-left ${
-                stage.status === "in_progress" ? "border-[#e8a13a]/60 bg-[#e8a13a]/[0.07]"
-                : "border-white/10 bg-white/[0.025] hover:border-[#2fb6d9]/55"}`}>
+                stage.status === "in_progress" ? "border-[color-mix(in_srgb,var(--amber)_60%,transparent)] bg-[var(--amber)]/[0.07]"
+                : "border-[var(--border)] bg-[var(--surface-3)] hover:border-[color-mix(in_srgb,var(--accent)_55%,transparent)]"}`}>
               <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-bold ${
-                stage.status === "done" ? "bg-emerald-400 text-[#052e22]"
-                : stage.status === "in_progress" ? "bg-[#e8a13a] text-[#2a1a02]"
-                : "border border-white/15 text-slate-500"}`}>
+                stage.status === "done" ? "bg-[var(--success)] text-[var(--on-accent)]"
+                : stage.status === "in_progress" ? "bg-[var(--amber)] text-[var(--on-bronze)]"
+                : "border border-[var(--border)] text-[var(--dim)]"}`}>
                 {stage.status === "done" ? "✓" : String(stage.stage + 1).padStart(2, "0")}
               </span>
               <span className="min-w-[150px] flex-1">
                 <span className="block text-sm font-bold leading-tight">
                   {stage.name}
-                  <span className="ml-2 font-mono text-[9px] font-bold tracking-[0.14em] text-slate-500">
+                  <span className="ml-2 text-xs font-semibold text-[var(--dim)]">
                     {stage.status === "done" ? "DONE" : stage.status === "in_progress" ? "ACTIVE" : "TO DO"}
                   </span>
                 </span>
-                <span className="block text-xs leading-snug text-slate-400">{stage.evidence}</span>
+                <span className="block text-xs leading-snug text-[var(--dim)]">{stage.evidence}</span>
               </span>
               {stage.blocker && (
-                <span className={`font-mono text-[10px] font-bold ${stage.status === "done" ? "text-red-300" : "text-[#e8a13a]"}`}>
+                <span className={`font-mono text-[11px] font-bold ${stage.status === "done" ? "text-[var(--danger-soft)]" : "text-[var(--amber)]"}`}>
                   {stage.status === "done" ? "⚠ " : ""}{stage.blocker.toUpperCase()}
                 </span>
               )}
@@ -730,11 +732,11 @@ function Provenance({ data, goTab }: { data: ProjectSystem; goTab: (t: string) =
   return (
     <Panel title="Where the numbers come from"
       sub={`Every figure in ${p.currency}, traced to its source, date and confidence. ARCHSPHERE holds no market price database — a number without provenance is flagged, never filled in.`}>
-      <dl className="mt-4 divide-y divide-white/8">
+      <dl className="mt-4 divide-y divide-[var(--border)]">
         {rows.map(([label, value, warn]) => (
           <div key={label} className="flex items-baseline justify-between gap-4 py-2.5">
-            <dt className="shrink-0 text-sm text-slate-400">{label}</dt>
-            <dd className={`min-w-0 text-right font-mono text-[12px] font-semibold ${warn ? "text-[#e8a13a]" : "text-slate-100"}`}>
+            <dt className="shrink-0 text-sm text-[var(--dim)]">{label}</dt>
+            <dd className={`min-w-0 text-right font-mono text-[12px] font-semibold ${warn ? "text-[var(--amber)]" : "text-[var(--text)]"}`}>
               {value}
             </dd>
           </div>

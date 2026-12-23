@@ -47,9 +47,9 @@ export function BuildCommercial({ data, invalidate, goTab }: {
       </div>
       {contract > 0 && (
         <div className="mt-3 space-y-2">
-          <ProgressBar pct={(certifiedGross / contract) * 100} color="#1d9e75" label="Certified against contract sum" />
-          <ProgressBar pct={(actual / contract) * 100} color={actual > certifiedGross && certifiedGross ? "#d64545" : "#c19a5b"} label="Actual spend against contract sum" />
-          <p className="font-mono text-[11px] text-[var(--dim)]">GREEN CERTIFIED · BRONZE ACTUAL SPEND · BOTH AGAINST THE CONTRACT SUM</p>
+          <ProgressBar pct={(certifiedGross / contract) * 100} color="var(--success)" label="Certified against contract sum" />
+          <ProgressBar pct={(actual / contract) * 100} color={actual > certifiedGross && certifiedGross ? "var(--danger)" : "var(--bronze)"} label="Actual spend against contract sum" />
+          <p className="font-mono text-[11px] text-[var(--dim)]">Green certified · bronze actual spend · both against the contract sum</p>
         </div>
       )}
       <div className="mt-6 space-y-6">
@@ -94,7 +94,7 @@ function Valuations({ data, o, contract, refresh }: {
   const suggested = progress != null && contract ? Math.round(contract * progress / 100) : null;
 
   return (
-    <Panel title="Interim valuations"
+    <Panel id="build-valuations" title="Interim valuations"
       sub="Gross value of work done, plus materials on site, less retention and what earlier certificates already covered. Certifying one needs a named person — the server insists.">
       <form className="mt-4 grid gap-3 sm:grid-cols-3"
         onSubmit={(e: FormEvent) => {
@@ -153,8 +153,8 @@ function Valuations({ data, o, contract, refresh }: {
                     {v.certifiedBy && <p className="font-mono text-[11px] text-[var(--dim)]">CERTIFIED BY {v.certifiedBy.toUpperCase()}{v.paidDate ? ` · PAID ${fmtDate(v.paidDate).toUpperCase()}` : ""}</p>}
                   </div>
                   <div className="text-right">
-                    <p className="font-mono text-[10px] font-bold tracking-wide text-[var(--dim)]">{v.status === "paid" ? "PAID" : "NET DUE THIS PERIOD"}</p>
-                    <p className={`font-mono text-lg font-semibold ${due < 0 ? "text-red-600 dark:text-red-400" : ""}`}>{money(p.currency, due)}</p>
+                    <p className="font-mono text-[11px] font-bold tracking-wide text-[var(--dim)]">{v.status === "paid" ? "PAID" : "NET DUE THIS PERIOD"}</p>
+                    <p className={`font-mono text-lg font-semibold ${due < 0 ? "text-[var(--danger)]" : ""}`}>{money(p.currency, due)}</p>
                   </div>
                   <span className={pill(v.status === "paid" ? "ok" : v.status === "certified" ? "warn" : "dim")}>{v.status.toUpperCase()}</span>
                   <DeleteBtn label={`Delete valuation ${v.number}`} onClick={() => remove.mutate(v.id)} />
@@ -281,12 +281,12 @@ function Actuals({ data, o, refresh, goTab }: {
                     {money(p.currency, s.spent)} OF {s.budget ? money(p.currency, s.budget) : "NO ALLOWANCE"}
                   </span>
                   {over && <span className={pill("bad")}>OVER BY {compactMoney(p.currency, -s.variance)}</span>}
-                  {unbudgeted && <span className={pill("warn")}>NOT IN THE BOQ</span>}
+                  {unbudgeted && <span className={pill("warn")}>Not in the BOQ</span>}
                   {!over && !unbudgeted && s.budget > 0 && (
                     <span className={pill(pct > 85 ? "warn" : "ok")}>{pct.toFixed(0)}% SPENT</span>
                   )}
                 </div>
-                <div className="mt-1.5"><ProgressBar pct={pct} color={over ? "#d64545" : pct > 85 ? "#e8a13a" : "#1d9e75"} label={`${s.name} spend`} /></div>
+                <div className="mt-1.5"><ProgressBar pct={pct} color={over ? "var(--danger)" : pct > 85 ? "var(--amber)" : "var(--success)"} label={`${s.name} spend`} /></div>
               </li>
             );
           })}
@@ -317,7 +317,7 @@ function Actuals({ data, o, refresh, goTab }: {
           </ul>
           {o.costEntries.length > 8 && (
             <button type="button" onClick={() => setShowAll((s) => !s)} className="mt-2 font-mono text-xs font-bold text-[var(--accent)]">
-              {showAll ? "SHOW RECENT ONLY" : `SHOW ALL ${o.costEntries.length} PAYMENTS`}
+              {showAll ? "Show recent only" : `Show all ${o.costEntries.length} payments`}
             </button>
           )}
         </>
@@ -362,7 +362,7 @@ function Cashflow({ data, o, contract }: { data: Detail; o: Ops; contract: numbe
 
   if (!months.length) {
     return (
-      <Panel title="Cashflow forecast" sub="A programme and a priced BOQ turn into the monthly funding picture — the chart a client or a bank actually asks for.">
+      <Panel id="build-cashflow" title="Cashflow forecast" sub="A programme and a priced BOQ turn into the monthly funding picture — the chart a client or a bank actually asks for.">
         <Empty title={contract ? "No programme yet" : "No contract sum yet"}>
           {contract ? "Add the programme above and the forecast appears, weighted by how long each phase runs."
             : "Price the BOQ first. A cashflow without a contract sum would be decoration."}
@@ -374,8 +374,8 @@ function Cashflow({ data, o, contract }: { data: Detail; o: Ops; contract: numbe
   const peakMonth = months.find((x) => x.planned === peak);
   const label = (k: string) => new Date(`${k}-01T00:00:00`).toLocaleDateString("en-GB", { month: "short", year: "2-digit" });
   return (
-    <Panel title="Cashflow forecast"
-      sub={`Contract sum spread across the programme, weighted by phase duration. Peak month is ${peakMonth ? label(peakMonth.key) : "—"} at ${money(p.currency, peak)} — that's the funding conversation to have early.`}
+    <Panel id="build-cashflow" title="Cashflow forecast — estimate"
+      sub={`Estimate, with assumptions: the contract sum is spread across the programme weighted by phase duration, each phase's share spread evenly across its months. It is a funding picture from recorded programme and BOQ figures, not a promise — actual spend below is the ledger. Peak month is ${peakMonth ? label(peakMonth.key) : "—"} at ${money(p.currency, peak)}.`}
       action={<button type="button" className={ghostBtn} onClick={() => downloadFile(`${slugName(p.name)}-cashflow.csv`,
         toCsv([["Month", "Planned", "Planned cumulative", "Actual", "Actual cumulative"],
           ...months.map((m) => [m.key, Math.round(m.planned), Math.round(m.cumPlanned), Math.round(m.actual), Math.round(m.cumActual)])]), "text/csv")}>
@@ -384,24 +384,36 @@ function Cashflow({ data, o, contract }: { data: Detail; o: Ops; contract: numbe
         aria-label={`Planned monthly spend from ${label(months[0]!.key)} to ${label(months.at(-1)!.key)}, peaking at ${money(p.currency, peak)}`}>
         {months.map((m) => (
           <div key={m.key} className="flex min-w-[34px] flex-1 flex-col items-center gap-1">
-            <span className="font-mono text-[9px] text-[var(--dim)]">{m.planned ? compactMoney(p.currency, m.planned).replace(`${p.currency} `, "") : ""}</span>
+            <span className="font-mono text-[11px] text-[var(--dim)]">{m.planned ? compactMoney(p.currency, m.planned).replace(`${p.currency} `, "") : ""}</span>
             <div className="flex h-32 w-full items-end gap-[2px]">
-              <div className="flex-1 rounded-t bg-[#c19a5b]" style={{ height: `${peak ? Math.max(2, (m.planned / peak) * 100) : 2}%` }} title={`Planned ${money(p.currency, m.planned)}`} />
-              <div className="flex-1 rounded-t bg-[#1d9e75]" style={{ height: `${peak ? Math.min(100, (m.actual / peak) * 100) : 0}%` }} title={`Actual ${money(p.currency, m.actual)}`} />
+              <div className="flex-1 rounded-t bg-[var(--bronze)]" style={{ height: `${peak ? Math.max(2, (m.planned / peak) * 100) : 2}%` }} title={`Planned ${money(p.currency, m.planned)}`} />
+              <div className="flex-1 rounded-t bg-[var(--success)]" style={{ height: `${peak ? Math.min(100, (m.actual / peak) * 100) : 0}%` }} title={`Actual ${money(p.currency, m.actual)}`} />
             </div>
-            <span className="whitespace-nowrap font-mono text-[9px] text-[var(--dim)]">{label(m.key)}</span>
+            <span className="whitespace-nowrap font-mono text-[11px] text-[var(--dim)]">{label(m.key)}</span>
           </div>
         ))}
       </div>
-      <p className="mt-2 font-mono text-[11px] text-[var(--dim)]">BRONZE PLANNED · GREEN ACTUAL SPEND THAT MONTH</p>
+      <p className="mt-2 font-mono text-[11px] text-[var(--dim)]">Bronze planned (estimate) · green actual spend that month</p>
+      {(() => {
+        const firstKey = months[0]!.key, lastKey = months.at(-1)!.key;
+        const outside = o.costEntries.filter((c) => c.date.slice(0, 7) < firstKey || c.date.slice(0, 7) > lastKey);
+        const outsideTotal = outside.reduce((sum, c) => sum + c.amount, 0);
+        return outside.length ? (
+          <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
+            {outside.length} ledger entr{outside.length === 1 ? "y" : "ies"} totalling {money(p.currency, outsideTotal)} fall
+            outside the programme months, so they are not in the monthly bars — they are included in
+            “Actually spent” below.
+          </p>
+        ) : null;
+      })()}
       <Bars format={(x) => compactMoney(p.currency, x)} rows={[
-        { label: "Planned to today", color: "#c19a5b",
+        { label: "Planned to today", color: "var(--bronze)",
           value: months.filter((m) => m.key <= data.today.slice(0, 7)).at(-1)?.cumPlanned ?? 0,
           note: "What the programme said would be spent by now" },
-        { label: "Actually spent", color: "#1d9e75",
+        { label: "Actually spent", color: "var(--success)",
           value: o.costEntries.reduce((s, c) => s + c.amount, 0),
           note: "From the ledger, not from optimism" },
-        { label: "Still to fund", color: "#2fb6d9",
+        { label: "Still to fund", color: "var(--accent)",
           value: Math.max(0, contract - o.costEntries.reduce((s, c) => s + c.amount, 0)),
           note: "Contract sum less spend to date" },
       ]} />
@@ -482,7 +494,7 @@ function SiteReport({ data, o, contract, field, rfis, changes }: {
           {recent.length} field records in the period · {late.length} late materials · {overdue.length} overdue tasks
         </p>
       </div>
-      <pre className="mt-4 max-h-96 overflow-auto whitespace-pre-wrap rounded-xl bg-[#10161f] px-5 py-4 font-mono text-xs leading-relaxed text-[#c8d4e2]">{report}</pre>
+      <pre className="mt-4 max-h-96 overflow-auto whitespace-pre-wrap rounded-xl bg-[var(--surface-3)] px-5 py-4 font-mono text-[13px] leading-relaxed text-[var(--text)]">{report}</pre>
     </Panel>
   );
 }

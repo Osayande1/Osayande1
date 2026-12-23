@@ -19,10 +19,10 @@ const localTime = (value: string) => value ? value.replace("T", " ").slice(0, 16
 
 function severityClass(severity: string) {
   return severity === "act"
-    ? "border-red-400/40 bg-red-500/[0.08] text-red-100"
+    ? "border-[color-mix(in_srgb,var(--danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--danger)_8%,transparent)] text-[var(--danger-soft)]"
     : severity === "watch"
-      ? "border-amber-400/40 bg-amber-500/[0.08] text-amber-100"
-      : "border-[#2fb6d9]/35 bg-[#2fb6d9]/[0.06] text-slate-100";
+      ? "border-[color-mix(in_srgb,var(--amber)_40%,transparent)] bg-[color-mix(in_srgb,var(--amber)_8%,transparent)] text-[var(--warning-text)]"
+      : "border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[var(--accent)]/[0.06] text-[var(--text)]";
 }
 
 export function useProjectWeather(projectId: number) {
@@ -88,32 +88,32 @@ export function buildingVerdict(data: WeatherData): {
 function VerdictBanner({ data }: { data: WeatherData }) {
   const v = buildingVerdict(data);
   const cls = v.tone === "good"
-    ? "border-emerald-400/45 bg-emerald-500/[0.08]"
+    ? "border-[color-mix(in_srgb,var(--success)_45%,transparent)] bg-[color-mix(in_srgb,var(--success)_8%,transparent)]"
     : v.tone === "watch"
-      ? "border-amber-400/45 bg-amber-500/[0.08]"
+      ? "border-[color-mix(in_srgb,var(--amber)_45%,transparent)] bg-[color-mix(in_srgb,var(--amber)_8%,transparent)]"
       : v.tone === "poor"
-        ? "border-red-400/45 bg-red-500/[0.08]"
-        : "border-[#2fb6d9]/40 bg-[#2fb6d9]/[0.06]";
-  const dot = v.tone === "good" ? "bg-emerald-400" : v.tone === "watch" ? "bg-amber-400" : v.tone === "poor" ? "bg-red-400" : "bg-[#2fb6d9]";
+        ? "border-[color-mix(in_srgb,var(--danger)_45%,transparent)] bg-[color-mix(in_srgb,var(--danger)_8%,transparent)]"
+        : "border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-[var(--accent)]/[0.06]";
+  const dot = v.tone === "good" ? "bg-[var(--success)]" : v.tone === "watch" ? "bg-[var(--amber)]" : v.tone === "poor" ? "bg-[var(--danger)]" : "bg-[var(--accent)]";
   return (
     <section aria-label="Is the weather favourable for building here" className={`mt-3 rounded-md border px-4 py-3.5 ${cls}`}>
-      <p className="flex items-center gap-2 font-mono text-[9px] font-bold uppercase tracking-[0.18em] text-slate-300">
+      <p className="flex items-center gap-2 text-xs font-semibold text-[var(--dim)]">
         <span className={`app-live-dot h-2 w-2 rounded-full ${dot}`} aria-hidden />
         Live location weather · building verdict
       </p>
       <h4 className="mt-1 text-lg font-extrabold tracking-tight">{v.headline}</h4>
-      <p className="mt-1 text-sm leading-relaxed text-slate-200">{v.detail}</p>
+      <p className="mt-1 text-sm leading-relaxed text-[var(--text)]">{v.detail}</p>
       {(v.favourable.length > 0 || v.unfavourable.length > 0) && (
         <div className="mt-3 grid gap-3 md:grid-cols-2">
           <div>
-            <p className="font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-emerald-300">Favourable</p>
-            <ul className="mt-1 list-disc space-y-1 pl-5 text-[13px] leading-relaxed text-slate-200">
+            <p className="text-xs font-semibold text-[var(--success)]">Favourable</p>
+            <ul className="mt-1 list-disc space-y-1 pl-5 text-[13px] leading-relaxed text-[var(--text)]">
               {(v.favourable.length ? v.favourable : ["Nothing clearly favourable in the forecast window"]).map((x) => <li key={x}>{x}</li>)}
             </ul>
           </div>
           <div>
-            <p className="font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-amber-300">Not favourable / watch</p>
-            <ul className="mt-1 list-disc space-y-1 pl-5 text-[13px] leading-relaxed text-slate-200">
+            <p className="text-xs font-semibold text-[var(--warning-text)]">Not favourable / watch</p>
+            <ul className="mt-1 list-disc space-y-1 pl-5 text-[13px] leading-relaxed text-[var(--text)]">
               {(v.unfavourable.length ? v.unfavourable : ["No major rain, wind, heat or cold flag this week"]).map((x) => <li key={x}>{x}</li>)}
             </ul>
           </div>
@@ -121,8 +121,8 @@ function VerdictBanner({ data }: { data: WeatherData }) {
       )}
       {v.actions.length > 0 && (
         <div className="mt-3">
-          <p className="font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-[#7fd4ec]">What to do about it</p>
-          <ul className="mt-1 list-disc space-y-1 pl-5 text-[13px] leading-relaxed text-slate-200">
+          <p className="text-xs font-semibold text-[var(--accent-soft)]">What to do about it</p>
+          <ul className="mt-1 list-disc space-y-1 pl-5 text-[13px] leading-relaxed text-[var(--text)]">
             {v.actions.map((x) => <li key={x}>{x}</li>)}
           </ul>
         </div>
@@ -156,9 +156,9 @@ export function PlaceSearch({ projectId, currentLabel }: { projectId: number; cu
   });
   const places = search.data?.candidates ?? [];
   return (
-    <div className="mt-3 rounded-md border border-[var(--border)] bg-white/[0.02] px-3.5 py-3">
+    <div className="mt-3 rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3.5 py-3">
       <p className="text-sm font-bold">{currentLabel ? `Change project place — currently ${currentLabel}` : "Set the project place"}</p>
-      <p className="mt-0.5 text-xs leading-relaxed text-[var(--dim)]">
+      <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--dim)]">
         Search any city, town or area in any country and pick the correct result. Coordinates and
         timezone are recorded with it, and live Open-Meteo weather loads for that exact place.
       </p>
@@ -174,23 +174,23 @@ export function PlaceSearch({ projectId, currentLabel }: { projectId: number; cu
         </button>
       </form>
       {search.data && !places.length && (
-        <p role="alert" className="mt-2 text-sm text-amber-300">
+        <p role="alert" className="mt-2 text-sm text-[var(--warning-text)]">
           {search.data.error || "No matching place found. Try the nearest city/town."}
         </p>
       )}
       {places.length > 0 && (
-        <ul className="mt-2 divide-y divide-white/10 rounded-md border border-[var(--border)]">
+        <ul className="mt-2 divide-y divide-[var(--border)] rounded-md border border-[var(--border)]">
           {places.map((place) => (
             <li key={`${place.latitude}-${place.longitude}-${place.name}`}>
               <button type="button" disabled={pick.isPending} onClick={() => pick.mutate(place)}
-                className="flex w-full flex-wrap items-center gap-2 px-3 py-3 text-left hover:bg-white/[0.04] disabled:opacity-60">
+                className="flex w-full flex-wrap items-center gap-2 px-3 py-3 text-left hover:bg-[var(--surface-3)] disabled:opacity-60">
                 <span className="min-w-0 flex-1">
                   <span className="block font-bold">{place.name}</span>
                   <span className="block text-xs text-[var(--dim)]">
                     {[place.admin2, place.admin1, place.country].filter(Boolean).join(", ")} · {place.latitude.toFixed(4)}, {place.longitude.toFixed(4)} · {place.timezone}
                   </span>
                 </span>
-                <span className="font-mono text-[10px] font-bold text-[#7fd4ec]">USE THIS PLACE</span>
+                <span className="font-mono text-[11px] font-bold text-[var(--accent-soft)]">Use this place</span>
               </button>
             </li>
           ))}
@@ -244,8 +244,8 @@ export function LocationWeatherCard({ projectId, onOpenSite }: {
       {data.daily.length > 0 && (
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
           {data.daily.map((day) => (
-            <div key={day.date} className={`rounded-md border px-2.5 py-2 ${day.workability === "poor" ? "border-red-400/40 bg-red-500/[0.06]" : day.workability === "watch" ? "border-amber-400/40 bg-amber-500/[0.06]" : "border-emerald-400/30 bg-emerald-500/[0.05]"}`}>
-              <p className="font-mono text-[9px] font-bold uppercase tracking-wide text-slate-400">
+            <div key={day.date} className={`rounded-md border px-2.5 py-2 ${day.workability === "poor" ? "border-[color-mix(in_srgb,var(--danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--danger)_6%,transparent)]" : day.workability === "watch" ? "border-[color-mix(in_srgb,var(--amber)_40%,transparent)] bg-[color-mix(in_srgb,var(--amber)_6%,transparent)]" : "border-[color-mix(in_srgb,var(--success)_30%,transparent)] bg-[color-mix(in_srgb,var(--success)_5%,transparent)]"}`}>
+              <p className="text-xs font-semibold text-[var(--dim)]">
                 {new Date(`${day.date}T00:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })}
               </p>
               <p className="mt-1 text-sm font-extrabold">{fmt(day.tempMin, 0, "°")}–{fmt(day.tempMax, 0, "°C")}</p>
@@ -259,7 +259,7 @@ export function LocationWeatherCard({ projectId, onOpenSite }: {
       )}
       {data.climate && (
         <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
-          Seasons & typical climate {data.climate.period}: <strong className="text-slate-100">{data.climate.climateZone.code} — {data.climate.climateZone.name}</strong>.
+          Seasons & typical climate {data.climate.period}: <strong className="text-[var(--text)]">{data.climate.climateZone.code} — {data.climate.climateZone.name}</strong>.
           {" "}{data.climate.seasonSummary}
         </p>
       )}
@@ -302,12 +302,12 @@ function RefreshButton({ projectId, compact = false }: { projectId: number; comp
 
 function SourceLine({ data }: { data: WeatherData }) {
   return (
-    <p className="text-xs leading-relaxed text-[var(--dim)]">
+    <p className="text-[13px] leading-relaxed text-[var(--dim)]">
       Source: {data.source.name}. Forecast fetched {dateTime(data.source.forecastFetchedAt)}; typical climate fetched {dateTime(data.source.climateFetchedAt)}.
       {data.resolved ? ` Model grid ${data.resolved.latitude ?? "?"}, ${data.resolved.longitude ?? "?"} · ${data.resolved.timezone || "timezone not recorded"}${data.resolved.elevation != null ? ` · elevation ${data.resolved.elevation} m` : ""}.` : ""}
       {" "}Forecast/archive values are model data for planning — not a site station observation and not design wind, rainfall or temperature values.
-      {data.source.forecastUrl && <> <a className="font-semibold text-[#7fd4ec] underline" href={data.source.forecastUrl} target="_blank" rel="noreferrer">Forecast source</a></>}
-      {data.source.climateUrl && <> · <a className="font-semibold text-[#7fd4ec] underline" href={data.source.climateUrl} target="_blank" rel="noreferrer">Climate archive source</a></>}
+      {data.source.forecastUrl && <> <a className="font-semibold text-[var(--accent-soft)] underline" href={data.source.forecastUrl} target="_blank" rel="noreferrer">Forecast source</a></>}
+      {data.source.climateUrl && <> · <a className="font-semibold text-[var(--accent-soft)] underline" href={data.source.climateUrl} target="_blank" rel="noreferrer">Climate archive source</a></>}
     </p>
   );
 }
@@ -335,16 +335,16 @@ function CandidatePicker({ data, projectId }: { data: WeatherData; projectId: nu
   return (
     <div className="mt-4">
       <p className="text-sm font-bold">Pick the correct place</p>
-      <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">Weather will only load after you choose. If none is the project place, edit the project foundation and search again or enter coordinates manually.</p>
-      <ul className="mt-2 divide-y divide-white/10 rounded-md border border-[var(--border)]">
+      <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">Weather will only load after you choose. If none is the project place, edit the project foundation and search again or enter coordinates manually.</p>
+      <ul className="mt-2 divide-y divide-[var(--border)] rounded-md border border-[var(--border)]">
         {data.candidates.map((place) => (
           <li key={`${place.latitude}-${place.longitude}-${place.name}`}>
-            <button type="button" disabled={pick.isPending} onClick={() => pick.mutate(place)} className="flex w-full flex-wrap items-center gap-2 px-3 py-3 text-left hover:bg-white/[0.04] disabled:opacity-60">
+            <button type="button" disabled={pick.isPending} onClick={() => pick.mutate(place)} className="flex w-full flex-wrap items-center gap-2 px-3 py-3 text-left hover:bg-[var(--surface-3)] disabled:opacity-60">
               <span className="min-w-0 flex-1">
                 <span className="block font-bold">{place.name}</span>
                 <span className="block text-xs text-[var(--dim)]">{[place.admin2, place.admin1, place.country].filter(Boolean).join(", ")} · {place.latitude.toFixed(4)}, {place.longitude.toFixed(4)} · {place.timezone}</span>
               </span>
-              <span className="font-mono text-[10px] font-bold text-[#7fd4ec]">USE THIS PLACE</span>
+              <span className="font-mono text-[11px] font-bold text-[var(--accent-soft)]">Use this place</span>
             </button>
           </li>
         ))}
@@ -364,12 +364,12 @@ function CurrentCards({ data }: { data: WeatherData }) {
     ["Wind", `${fmt(c.windSpeedKmh, 1, " km/h")} ${c.windDirection}`, `From ${fmt(c.windDirectionDeg, 0, "°")} · gusts ${fmt(c.windGustKmh, 1, " km/h")}`],
   ];
   return (
-    <div className="mt-4 grid gap-px overflow-hidden rounded-md bg-white/10 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="mt-4 grid gap-px overflow-hidden rounded-md bg-[var(--surface-3)] sm:grid-cols-2 xl:grid-cols-4">
       {cards.map(([label, value, note]) => (
-        <div key={label} className="bg-[#0c1726] px-3.5 py-3">
-          <p className="font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-slate-500">{label}</p>
+        <div key={label} className="bg-[var(--surface-2)] px-3.5 py-3">
+          <p className="text-xs font-semibold text-[var(--dim)]">{label}</p>
           <p className="mt-1 text-xl font-extrabold tracking-tight">{value}</p>
-          <p className="mt-0.5 text-xs leading-relaxed text-[var(--dim)]">{note}</p>
+          <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--dim)]">{note}</p>
         </div>
       ))}
     </div>
@@ -381,30 +381,30 @@ function ForecastTable({ data }: { data: WeatherData }) {
   return (
     <div className="mt-5">
       <h4 className="font-bold tracking-tight">7-day forecast &amp; workability</h4>
-      <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">Workability is a planning flag from forecast rain, gusts, heat, cold, snow and thunderstorm code. Site limits in the contract, lift plan and method statement govern.</p>
+      <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">Workability is a planning flag from forecast rain, gusts, heat, cold, snow and thunderstorm code. Site limits in the contract, lift plan and method statement govern.</p>
       <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-3">
         {data.daily.map((day) => (
-          <article key={day.date} className={`rounded-md border px-3 py-3 ${day.workability === "poor" ? "border-red-400/40 bg-red-500/[0.06]" : day.workability === "watch" ? "border-amber-400/40 bg-amber-500/[0.06]" : "border-emerald-400/30 bg-emerald-500/[0.05]"}`}>
+          <article key={day.date} className={`rounded-md border px-3 py-3 ${day.workability === "poor" ? "border-[color-mix(in_srgb,var(--danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--danger)_6%,transparent)]" : day.workability === "watch" ? "border-[color-mix(in_srgb,var(--amber)_40%,transparent)] bg-[color-mix(in_srgb,var(--amber)_6%,transparent)]" : "border-[color-mix(in_srgb,var(--success)_30%,transparent)] bg-[color-mix(in_srgb,var(--success)_5%,transparent)]"}`}>
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <p className="font-bold">{new Date(`${day.date}T00:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })}</p>
-              <span className="font-mono text-[10px] font-bold uppercase tracking-wide">{day.workability}</span>
+              <span className="text-xs font-semibold">{day.workability}</span>
             </div>
             <p className="mt-1 text-sm">{day.condition} · {fmt(day.tempMin, 0, "°")}–{fmt(day.tempMax, 0, "°C")} (feels to {fmt(day.apparentMax, 0, "°C")})</p>
-            <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+            <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
               Rain {fmt(day.precipitationMm, 1, " mm")} · chance {fmt(day.precipitationProbability, 0, "%")} · {fmt(day.precipitationHours, 1, " h")}
               {day.snowfallCm ? ` · snow ${fmt(day.snowfallCm, 1, " cm")}` : ""}<br />
               Wind to {fmt(day.windMaxKmh, 0, " km/h")} {day.windDirection}, gusts {fmt(day.gustMaxKmh, 0, " km/h")}<br />
               Solar {fmt(day.solarMjM2, 1, " MJ/m²")} · sunshine {fmt(day.sunshineHours, 1, " h")} · UV {fmt(day.uvMax, 1)} · daylight {fmt(day.daylightHours, 1, " h")}
             </p>
-            <p className="mt-2 text-xs leading-relaxed">{day.workabilityNote}</p>
+            <p className="mt-2 text-[13px] leading-relaxed">{day.workabilityNote}</p>
           </article>
         ))}
       </div>
       {data.hourly.length > 0 && (
         <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           {data.hourly.slice(0, 8).map((hour) => (
-            <div key={hour.time} className="rounded-md bg-white/[0.03] px-3 py-2.5">
-              <p className="font-mono text-[10px] font-bold text-slate-400">{localTime(hour.time)}</p>
+            <div key={hour.time} className="rounded-md bg-[var(--surface-3)] px-3 py-2.5">
+              <p className="font-mono text-[11px] font-bold text-[var(--dim)]">{localTime(hour.time)}</p>
               <p className="mt-1 text-sm font-bold">{fmt(hour.temperatureC, 1, "°C")} · {hour.condition}</p>
               <p className="text-xs text-[var(--dim)]">Humidity {fmt(hour.humidityPct, 0, "%")} · rain chance {fmt(hour.precipitationProbability, 0, "%")} · wind {fmt(hour.windSpeedKmh, 0, " km/h")} {hour.windDirection} · solar {fmt(hour.solarWm2, 0, " W/m²")}</p>
             </div>
@@ -426,21 +426,21 @@ function ClimatePanel({ data }: { data: WeatherData }) {
           <h4 className="font-bold tracking-tight">Typical climate · {climate.period}</h4>
           <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">{climate.seasonSummary}</p>
         </div>
-        <div className="rounded-md border border-[#dcb87a]/40 bg-[#c19a5b]/[0.08] px-3 py-2">
-          <p className="font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-[#dcb87a]">Indicative climate zone</p>
+        <div className="rounded-md border border-[color-mix(in_srgb,var(--bronze-bright)_40%,transparent)] bg-[var(--bronze)]/[0.08] px-3 py-2">
+          <p className="text-xs font-semibold text-[var(--bronze-bright)]">Indicative climate zone</p>
           <p className="mt-0.5 font-extrabold">{climate.climateZone.code} — {climate.climateZone.name}</p>
         </div>
       </div>
-      <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">{climate.climateZone.method} {climate.humidityNote}</p>
-      <dl className="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-md bg-white/10 lg:grid-cols-4">
+      <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">{climate.climateZone.method} {climate.humidityNote}</p>
+      <dl className="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-md bg-[var(--surface-3)] lg:grid-cols-4">
         {[
           ["Annual precipitation", fmt(climate.annual.precipitationMm, 0, " mm"), `${fmt(climate.annual.wetDays, 0)} wet days`],
           ["Mean temperature", fmt(climate.annual.meanTempC, 1, "°C"), `${climate.annual.coldestMonth} coldest · ${climate.annual.hottestMonth} hottest`],
           ["Wind", `${fmt(climate.annual.meanDailyMaxWindKmh, 0, " km/h")}`, `Mean daily max; gusts ${fmt(climate.annual.meanDailyMaxGustKmh, 0, " km/h")}`],
           ["Solar", `${fmt(climate.annual.solarMjM2Day, 1, " MJ/m²/day")}`, `${fmt(climate.annual.sunshineHoursDay, 1, " h/day")} sunshine`],
         ].map(([label, value, note]) => (
-          <div key={label} className="bg-[#0c1726] px-3.5 py-3">
-            <dt className="font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-slate-500">{label}</dt>
+          <div key={label} className="bg-[var(--surface-2)] px-3.5 py-3">
+            <dt className="text-xs font-semibold text-[var(--dim)]">{label}</dt>
             <dd className="mt-1 text-lg font-extrabold">{value}</dd>
             <dd className="text-xs text-[var(--dim)]">{note}</dd>
           </div>
@@ -448,15 +448,15 @@ function ClimatePanel({ data }: { data: WeatherData }) {
       </dl>
       <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
         {climate.months.map((month) => (
-          <article key={month.month} className="rounded-md bg-white/[0.03] px-3 py-3">
+          <article key={month.month} className="rounded-md bg-[var(--surface-3)] px-3 py-3">
             <div className="flex items-baseline justify-between gap-2">
               <p className="font-bold">{month.name}</p>
-              <p className="font-mono text-xs text-[#7fd4ec]">{fmt(month.meanTempC, 1, "°C")}</p>
+              <p className="font-mono text-xs text-[var(--accent-soft)]">{fmt(month.meanTempC, 1, "°C")}</p>
             </div>
-            <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/10" aria-hidden>
-              <div className="h-full rounded-full bg-[#2fb6d9]" style={{ width: `${Math.max(2, ((month.precipitationMm ?? 0) / maxRain) * 100)}%` }} />
+            <div className="mt-2 h-2 overflow-hidden rounded-full bg-[var(--surface-3)]" aria-hidden>
+              <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${Math.max(2, ((month.precipitationMm ?? 0) / maxRain) * 100)}%` }} />
             </div>
-            <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
+            <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
               {fmt(month.meanDailyMinC, 1, "°")}–{fmt(month.meanDailyMaxC, 1, "°C")} · rain {fmt(month.precipitationMm, 0, " mm")} · {fmt(month.wetDays, 1)} wet days
               {month.snowfallCm ? ` · snow ${fmt(month.snowfallCm, 1, " cm")}` : ""}<br />
               Wind {fmt(month.meanDailyMaxWindKmh, 0, " km/h")} {month.prevailingWind}, gusts {fmt(month.meanDailyMaxGustKmh, 0, " km/h")} · solar {fmt(month.solarMjM2Day, 1, " MJ/m²/day")} · sun {fmt(month.sunshineHoursDay, 1, " h/day")}
@@ -478,7 +478,7 @@ function Implications({ data, division }: { data: WeatherData; division?: string
       <div className="mt-3 grid gap-2 lg:grid-cols-2">
         {shown.map((item) => (
           <article key={`${item.area}-${item.title}`} className={`rounded-md border px-3.5 py-3 ${severityClass(item.severity)}`}>
-            <p className="font-mono text-[9px] font-bold uppercase tracking-[0.16em] opacity-75">{item.area} · {item.division} · {item.severity}</p>
+            <p className="text-xs font-semibold opacity-75">{item.area} · {item.division} · {item.severity}</p>
             <p className="mt-1 font-bold">{item.title}</p>
             <p className="mt-1 text-sm leading-relaxed opacity-90">{item.detail}</p>
           </article>
@@ -529,7 +529,7 @@ function ObservationForm({ projectId }: { projectId: number }) {
   );
   return (
     <form
-      className="mt-4 rounded-md border border-[var(--border)] bg-white/[0.02] p-3.5"
+      className="mt-4 rounded-md border border-[var(--border)] bg-[var(--surface-3)] p-3.5"
       onSubmit={(e) => {
         e.preventDefault();
         if (!observedAt) { setError("Record when the weather was observed."); return; }
@@ -539,7 +539,7 @@ function ObservationForm({ projectId }: { projectId: number }) {
       }}
     >
       <p className="font-bold">Record observed site weather</p>
-      <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">Team observations stay separate from forecast/model data. Record only what was measured or directly observed, with its source.</p>
+      <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">Team observations stay separate from forecast/model data. Record only what was measured or directly observed, with its source.</p>
       <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label className="block">
           <span className={labelCls}>Observed at</span>
@@ -582,12 +582,12 @@ function Observations({ data, projectId }: { data: WeatherData; projectId: numbe
     <div className="mt-6">
       <h4 className="font-bold tracking-tight">Recorded site observations</h4>
       {data.observations.length ? (
-        <ul className="mt-3 divide-y divide-white/10 rounded-md border border-[var(--border)]">
+        <ul className="mt-3 divide-y divide-[var(--border)] rounded-md border border-[var(--border)]">
           {data.observations.map((o) => (
             <li key={o.id} className="flex flex-wrap items-start gap-3 px-3.5 py-3">
               <div className="min-w-0 flex-1">
                 <p className="font-bold">{localTime(o.observedAt)} · {o.conditions || "Conditions not described"}</p>
-                <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+                <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
                   {[
                     o.temperatureC != null ? `${o.temperatureC}°C` : "",
                     o.humidityPct != null ? `humidity ${o.humidityPct}%` : "",
@@ -643,7 +643,7 @@ export function WeatherPanel({ projectId }: { projectId: number }) {
       <ClimatePanel data={data} />
       <Implications data={data} />
       <div className="mt-6 grid gap-3 lg:grid-cols-2">
-        <section className="rounded-md border border-[var(--border)] bg-white/[0.02] px-3.5 py-3">
+        <section className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3.5 py-3">
           <h4 className="font-bold">Recorded in Site</h4>
           <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
             Climate: {data.recorded.climate || "not recorded"}<br />
@@ -653,7 +653,7 @@ export function WeatherPanel({ projectId }: { projectId: number }) {
             Source: {data.recorded.sourceName || "not recorded"}{data.recorded.sourceDate ? ` · ${data.recorded.sourceDate}` : ""} · confidence {data.recorded.confidence}
           </p>
         </section>
-        <section className="rounded-md border border-amber-400/35 bg-amber-500/[0.05] px-3.5 py-3">
+        <section className="rounded-md border border-[color-mix(in_srgb,var(--amber)_35%,transparent)] bg-[color-mix(in_srgb,var(--amber)_5%,transparent)] px-3.5 py-3">
           <h4 className="font-bold">Not yet known — do not assume</h4>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-relaxed text-[var(--dim)]">
             {data.unknowns.map((unknown) => <li key={unknown}>{unknown}</li>)}
@@ -706,8 +706,8 @@ export function WeatherStrip({
       {data.daily.length > 0 && (
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
           {data.daily.map((day) => (
-            <div key={day.date} className={`rounded-md border px-2.5 py-2 ${day.workability === "poor" ? "border-red-400/40 bg-red-500/[0.06]" : day.workability === "watch" ? "border-amber-400/40 bg-amber-500/[0.06]" : "border-emerald-400/30 bg-emerald-500/[0.05]"}`}>
-              <p className="font-mono text-[9px] font-bold uppercase tracking-wide text-slate-400">{new Date(`${day.date}T00:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })}</p>
+            <div key={day.date} className={`rounded-md border px-2.5 py-2 ${day.workability === "poor" ? "border-[color-mix(in_srgb,var(--danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--danger)_6%,transparent)]" : day.workability === "watch" ? "border-[color-mix(in_srgb,var(--amber)_40%,transparent)] bg-[color-mix(in_srgb,var(--amber)_6%,transparent)]" : "border-[color-mix(in_srgb,var(--success)_30%,transparent)] bg-[color-mix(in_srgb,var(--success)_5%,transparent)]"}`}>
+              <p className="text-xs font-semibold text-[var(--dim)]">{new Date(`${day.date}T00:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })}</p>
               <p className="mt-1 text-sm font-extrabold">{fmt(day.tempMin, 0, "°")}–{fmt(day.tempMax, 0, "°C")}</p>
               <p className="text-[11px] leading-snug text-[var(--dim)]">Rain {fmt(day.precipitationMm, 1, " mm")} · gust {fmt(day.gustMaxKmh, 0, " km/h")}<br />{day.workability}</p>
             </div>
@@ -716,7 +716,7 @@ export function WeatherStrip({
       )}
       {data.climate && (
         <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
-          Typical climate {data.climate.period}: <strong className="text-slate-100">{data.climate.climateZone.code} — {data.climate.climateZone.name}</strong>;
+          Typical climate {data.climate.period}: <strong className="text-[var(--text)]">{data.climate.climateZone.code} — {data.climate.climateZone.name}</strong>;
           annual precipitation {fmt(data.climate.annual.precipitationMm, 0, " mm")}, wettest {data.climate.annual.wettestMonth},
           driest {data.climate.annual.driestMonth}, hottest {data.climate.annual.hottestMonth}, coldest {data.climate.annual.coldestMonth}.
         </p>
@@ -724,9 +724,9 @@ export function WeatherStrip({
       <div className="mt-3 grid gap-2 lg:grid-cols-3">
         {shown.map((item) => (
           <article key={`${item.area}-${item.title}`} className={`rounded-md border px-3 py-2.5 ${severityClass(item.severity)}`}>
-            <p className="font-mono text-[9px] font-bold uppercase tracking-[0.14em] opacity-75">{item.area} · {item.severity}</p>
+            <p className="text-xs font-semibold opacity-75">{item.area} · {item.severity}</p>
             <p className="mt-1 text-sm font-bold">{item.title}</p>
-            <p className="mt-1 text-xs leading-relaxed opacity-90">{item.detail}</p>
+            <p className="mt-1 text-[13px] leading-relaxed opacity-90">{item.detail}</p>
           </article>
         ))}
       </div>

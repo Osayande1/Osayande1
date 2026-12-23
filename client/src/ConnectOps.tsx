@@ -62,9 +62,9 @@ function Quotations({ data, o, refresh, goTab }: {
         {["1 Select material / BOQ line", "2 Find suppliers", "3 Request quotations",
           "4 Compare", "5 Award", "6 Procurement order (PO)", "7 Track delivery"].map((step, i) => (
           <li key={step} className="flex items-center gap-1.5">
-            <span className={`rounded-full px-2.5 py-1 font-mono text-[10px] font-bold ${
+            <span className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-bold ${
               (i === 0 && o.rfqs.length) || (i <= 3 && o.quotes.length) || (i <= 5 && o.rfqs.some((r) => r.status === "awarded"))
-                ? "bg-[#2fb6d9]/20 text-[#0b5a73] dark:text-[#7fd4ec]"
+                ? "bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] text-[var(--accent-soft)]"
                 : "border border-[var(--border)] text-[var(--dim)]"}`}>{step}</span>
             {i < 6 && <span aria-hidden className="text-[var(--dim)]">→</span>}
           </li>
@@ -195,7 +195,7 @@ function RfqCard({ r, data, o, refresh, goTab, open, onToggle }: {
     <li className="rounded-xl border border-[var(--border)]">
       <div className="flex flex-wrap items-center gap-3 px-4 py-3">
         <button type="button" onClick={onToggle} aria-expanded={open} className="min-w-0 flex-1 text-left">
-          <span className="font-mono text-[11px] text-[#8a6a35] dark:text-[#dcb87a]">
+          <span className="font-mono text-[11px] text-[var(--bronze)]">
             {r.reference} · {r.quantity.toLocaleString()} {r.unit.toUpperCase()}
             {r.neededBy ? ` · NEEDED ${fmtDate(r.neededBy).toUpperCase()}` : ""}
             {line ? ` · BOQ RATE ${money(p.currency, line.rate)}` : ""}
@@ -229,50 +229,66 @@ function RfqCard({ r, data, o, refresh, goTab, open, onToggle }: {
           </div>
 
           {quotes.length > 0 && (
-            <ul className="mt-4 space-y-2">
+            <div className="mt-4 overflow-x-auto rounded-md border border-[var(--border)]">
+              <table className="w-full min-w-[640px] border-collapse text-sm" aria-label={`Quotation comparison for ${r.item}`}>
+                <thead>
+                  <tr className="border-b border-[var(--border)] bg-[var(--surface-2)] text-left">
+                    <th className="px-3 py-2">Supplier</th>
+                    <th className="px-3 py-2 text-right">Unit price</th>
+                    <th className="px-3 py-2 text-right">Total</th>
+                    <th className="px-3 py-2 text-right">Delivery</th>
+                    <th className="px-3 py-2">Valid to</th>
+                    <th className="px-3 py-2 text-right">Against BOQ</th>
+                    <th className="px-3 py-2">Decision</th>
+                  </tr>
+                </thead>
+                <tbody>
               {quotes.map((q) => {
                 const expired = q.validUntil && q.validUntil < data.today && q.status === "received";
                 return (
-                  <li key={q.id} className={`flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3 ${
-                    q.status === "awarded" ? "border-emerald-500/60 bg-emerald-500/[0.06]" : "border-[var(--border)]"
-                  }`}>
-                    <div className="min-w-[180px] flex-1">
-                      <p className="font-bold tracking-tight">
-                        {q.supplier}{" "}
-                        {q.unitPrice === lowest && q.status !== "declined" && <span className={pill("ok")}>LOWEST</span>}{" "}
-                        {expired && <span className={pill("bad")}>PRICE EXPIRED</span>}
-                      </p>
-                      <p className="text-sm text-[var(--dim)]">
-                        {money(p.currency, q.unitPrice)} per {r.unit} · {money(p.currency, q.unitPrice * r.quantity)} total
-                        {q.deliveryDays != null ? ` · ${q.deliveryDays} days delivery` : ""}
-                        {q.validUntil ? ` · valid to ${fmtDate(q.validUntil)}` : ""}
-                        {line && line.rate ? ` · ${q.unitPrice <= line.rate ? "saves" : "adds"} ${money(p.currency, Math.abs(q.unitPrice - line.rate) * r.quantity)} against the BOQ` : ""}
-                      </p>
-                      {q.notes && <p className="mt-0.5 text-sm text-[var(--dim)]">{q.notes}</p>}
-                    </div>
-                    {r.status !== "awarded" && r.status !== "cancelled" ? (
-                      <button type="button" disabled={award.isPending} onClick={() => award.mutate(q.id)} className={primaryBtn}>
-                        Award to {q.supplier.split(" ")[0]}
-                      </button>
-                    ) : <span className={pill(q.status === "awarded" ? "ok" : "dim")}>{q.status.toUpperCase()}</span>}
-                    <DeleteBtn label={`Delete quote from ${q.supplier}`} onClick={() => remove.mutate({ table: "quotes", id: q.id })} />
-                  </li>
+                  <tr key={q.id} className={`border-b border-[var(--border)] align-top ${
+                    q.status === "awarded" ? "bg-[color-mix(in_srgb,var(--success)_6%,transparent)]" : ""}`}>
+                    <td className="px-3 py-2.5">
+                      <span className="font-bold">{q.supplier}</span>{" "}
+                      {q.unitPrice === lowest && q.status !== "declined" && <span className={pill("ok")}>Lowest</span>}{" "}
+                      {expired && <span className={pill("bad")}>Price expired</span>}
+                      {q.notes && <span className="mt-0.5 block text-xs text-[var(--dim)]">{q.notes}</span>}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums">{money(p.currency, q.unitPrice)} / {r.unit}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono font-bold tabular-nums">{money(p.currency, q.unitPrice * r.quantity)}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums">{q.deliveryDays != null ? `${q.deliveryDays} days` : "—"}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5">{q.validUntil ? fmtDate(q.validUntil) : "Not stated"}</td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-right font-mono tabular-nums">
+                      {line && line.rate ? `${q.unitPrice <= line.rate ? "saves" : "adds"} ${money(p.currency, Math.abs(q.unitPrice - line.rate) * r.quantity)}` : "—"}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <span className="flex flex-wrap items-center gap-1.5">
+                      {r.status !== "awarded" && r.status !== "cancelled" ? (
+                        <button type="button" disabled={award.isPending} onClick={() => award.mutate(q.id)}
+                          className="min-h-9 whitespace-nowrap rounded-md bg-[var(--accent)] px-3 text-xs font-bold text-[var(--on-accent)] disabled:opacity-50">
+                          Award to {q.supplier.split(" ")[0]}
+                        </button>
+                      ) : <span className={pill(q.status === "awarded" ? "ok" : "dim")}>{q.status.toUpperCase()}</span>}
+                      <DeleteBtn label={`Delete quote from ${q.supplier}`} onClick={() => remove.mutate({ table: "quotes", id: q.id })} />
+                      </span>
+                    </td>
+                  </tr>
                 );
               })}
-            </ul>
+                </tbody>
+              </table>
+            </div>
           )}
           {line && r.status !== "awarded" && quotes.length > 0 && (
             <label className="mt-3 flex items-center gap-2.5 text-sm">
-              <input type="checkbox" checked={updateRate} onChange={(e) => setUpdateRate(e.target.checked)} className="h-5 w-5 accent-[#c19a5b]" />
+              <input type="checkbox" checked={updateRate} onChange={(e) => setUpdateRate(e.target.checked)} className="h-5 w-5 accent-[var(--bronze)]" />
               On award, propose replacing the BOQ estimate ({money(p.currency, line.rate)}) with the real price — a named person approves it in Build before the budget moves
             </label>
           )}
           <ErrorLine error={error} />
-          {awardNote && <p className="mt-2 text-sm font-medium text-emerald-700 dark:text-emerald-300" role="status">{awardNote}</p>}
+          {awardNote && <p className="mt-2 text-sm font-medium text-[var(--success)]" role="status">{awardNote}</p>}
           {r.status === "awarded" && (
-            <button type="button" onClick={() => goTab("build")} className="mt-3 font-mono text-xs font-bold text-[var(--accent)]">
-              SEE THE ORDER IN BUILD →
-            </button>
+            <button type="button" onClick={() => goTab("build")} className="mt-3 font-mono text-xs font-bold text-[var(--accent)]">See the order in build →</button>
           )}
           {r.status !== "awarded" && r.status !== "cancelled" && <QuoteForm r={r} o={o} refresh={refresh} />}
         </div>
@@ -347,11 +363,16 @@ function Invitations({ data, o, refresh }: { data: Detail; o: Ops; refresh: () =
   const [role, setRole] = useState(TEAM_ROLES[0] ?? "Architect");
   const [division, setDivision] = useState("studio");
   const [collaboratorType, setCollaboratorType] = useState<"internal" | "external">("external");
+  const [accessLevel, setAccessLevel] = useState<"viewer" | "contributor" | "approver" | "admin">("contributor");
   const [permissions, setPermissions] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [codes, setCodes] = useState<Record<number, string>>({});
   const save = useMutation({
     mutationFn: (v: Parameters<typeof api.saveInvitation>[0]) => api.saveInvitation(v),
+    onSuccess: (r) => {
+      if (r.inviteCode) setCodes((c) => ({ ...c, [r.id]: r.inviteCode! }));
+    },
     onError: (e) => setError(errMsg(e, "Couldn't save the invitation.")),
     onSettled: refresh,
   });
@@ -361,12 +382,12 @@ function Invitations({ data, o, refresh }: { data: Detail; o: Ops; refresh: () =
   });
   return (
     <Panel title="Project invitations"
-      sub="Internal company teamwork uses paid seats for employees and permanent members. External project collaboration is free and limited to this project: a client may view drawings and approve a design; a supplier may view a quotation request and submit a quotation. External collaborators never automatically receive the whole company workspace. Delivery note: ARCHSPHERE has no in-app email yet — invitations are sent through your own mail app (the Email button opens it with the invitation written), and you mark replies here.">
+      sub="Internal company teamwork uses paid seats for employees and permanent members — internal invitations are refused beyond your paid seats. External project collaboration is free and limited to this project only: a client may view drawings and approve a design; a supplier may view a quotation request and submit a quotation. Marking an invitation sent generates a single-use code (shown once, expires in 14 days): the invitee signs up or signs in with the invited email and enters the code on their dashboard to claim this project at the access level you choose — viewer (read-only), contributor (work on the record), approver (comment and decide), or admin (run the project, short of billing and deletion). Registering the email alone never opens the project. They never receive your other projects or workspace. Delivery note: ARCHSPHERE has no in-app email yet — generate the code, then the Email button opens your mail app with the invitation and code written.">
       <form className="mt-4 grid gap-3 sm:grid-cols-3"
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
           if (!name.trim()) { setError("Who are you inviting?"); return; }
-          save.mutate({ projectId: p.id, name: name.trim(), email, organisation: org, role, division, message, status: "draft", collaboratorType, permissions },
+          save.mutate({ projectId: p.id, name: name.trim(), email, organisation: org, role, division, message, status: "draft", collaboratorType, permissions, accessLevel },
             { onSuccess: () => { setName(""); setEmail(""); setOrg(""); setMessage(""); setPermissions(""); setError(""); } });
         }}>
         <Field label="Name"><input value={name} {...FIELDS.saveInvitation.name} onChange={(e) => setName(e.target.value)} className={inputCls} /></Field>
@@ -387,6 +408,15 @@ function Invitations({ data, o, refresh }: { data: Detail; o: Ops; refresh: () =
             onChange={(e) => setCollaboratorType(e.target.value as typeof collaboratorType)} className={selectCls}>
             <option value="external">External — free, project-scoped</option>
             <option value="internal">Internal — paid seat</option>
+          </select>
+        </Field>
+        <Field label="Access level (enforced on the server)">
+          <select aria-label="Access level" value={accessLevel}
+            onChange={(e) => setAccessLevel(e.target.value as typeof accessLevel)} className={selectCls}>
+            <option value="viewer">Viewer — read-only</option>
+            <option value="contributor">Contributor — work on the record</option>
+            <option value="approver">Approver — comment and decide</option>
+            <option value="admin">Admin — run the project</option>
           </select>
         </Field>
         <Field label="Permissions">
@@ -410,8 +440,8 @@ function Invitations({ data, o, refresh }: { data: Detail; o: Ops; refresh: () =
               `Hello ${i.name.split(" ")[0]},`, ``,
               `I'd like to bring you onto ${p.name}${p.location ? ` in ${p.location}` : ""} as ${i.role}.`,
               i.message, ``,
-              `The project record lives in ARCHSPHERE — site, model, engineering, costs and programme in one place. Your access is ${i.collaboratorType === "internal" ? "as an internal team member" : "limited to this project"}${i.permissions ? `, with permissions: ${i.permissions}` : ""}.`,
-              ``, `Please reply to confirm, and tell me what you need from me first.`,
+              `The project record lives in ARCHSPHERE — site, model, engineering, costs and programme in one place. Your access is ${i.collaboratorType === "internal" ? "as an internal team member" : "limited to this project only"} at ${i.accessLevel} level${i.permissions ? `, with permissions: ${i.permissions}` : ""}.`,
+              ``, `To open it, sign up (or sign in) in ARCHSPHERE with this email address — ${i.email} — then enter this invitation code on your dashboard (Have an invitation code?): ${codes[i.id] ?? "(ask me to generate a fresh code)"}. The code is single-use and expires in 14 days. Please reply to confirm, and tell me what you need from me first.`,
             ].filter((x) => x !== undefined).join("\n");
             return (
               <li key={i.id} className="rounded-xl border border-[var(--border)] px-4 py-3">
@@ -419,7 +449,11 @@ function Invitations({ data, o, refresh }: { data: Detail; o: Ops; refresh: () =
                   <div className="min-w-[180px] flex-1">
                     <p className="font-bold tracking-tight">{i.name}{i.organisation ? <span className="font-normal text-[var(--dim)]"> · {i.organisation}</span> : null}</p>
                     <p className="text-sm text-[var(--dim)]">
-                      {i.role} · {i.collaboratorType === "internal" ? "Internal · paid seat" : "External · free, project-scoped"}
+                      {i.role} · {i.collaboratorType === "internal" ? "Internal · paid seat" : "External · free, project-scoped"} · access {i.accessLevel}
+                      {i.accessStatus === "active" ? " · account linked — they can sign in and open this project"
+                        : i.accessStatus === "pending" ? " · access pending — opens when they enter the invitation code sent to this email"
+                        : i.accessStatus === "revoked" ? " · access revoked"
+                        : " · no access granted yet (draft)"}
                       {i.permissions ? ` · ${i.permissions}` : ""}
                       {" · "}{DIVISIONS.find((d) => d.id === i.division)?.name ?? i.division}
                       {i.email ? ` · ${i.email}` : " · no email recorded"}
@@ -432,7 +466,20 @@ function Invitations({ data, o, refresh }: { data: Detail; o: Ops; refresh: () =
                   </span>
                   <DeleteBtn label={`Delete invitation for ${i.name}`} onClick={() => remove.mutate(i.id)} />
                 </div>
+                {codes[i.id] && (
+                  <p className="mt-2 rounded-md border border-[color-mix(in_srgb,var(--bronze)_55%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_10%,transparent)] px-3 py-2 text-sm" role="status">
+                    Invitation code for {i.name}: <span className="font-mono font-bold">{codes[i.id]}</span>
+                    {" "}— send it to {i.email} (the Email button includes it). Shown once; generating a new code replaces it.
+                  </p>
+                )}
                 <div className="mt-3 flex flex-wrap gap-2">
+                  {i.email && i.status !== "revoked" && i.status !== "declined" && i.accessStatus !== "active" && (
+                    <button type="button" disabled={save.isPending}
+                      onClick={() => save.mutate({ ...i, status: "sent" })}
+                      className="min-h-10 rounded-full border border-[color-mix(in_srgb,var(--bronze)_60%,transparent)] px-3.5 text-xs font-bold text-[var(--bronze-bright)]">
+                      {codes[i.id] ? "Generate a new code" : "Mark sent & generate code"}
+                    </button>
+                  )}
                   {i.email && i.status !== "accepted" && (
                     <a className={`${ghostBtn} inline-flex items-center`}
                       href={`mailto:${i.email}?subject=${encodeURIComponent(`${p.name} — invitation to join the project team`)}&body=${encodeURIComponent(body)}`}
@@ -529,8 +576,8 @@ function Discussions({ data, o, refresh }: { data: Detail; o: Ops; refresh: () =
                   <div className="border-t border-[var(--border)] px-4 py-4">
                     <ol className="space-y-3">
                       {msgs.map((m) => (
-                        <li key={m.id} className={`max-w-[92%] rounded-xl px-4 py-3 ${m.author === "Workspace owner" ? "ml-auto bg-[#c19a5b]/15" : "bg-[var(--bg)]"}`}>
-                          <p className="font-mono text-[10px] font-bold tracking-wide text-[var(--dim)]">
+                        <li key={m.id} className={`max-w-[92%] rounded-xl px-4 py-3 ${m.author === "Workspace owner" ? "ml-auto bg-[color-mix(in_srgb,var(--bronze)_15%,transparent)]" : "bg-[var(--bg)]"}`}>
+                          <p className="font-mono text-[11px] font-bold tracking-wide text-[var(--dim)]">
                             {m.author.toUpperCase()} · {new Date(m.createdAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
                           </p>
                           <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed">{m.body}</p>

@@ -54,7 +54,7 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
 
   if (billing.isPending) return <p className="mx-auto max-w-6xl px-4 py-10 text-[var(--dim)]" role="status">Reading your billing centre…</p>;
   if (billing.isError || !billing.data)
-    return <p role="alert" className="mx-auto max-w-6xl px-4 py-10 text-red-300">Billing couldn't be loaded. Reload to try again.</p>;
+    return <p role="alert" className="mx-auto max-w-6xl px-4 py-10 text-[var(--danger-soft)]">Billing couldn't be loaded. Reload to try again.</p>;
   const b = billing.data;
   const activeSub = b.subscriptions.find((s) => s.status === "active" && s.category === category);
   const pendingSub = b.subscriptions.find((s) => s.status === "pending_payment");
@@ -62,24 +62,31 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
   return (
     <main className="mx-auto max-w-6xl space-y-3 px-3 pb-8 pt-3 sm:px-4">
       <div className="app-ribbon px-4 py-4">
-        <p className="font-mono text-[9px] font-bold tracking-[0.22em] text-[#7fd4ec]">BILLING & SUBSCRIPTION MANAGEMENT CENTRE</p>
-        <h1 className="mt-0.5 text-xl font-bold tracking-tight sm:text-2xl">
+        <p className="text-xs font-semibold text-[var(--accent-soft)]">Billing & subscription management centre</p>
+        <h1 className="mt-0.5 page-title">
           {b.isFounder ? "Founder — full access to everything" : `You're on ${b.planName}`}
         </h1>
-        <p className="mt-1 max-w-3xl text-sm leading-relaxed text-slate-400">
-          Six revenue streams, one transparent centre: individual, company and supplier subscriptions,
-          marketplace commissions, AI/resource credits and enterprise services. Proposed launch prices
-          in Nigerian naira; annual billing saves 15%. The exact amount is always shown before payment.
-          Paid plans issue an invoice first; pay it by Paystack (primary for NGN) or Flutterwave
-          checkout once connected, and the plan activates only after the provider verifies payment —
-          ARCHSPHERE never pretends a card was charged.
+        <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
+          Proposed launch prices in Nigerian naira; annual billing saves 15%. The exact amount
+          is always shown before payment, and paid plans issue an invoice first — a plan
+          activates only after the provider verifies payment. ARCHSPHERE never pretends a
+          card was charged.
         </p>
+        <details className="explain">
+          <summary>How billing works</summary>
+          <p className="max-w-3xl pb-1 text-sm leading-relaxed text-[var(--dim)]">
+            Six revenue streams, one transparent centre: individual, company and supplier
+            subscriptions, marketplace commissions, AI/resource credits and enterprise
+            services. Pay an invoice by Paystack (primary for NGN) or Flutterwave checkout
+            once connected.
+          </p>
+        </details>
       </div>
 
-      {message && <p role="status" className="rounded-md border border-emerald-400/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">{message}</p>}
+      {message && <p role="status" className="rounded-md border border-[color-mix(in_srgb,var(--success)_40%,transparent)] bg-[color-mix(in_srgb,var(--success)_10%,transparent)] px-4 py-3 text-sm text-[var(--success)]">{message}</p>}
       <ErrorLine error={error} />
       {pendingSub && (
-        <p role="status" className="rounded-md border border-[#c19a5b]/60 bg-[#c19a5b]/10 px-4 py-3 text-sm text-[#f7e3c0]">
+        <p role="status" className="rounded-md border border-[color-mix(in_srgb,var(--bronze)_60%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_10%,transparent)] px-4 py-3 text-sm text-[var(--bronze-bright)]">
           {planByKey(pendingSub.planKey).name} is waiting on payment confirmation — invoice below for{" "}
           {ngn(pendingSub.amount)}. Your current access continues meanwhile.
         </p>
@@ -100,14 +107,14 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
         <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="Plan category">
           {([["individual", "Individual"], ["company", "Company & teams"], ["supplier", "Supplier listings"]] as const).map(([k, label]) => (
             <button key={k} type="button" aria-pressed={category === k} onClick={() => setCategory(k)}
-              className={`min-h-11 rounded-md px-4 text-sm font-bold ${category === k ? "bg-[#2fb6d9] text-[#03202b]" : "border border-white/15 text-slate-200"}`}>
+              className={`min-h-11 rounded-md px-4 text-sm font-bold ${category === k ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--text)]"}`}>
               {label}
             </button>
           ))}
-          <div className="ml-auto flex overflow-hidden rounded-md border border-white/15" role="group" aria-label="Billing cycle">
+          <div className="ml-auto flex overflow-hidden rounded-md border border-[var(--border)]" role="group" aria-label="Billing cycle">
             {(["monthly", "annual"] as const).map((c) => (
               <button key={c} type="button" aria-pressed={cycle === c} onClick={() => setCycle(c)}
-                className={`min-h-11 px-4 text-sm font-bold ${cycle === c ? "bg-[#c19a5b] text-[#221806]" : "text-slate-200"}`}>
+                className={`min-h-11 px-4 text-sm font-bold ${cycle === c ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "text-[var(--text)]"}`}>
                 {c === "monthly" ? "Monthly" : "Annual −15%"}
               </button>
             ))}
@@ -123,7 +130,7 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
                 ))}
               </select>
             </Field>
-            <p className="mt-1 text-xs text-slate-400">Featured placements are always labelled. Paid promotion never misrepresents quality, reliability or search relevance.</p>
+            <p className="mt-1 text-xs text-[var(--dim)]">Featured placements are always labelled. Paid promotion never misrepresents quality, reliability or search relevance.</p>
           </div>
         )}
         <div className="mt-4 grid gap-3 md:grid-cols-3">
@@ -133,23 +140,23 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
             const isCurrent = !b.isFounder && b.subscriptions.some(
               (s) => s.planKey === plan.key && s.status === "active");
             return (
-              <article key={plan.key} className={`flex flex-col rounded-lg border p-4 ${isCurrent ? "border-[#c19a5b] bg-[#c19a5b]/[0.07]" : "border-white/12 bg-white/[0.025]"}`}>
-                <p className="font-mono text-[9px] font-bold tracking-[0.18em] text-[#dcb87a]">
+              <article key={plan.key} className={`flex flex-col rounded-lg border p-4 ${isCurrent ? "border-[var(--bronze)] bg-[var(--bronze)]/[0.07]" : "border-[var(--border)] bg-[var(--surface-3)]"}`}>
+                <p className="text-xs font-semibold text-[var(--bronze-bright)]">
                   {plan.category.toUpperCase()}{isCurrent ? " · CURRENT PLAN" : ""}
                 </p>
                 <h3 className="mt-1 text-lg font-bold tracking-tight">{plan.name}</h3>
-                <p className="text-xs leading-snug text-slate-400">{plan.audience}</p>
+                <p className="text-xs leading-snug text-[var(--dim)]">{plan.audience}</p>
                 {plan.monthlyPrice == null ? (
                   <p className="mt-3 text-2xl font-extrabold tracking-tight">Custom quotation</p>
                 ) : (
                   <>
                     <p className="mt-3 text-2xl font-extrabold tracking-tight">
                       {amount === 0 ? "Free" : ngn(amount)}
-                      <span className="text-sm font-semibold text-slate-400">
+                      <span className="text-sm font-semibold text-[var(--dim)]">
                         {amount === 0 ? "" : cycle === "annual" ? " / year" : " / month"}
                       </span>
                     </p>
-                    <p className="font-mono text-[10px] leading-relaxed text-slate-400">
+                    <p className="font-mono text-[11px] leading-relaxed text-[var(--dim)]">
                       {plan.perSeat
                         ? `${ngn(plan.monthlyPrice)} per paid seat/month · minimum ${plan.minSeats} seats · minimum ${ngn(plan.monthlyPrice * plan.minSeats)}/month`
                         : plan.monthlyPrice === 0 ? "₦0 — genuine value, not a teaser"
@@ -168,7 +175,7 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
                         onChange={(e) => setSeats({ ...seats, [plan.key]: Math.max(plan.minSeats, Number(e.target.value) || plan.minSeats) })}
                         className={inputCls} />
                     </Field>
-                    <p className="mt-1 font-mono text-[10px] text-slate-400">
+                    <p className="mt-1 font-mono text-[11px] text-[var(--dim)]">
                       {seatCount} seats = {ngn(planAmount(plan, "monthly", seatCount))}/month
                       {cycle === "annual" ? ` · ${ngn(amount)}/year after 15% discount` : ""}
                     </p>
@@ -176,8 +183,8 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
                 )}
                 <ul className="mt-3 flex-1 space-y-1.5">
                   {plan.features.map((f) => (
-                    <li key={f} className="flex gap-2 text-[13px] leading-snug text-slate-300">
-                      <span className="text-[#2fb6d9]" aria-hidden>✓</span>{f}
+                    <li key={f} className="flex gap-2 text-[13px] leading-snug text-[var(--dim)]">
+                      <span className="text-[var(--accent)]" aria-hidden>✓</span>{f}
                     </li>
                   ))}
                 </ul>
@@ -186,14 +193,14 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
                 ) : (
                   <button type="button" disabled={choose.isPending || isCurrent}
                     onClick={() => choose.mutate(plan)}
-                    className={`mt-4 min-h-11 rounded-md px-4 text-sm font-bold disabled:opacity-50 ${isCurrent ? "border border-[#c19a5b] text-[#dcb87a]" : "bg-[#c19a5b] text-[#221806] hover:bg-[#dcb87a]"}`}>
+                    className={`mt-4 min-h-11 rounded-md px-4 text-sm font-bold disabled:opacity-50 ${isCurrent ? "border border-[var(--bronze)] text-[var(--bronze-bright)]" : "bg-[var(--bronze)] text-[var(--on-bronze)] hover:bg-[var(--bronze-bright)]"}`}>
                     {isCurrent ? "Current plan"
                       : amount === 0 ? `Switch to ${plan.name} — free`
                       : `Choose ${plan.name} — ${ngn(amount)}${cycle === "annual" ? "/year" : "/month"}`}
                   </button>
                 )}
                 {plan.monthlyPrice != null && plan.monthlyPrice > 0 && (
-                  <p className="mt-1.5 text-center text-[11px] text-slate-500">
+                  <p className="mt-1.5 text-center text-[11px] text-[var(--dim)]">
                     Invoice first, then Paystack/Flutterwave checkout. Plan activates after provider verification. No surprise charges.
                   </p>
                 )}
@@ -201,7 +208,7 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
             );
           })}
         </div>
-        <p className="mt-3 text-xs leading-relaxed text-slate-500">
+        <p className="mt-3 text-[13px] leading-relaxed text-[var(--dim)]">
           Prices are proposed launch prices, to be validated against operating costs, customer demand and
           actual capabilities at launch. The 15% annual discount applies to eligible annual subscriptions
           paid upfront; AI/rendering credits, marketplace commissions and separately billed services are not
@@ -220,15 +227,15 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
           ) : (
             <ul className="mt-3 space-y-2">
               {b.subscriptions.map((s) => (
-                <li key={s.id} className="rounded-md border border-white/10 bg-white/[0.025] px-3.5 py-3">
+                <li key={s.id} className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3.5 py-3">
                   <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                     <span className="font-bold">{planByKey(s.planKey).name}</span>
-                    <span className="font-mono text-[10px] font-bold tracking-wide text-[#7fd4ec]">
+                    <span className="font-mono text-[11px] font-bold tracking-wide text-[var(--accent-soft)]">
                       {s.status.replace("_", " ").toUpperCase()}{s.cancelAtPeriodEnd ? " · CANCELS AT PERIOD END" : ""}
                     </span>
                     <span className="ml-auto font-mono text-sm">{ngn(s.amount)} / {s.billingCycle === "annual" ? "year" : "month"}</span>
                   </div>
-                  <p className="mt-0.5 text-xs text-slate-400">
+                  <p className="mt-0.5 text-xs text-[var(--dim)]">
                     {s.organisation} · {s.seats} seat{s.seats === 1 ? "" : "s"} · started {fmtDate(s.startDate)} · renews {fmtDate(s.renewalDate)}
                     {s.autoRenew && !s.cancelAtPeriodEnd ? " · auto-renews" : ""}
                   </p>
@@ -247,8 +254,10 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
                         <>
                           <button type="button" className={ghostBtn}
                             onClick={() => manage.mutate({ subscriptionId: s.id, action: "set_seats", seats: s.seats + 1 })}>Add a seat</button>
-                          <button type="button" className={ghostBtn} disabled={s.seats <= planByKey(s.planKey).minSeats}
+                          {s.seats > planByKey(s.planKey).minSeats && (
+                          <button type="button" className={ghostBtn}
                             onClick={() => manage.mutate({ subscriptionId: s.id, action: "set_seats", seats: s.seats - 1 })}>Remove a seat</button>
+                          )}
                         </>
                       )}
                     </div>
@@ -259,23 +268,25 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
           )}
         </Panel>
 
-        <Panel title="Invoices & receipts" sub="Downloadable PDFs with lines, dates and status. Paid invoices carry a receipt number and payment method.">
+        <Panel title="Invoices & receipts — controlled documents" sub="Each invoice is a controlled document: stable document number, version, review status and an append-only audit history. The PDF is a rendering of that record, not the record itself. Paid invoices carry a receipt number and payment method.">
           {b.invoices.length === 0 ? (
             <Empty title="No invoices yet">Choosing a paid plan issues the first one — amount shown before payment, always.</Empty>
           ) : (
             <ul className="mt-3 space-y-2">
               {b.invoices.map((inv) => (
-                <li key={inv.id} className="flex flex-wrap items-center gap-3 rounded-md border border-white/10 bg-white/[0.025] px-3.5 py-3">
+                <li key={inv.id} className="flex flex-wrap items-center gap-3 rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3.5 py-3">
                   <div className="min-w-0 flex-1">
-                    <p className="font-bold">{inv.number} · {ngn(inv.amount)}</p>
-                    <p className="text-xs text-slate-400">
+                    <p className="font-bold">{inv.docNumber || inv.number} · {ngn(inv.amount)}</p>
+                    <p className="text-xs text-[var(--dim)]">
+                      Controlled document v{inv.version} · review status {inv.reviewStatus} ·{" "}
                       {inv.organisation} · issued {fmtDate(inv.issuedDate)} · due {fmtDate(inv.dueDate)} ·{" "}
-                      <span className={inv.status === "paid" ? "font-bold text-emerald-300" : "font-bold text-[#dcb87a]"}>
+                      <span className={inv.status === "paid" ? "font-bold text-[var(--success)]" : "font-bold text-[var(--bronze-bright)]"}>
                         {inv.status.toUpperCase()}
                       </span>
                       {inv.receiptNumber ? ` · receipt ${inv.receiptNumber}` : ""}
                       {inv.paymentMethod ? ` · ${inv.paymentMethod}` : ""}
                     </p>
+                    <InvoiceAudit inv={inv} />
                   </div>
                   <button type="button" className={ghostBtn} onClick={() => downloadInvoice(inv)}>
                     Download {inv.status === "paid" ? "receipt" : "invoice"} PDF
@@ -298,36 +309,24 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
       <Organisation b={b} refresh={refresh} />
 
       <div className="grid gap-3 xl:grid-cols-2">
-        <Panel title="Regional pricing & currencies" sub="ARCHSPHERE operates internationally; prices are not identical across countries.">
-          <ul className="mt-3 space-y-2 text-sm leading-relaxed text-slate-300">
-            {[
-              ["Nigeria — NGN", "Launch market. Proposed prices above reflect local purchasing power, market conditions and payment infrastructure."],
-              ["Ghana & other African markets — GHS + local", "Adjusted for local currencies, purchasing power, professional software markets and local payment providers."],
-              ["United Kingdom & Europe — GBP / EUR", "Reflects the professional software market and purchasing power, with local taxation and payment arrangements."],
-              ["United States & Canada — USD / CAD", "May support higher professional prices based on software markets and customer requirements."],
-              ["Other markets", "Regional pricing introduced as ARCHSPHERE expands. Your agreed amount never changes because of short-term exchange-rate moves; prices are reviewed periodically for inflation, infrastructure, AI/cloud costs and purchasing power, transparently."],
-            ].map(([k, v]) => (
-              <li key={k}><span className="font-bold text-slate-100">{k}.</span> {v}</li>
-            ))}
-          </ul>
-        </Panel>
+        <RegionalPricingPanel isOwner={isOwner} />
         <Panel title="Billing history" sub="Every subscription change, invoice, payment and credit movement — kept, not overwritten.">
           {b.events.length === 0 ? (
             <Empty title="Nothing yet">Plan choices, invoices, payments and credit grants will be recorded here.</Empty>
           ) : (
             <ul className="mt-3 space-y-2">
               {b.events.map((e) => (
-                <li key={e.id} className="border-b border-white/8 pb-2 text-sm">
+                <li key={e.id} className="border-b border-[var(--border)] pb-2 text-sm">
                   <span className="font-bold">{e.kind}</span>
-                  {e.amount != null && e.amount > 0 ? <span className="font-mono text-[#dcb87a]"> · {ngn(e.amount)}</span> : null}
-                  <span className="block text-xs leading-relaxed text-slate-400">
+                  {e.amount != null && e.amount > 0 ? <span className="font-mono text-[var(--bronze-bright)]"> · {ngn(e.amount)}</span> : null}
+                  <span className="block text-[13px] leading-relaxed text-[var(--dim)]">
                     {e.detail} · {e.actor} · {fmtDate(e.createdAt.slice(0, 10))}
                   </span>
                 </li>
               ))}
             </ul>
           )}
-          <p className="mt-3 text-xs leading-relaxed text-slate-500">
+          <p className="mt-3 text-[13px] leading-relaxed text-[var(--dim)]">
             Cancellation stops renewal at the end of the paid period — access continues until then.
             Refunds for unused periods and disputed charges are handled case by case from the invoice
             record; marketplace cancellations, refunds and disputes follow the transaction terms in Connect.
@@ -339,13 +338,39 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
   );
 }
 
+function InvoiceAudit({ inv }: { inv: Invoice }) {
+  const [open, setOpen] = useState(false);
+  let rows: { event: string; actor: string; date: string; detail: string }[] = [];
+  try { rows = JSON.parse(inv.auditHistory) as typeof rows; } catch { rows = []; }
+  if (!Array.isArray(rows) || rows.length === 0)
+    return <p className="mt-1 text-xs text-[var(--dim)]">Audit history starts with the next controlled event on this document.</p>;
+  return (
+    <div className="mt-1">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+        className="min-h-8 text-xs font-bold text-[var(--accent-soft)]">
+        {open ? "Hide" : "Show"} audit history ({rows.length} event{rows.length === 1 ? "" : "s"})
+      </button>
+      {open && (
+        <ul className="mt-1 space-y-0.5 text-[13px] leading-relaxed text-[var(--dim)]">
+          {rows.map((r, i) => (
+            <li key={i}>
+              <span className="font-bold text-[var(--text)]">{r.event}</span> · {fmtDate(r.date)} · {r.actor}
+              {r.detail ? ` — ${r.detail}` : ""}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function downloadInvoice(inv: Invoice) {
   const pdf = new PdfBuilder(false);
   pdf.frame();
   pdf.text(48, 70, "ARCHSPHERE", 22, true, 0.08);
   pdf.text(48, 90, inv.status === "paid" ? "Receipt" : "Invoice", 13, true, 0.35);
-  pdf.text(380, 70, inv.number, 13, true, 0.08);
-  pdf.text(380, 90, inv.status.toUpperCase(), 11, true, 0.45);
+  pdf.text(380, 70, inv.docNumber || inv.number, 13, true, 0.08);
+  pdf.text(380, 90, `${inv.status.toUpperCase()} · v${inv.version} · ${inv.reviewStatus}`, 11, true, 0.45);
   pdf.line(48, 108, 547, 108, 1, 0.3);
   pdf.text(48, 132, "Billed to", 9, false, 0.5);
   pdf.text(48, 150, inv.organisation, 13, true, 0.1);
@@ -371,6 +396,13 @@ function downloadInvoice(inv: Invoice) {
   pdf.text(470, y + 28, `NGN ${inv.amount.toLocaleString()}`, 12, true, 0.1);
   y += 70;
   y = pdf.paragraph(48, y, inv.notes, 88, 9.5, 14, 0.4);
+  let audit: { event: string; actor: string; date: string; detail: string }[] = [];
+  try { audit = JSON.parse(inv.auditHistory) as typeof audit; } catch { audit = []; }
+  if (Array.isArray(audit) && audit.length) {
+    y = pdf.paragraph(48, y + 10,
+      `Controlled document ${inv.docNumber || inv.number} version ${inv.version} (${inv.reviewStatus}). Audit: ${audit.map((a) => `${a.event} ${a.date} by ${a.actor}`).join("; ")}. This PDF renders the controlled record held in ARCHSPHERE.`,
+      88, 9.5, 14, 0.4);
+  }
   y = pdf.paragraph(48, y + 10,
     "ARCHSPHERE — one connected ecosystem for the entire built environment. Prices shown before payment; annual subscriptions include the 15% annual discount where stated. Keep this document for your records.",
     88, 9.5, 14, 0.4);
@@ -390,21 +422,24 @@ function Credits({ b, refresh }: { b: Billing; refresh: () => void }) {
   });
   const pct = b.aiAllowance > 0 ? Math.min(100, Math.round((b.aiUsedThisMonth / b.aiAllowance) * 100)) : 0;
   return (
-    <div className="mt-5 border-t border-white/10 pt-4">
+    <div className="mt-5 border-t border-[var(--border)] pt-4">
       <h3 className="font-bold tracking-tight">AI & resource credits</h3>
-      <p className="mt-0.5 text-xs leading-relaxed text-slate-400">
-        Included monthly allowances rise with your plan. Extra credits cover advanced AI analysis, large
-        model work, high-resolution rendering, animation and heavy processing. Normal viewing, ordinary
-        collaboration and basic navigation never need credits, and unlimited AI is never promised.
+      <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--dim)]">
+        Included monthly allowances rise with your plan. Extra credits would cover advanced AI analysis,
+        large model work, high-resolution rendering, animation and heavy processing — but extra credits
+        are <span className="font-bold text-[var(--text)]">not yet priced</span>: no top-up price is
+        published, so none is charged or invoiced. A request below is recorded and answered when credit
+        pricing is published. Normal viewing, ordinary collaboration and basic navigation never need
+        credits, and unlimited AI is never promised.
       </p>
       {!b.isFounder && (
         <div className="mt-3">
-          <div className="flex justify-between font-mono text-[10px] text-slate-400">
-            <span>AI ALLOWANCE THIS MONTH</span>
+          <div className="flex justify-between font-mono text-[11px] text-[var(--dim)]">
+            <span>AI allowance this month</span>
             <span>{b.aiUsedThisMonth.toLocaleString()} / {b.aiAllowance.toLocaleString()} USED · {b.aiAvailable.toLocaleString()} AVAILABLE</span>
           </div>
-          <div className="mt-1 h-2 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="AI allowance used">
-            <div className="h-full rounded-full bg-[#2fb6d9]" style={{ width: `${pct}%` }} />
+          <div className="mt-1 h-2 overflow-hidden rounded-full bg-[var(--surface-3)]" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="AI allowance used">
+            <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${pct}%` }} />
           </div>
         </div>
       )}
@@ -425,14 +460,14 @@ function Credits({ b, refresh }: { b: Billing; refresh: () => void }) {
             onChange={(e) => setCredits(e.target.value)} className={inputCls} />
         </Field>
         <div className="flex items-end">
-          <button type="submit" disabled={request.isPending} className={primaryBtn}>Request top-up</button>
+          <button type="submit" disabled={request.isPending} className={primaryBtn}>Record credit request (not yet priced)</button>
         </div>
         <Field label="What for (optional)" className="sm:col-span-3">
           <input value={note} onChange={(e) => setNote(e.target.value)} className={inputCls} {...FIELDS.requestCredits.note}
             placeholder="e.g. large BIM model analysis for the tower project" />
         </Field>
       </form>
-      {msg && <p role="status" className="mt-2 text-sm text-emerald-300">{msg}</p>}
+      {msg && <p role="status" className="mt-2 text-sm text-[var(--success)]">{msg}</p>}
       <ErrorLine error={error} />
     </div>
   );
@@ -441,7 +476,7 @@ function Credits({ b, refresh }: { b: Billing; refresh: () => void }) {
 function Organisation({ b, refresh }: { b: Billing; refresh: () => void }) {
   const [name, setName] = useState(b.organisation?.name ?? "");
   const [country, setCountry] = useState(b.organisation?.country ?? "");
-  const [member, setMember] = useState({ name: "", email: "", role: "Project lead", memberType: "internal" as "internal" | "external", permissions: "", status: "invited" as "invited" | "active" });
+  const [member, setMember] = useState({ name: "", email: "", role: "Project lead", memberType: "internal" as "internal" | "external", permissions: "", status: "invited" as "invited" | "active", projectId: "" });
   const [error, setError] = useState("");
   const [warning, setWarning] = useState("");
   const saveOrg = useMutation({
@@ -452,11 +487,13 @@ function Organisation({ b, refresh }: { b: Billing; refresh: () => void }) {
   const saveMember = useMutation({
     mutationFn: () => api.saveOrgMember({
       id: null, name: member.name.trim(), email: member.email, role: member.role,
-      memberType: member.memberType, projectId: null, permissions: member.permissions, status: member.status,
+      memberType: member.memberType,
+      projectId: member.memberType === "external" && member.projectId ? Number(member.projectId) : null,
+      permissions: member.permissions, status: member.status,
     }),
     onSuccess: (r) => {
       setWarning(r.seatWarning); setError("");
-      setMember({ name: "", email: "", role: "Project lead", memberType: "internal", permissions: "", status: "invited" });
+      setMember({ name: "", email: "", role: "Project lead", memberType: "internal", permissions: "", status: "invited", projectId: "" });
       refresh();
     },
     onError: (e) => setError(errMsg(e, "Couldn't add that member.")),
@@ -478,10 +515,13 @@ function Organisation({ b, refresh }: { b: Billing; refresh: () => void }) {
   });
   const org = b.organisation;
   const internal = org?.members.filter((m) => m.memberType === "internal") ?? [];
+  const internalReserved = internal.filter((m) => m.status !== "removed").length;
+  const companySub = b.subscriptions.find((x) => x.category === "company" && x.status === "active");
+  const paidSeats = companySub?.seats ?? 0;
   const external = org?.members.filter((m) => m.memberType === "external") ?? [];
   return (
     <Panel title="Company workspace, seats & collaborators"
-      sub="Type A — internal company teamwork: employees and permanent members hold paid seats. Type B — external project collaboration: clients, consultants, suppliers, contractors and reviewers get free, limited, project-scoped access only — never the whole company workspace.">
+      sub="Type A — internal company teamwork: employees and permanent members hold paid seats and, once active, open the organisation's projects at their permission role. Type B — external project collaboration: clients, consultants, suppliers, contractors and reviewers get free access to the one project you choose, linked to the account with their email — never the whole company workspace.">
       <form className="mt-3 grid gap-2 sm:grid-cols-[2fr_1fr_auto]" onSubmit={(e: FormEvent) => {
         e.preventDefault();
         if (!name.trim()) { setError("Name your company workspace."); return; }
@@ -521,6 +561,15 @@ function Organisation({ b, refresh }: { b: Billing; refresh: () => void }) {
                 <option value="external">External — free, project-scoped</option>
               </select>
             </Field>
+            {member.memberType === "external" && (
+              <Field label="Project they may open (only this one)">
+                <select aria-label="Project for external collaborator" value={member.projectId}
+                  onChange={(e) => setMember({ ...member, projectId: e.target.value })} className={selectCls}>
+                  <option value="">Choose a project…</option>
+                  {b.ownProjects.map((pr) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
+                </select>
+              </Field>
+            )}
             <Field label="Permissions">
               <input value={member.permissions} onChange={(e) => setMember({ ...member, permissions: e.target.value })} className={inputCls} {...FIELDS.saveOrgMember.permissions}
                 placeholder={member.memberType === "external" ? "e.g. view drawings, approve design" : "e.g. project lead"} />
@@ -535,38 +584,50 @@ function Organisation({ b, refresh }: { b: Billing; refresh: () => void }) {
             <div className="flex items-end">
               <button type="submit" disabled={saveMember.isPending} className={primaryBtn}>Add member</button>
             </div>
-            <p className="text-xs leading-relaxed text-slate-400 sm:col-span-2 lg:col-span-3">
-              When an active internal member signs up with this email, the permission matrix gates
-              their writes server-side — a Viewer can look, an Architect / engineer can author the
-              model, only approvers approve. Invited members hold no access until activated.
+            <p className="text-[13px] leading-relaxed text-[var(--dim)] sm:col-span-2 lg:col-span-3">
+              <span className="font-bold text-[var(--text)]">
+                {b.isFounder
+                  ? "Founder workspace — seat limits do not apply."
+                  : `${internalReserved} of ${paidSeats} paid seats reserved.`}
+              </span>{" "}
+              {b.isFounder ? "" : "Seat limits are a hard block: an internal member beyond the active company plan's seats is refused, not warned about. External collaborators never consume a seat. "}
+              When a member signs up or signs in with this email, access opens server-side: an
+              active internal member reaches the organisation's projects at their permission role,
+              an external collaborator reaches only their chosen project. A Viewer can look, an
+              Architect / engineer can author the model, only approvers approve. Invited internal
+              members hold no access until activated.
             </p>
           </form>
-          {warning && <p role="status" className="mt-2 rounded-md border border-[#c19a5b]/60 bg-[#c19a5b]/10 px-3 py-2 text-sm text-[#f7e3c0]">{warning}</p>}
+          {warning && <p role="status" className="mt-2 rounded-md border border-[color-mix(in_srgb,var(--bronze)_60%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_10%,transparent)] px-3 py-2 text-sm text-[var(--bronze-bright)]">{warning}</p>}
           <div className="mt-4 grid gap-3 md:grid-cols-2">
             {([["Internal team — paid seats", internal], ["External collaborators — limited access", external]] as const).map(([title, rows]) => (
               <div key={title}>
-                <h3 className="font-mono text-[10px] font-bold tracking-[0.16em] text-[#7fd4ec]">{title.toUpperCase()} · {rows.length}</h3>
+                <h3 className="text-xs font-semibold text-[var(--accent-soft)]">{title.toUpperCase()} · {rows.length}</h3>
                 {rows.length === 0
-                  ? <p className="mt-1.5 text-sm text-slate-400">Nobody yet.</p>
+                  ? <p className="mt-1.5 text-sm text-[var(--dim)]">Nobody yet.</p>
                   : (
                     <ul className="mt-1.5 space-y-1.5">
                       {rows.map((m) => (
-                        <li key={m.id} className="flex items-center gap-2 rounded-md border border-white/10 bg-white/[0.025] px-3 py-2 text-sm">
+                        <li key={m.id} className="flex items-center gap-2 rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3 py-2 text-sm">
                           <span className="min-w-0 flex-1">
-                            <span className="block truncate font-semibold">{m.name}</span>
-                            <span className="block truncate text-xs text-slate-400">
-                              {[m.role, m.email, m.permissions, m.status].filter(Boolean).join(" · ")}
+                            <span className="block break-words font-semibold">{m.name}</span>
+                            <span className="block break-words text-xs text-[var(--dim)]">
+                              {[m.role, m.email,
+                                m.memberType === "external"
+                                  ? (b.ownProjects.find((pr) => pr.id === m.projectId)?.name ?? "no project chosen")
+                                  : "",
+                                m.permissions, m.status].filter(Boolean).join(" · ")}
                             </span>
                           </span>
                           {m.memberType === "internal" && (
                             <button type="button" aria-label={`${m.status === "active" ? "Deactivate" : "Activate"} ${m.name}`}
                               onClick={() => toggleMember.mutate(m)}
-                              className="min-h-9 rounded-md border border-[#c19a5b]/50 px-2.5 text-xs font-bold text-[#dcb87a]">
+                              className="min-h-9 rounded-md border border-[color-mix(in_srgb,var(--bronze)_50%,transparent)] px-2.5 text-xs font-bold text-[var(--bronze-bright)]">
                               {m.status === "active" ? "Deactivate" : "Activate"}
                             </button>
                           )}
                           <button type="button" aria-label={`Remove ${m.name}`} onClick={() => remove.mutate(m.id)}
-                            className="min-h-9 rounded-md border border-white/15 px-2.5 text-xs font-bold text-slate-300">Remove</button>
+                            className="min-h-9 rounded-md border border-[var(--border)] px-2.5 text-xs font-bold text-[var(--dim)]">Remove</button>
                         </li>
                       ))}
                     </ul>
@@ -576,12 +637,12 @@ function Organisation({ b, refresh }: { b: Billing; refresh: () => void }) {
           </div>
           {b.externalCollaborators.length > 0 && (
             <div className="mt-4">
-              <h3 className="font-mono text-[10px] font-bold tracking-[0.16em] text-[#7fd4ec]">PROJECT INVITATIONS — EXTERNAL</h3>
+              <h3 className="text-xs font-semibold text-[var(--accent-soft)]">Project invitations — external</h3>
               <ul className="mt-1.5 space-y-1.5">
                 {b.externalCollaborators.map((c) => (
-                  <li key={c.id} className="rounded-md border border-white/10 bg-white/[0.025] px-3 py-2 text-sm">
+                  <li key={c.id} className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3 py-2 text-sm">
                     <span className="font-semibold">{c.name}</span>
-                    <span className="text-slate-400"> · {c.role} · {c.projectName} · {c.status}{c.permissions ? ` · ${c.permissions}` : ""}</span>
+                    <span className="text-[var(--dim)]"> · {c.role} · {c.projectName} · {c.status} · access {c.accessLevel} ({c.accessStatus}){c.permissions ? ` · ${c.permissions}` : ""}</span>
                   </li>
                 ))}
               </ul>
@@ -610,11 +671,11 @@ function EnterpriseRequest() {
     onSuccess: () => setSent(true),
     onError: (e) => setError(errMsg(e, "Couldn't send that request.")),
   });
-  if (sent) return <p role="status" className="mt-4 rounded-md border border-emerald-400/40 bg-emerald-500/10 px-3 py-2.5 text-sm text-emerald-200">Enterprise request received. ARCHSPHERE will scope seats, integrations, support and contract terms with you.</p>;
+  if (sent) return <p role="status" className="mt-4 rounded-md border border-[color-mix(in_srgb,var(--success)_40%,transparent)] bg-[color-mix(in_srgb,var(--success)_10%,transparent)] px-3 py-2.5 text-sm text-[var(--success)]">Enterprise request received. ARCHSPHERE will scope seats, integrations, support and contract terms with you.</p>;
   if (!open)
     return (
       <button type="button" onClick={() => setOpen(true)}
-        className="mt-4 min-h-11 rounded-md border border-[#c19a5b] px-4 text-sm font-bold text-[#dcb87a]">
+        className="mt-4 min-h-11 rounded-md border border-[var(--bronze)] px-4 text-sm font-bold text-[var(--bronze-bright)]">
         Request an enterprise quotation
       </button>
     );
@@ -633,5 +694,101 @@ function EnterpriseRequest() {
       <button type="submit" disabled={submit.isPending} className={primaryBtn}>Send enterprise request</button>
       <ErrorLine error={error} />
     </form>
+  );
+}
+
+/**
+ * Regional pricing & currencies (item 8). The catalogue price is always
+ * NGN. A price in another currency is shown only from a fresh, dated,
+ * real exchange rate — and is labelled indicative, because billing stays
+ * in NGN. With no fresh rate the currency reads "Not yet published":
+ * no conversion is ever invented.
+ */
+function RegionalPricingPanel({ isOwner }: { isOwner: boolean }) {
+  const queryClient = useQueryClient();
+  const regional = useQuery({ queryKey: ["regional-pricing"], queryFn: () => api.getRegionalPricing({}) });
+  const [currency, setCurrency] = useState("USD");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const refreshRates = useMutation({
+    mutationFn: () => api.refreshExchangeRates({}),
+    onSuccess: (r) => {
+      setMessage(r.message); setError("");
+      queryClient.invalidateQueries({ queryKey: ["regional-pricing"] });
+    },
+    onError: (e) => setError(errMsg(e, "Exchange rates couldn't be refreshed.")),
+  });
+  const fmtConverted = (v: number | null) =>
+    v == null ? "—" : `${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const selected = regional.data?.currencies.find((c) => c.currency === currency);
+
+  return (
+    <Panel title="Regional pricing & currencies" sub="No regional price list is published yet. Billing stays in NGN at the launch catalogue prices above. Converted figures below are indicative only — from a real, dated exchange rate — and are never charged.">
+      <ul className="mt-3 space-y-2 text-sm leading-relaxed text-[var(--dim)]">
+        <li><span className="font-bold text-[var(--text)]">Nigeria — NGN (published).</span> Launch market. The catalogue above is billed in Nigerian naira, invoice-first.</li>
+        <li><span className="font-bold text-[var(--text)]">Other markets — not yet published.</span> A local price will be set per market (purchasing power, local payment providers, local tax) before it is ever charged. Until then billing stays NGN, and your agreed amount never changes because of short-term exchange-rate moves.</li>
+      </ul>
+      {regional.isPending && <p className="mt-3 text-sm text-[var(--dim)]" role="status">Reading exchange rates…</p>}
+      {regional.isError && <ErrorLine error="Exchange rates couldn't be loaded. Billing stays in NGN." />}
+      {regional.data && (
+        <div className="mt-3">
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Currency">
+            {regional.data.currencies.map((c) => (
+              <button key={c.currency} type="button" onClick={() => setCurrency(c.currency)}
+                className={`min-h-9 rounded-full border px-3 text-sm font-bold ${currency === c.currency ? "border-[var(--bronze)] bg-[var(--bronze)]/[0.12] text-[var(--bronze-bright)]" : "border-[var(--border)] text-[var(--dim)]"}`}>
+                {c.currency}{c.published ? "" : " · not published"}
+              </button>
+            ))}
+          </div>
+          {selected && (
+            <div className="mt-3">
+              {selected.published ? (
+                <>
+                  <p className="text-[13px] leading-relaxed text-[var(--dim)]">{selected.note}</p>
+                  <table className="mt-2 w-full text-sm">
+                    <thead>
+                      <tr className="text-left text-xs text-[var(--dim)]">
+                        <th className="py-1 pr-2 font-semibold">Plan</th>
+                        <th className="py-1 pr-2 font-semibold">Monthly (indicative)</th>
+                        <th className="py-1 font-semibold">Annual, 15% off (indicative)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {selected.plans.map((p) => (
+                        <tr key={p.key} className="border-t border-[var(--border)]">
+                          <td className="py-1.5 pr-2 font-bold">{p.name}</td>
+                          <td className="py-1.5 pr-2">{p.monthly == null ? "Custom quotation" : `${selected.currency} ${fmtConverted(p.monthly)}`}</td>
+                          <td className="py-1.5">{p.annual == null ? "Custom quotation" : `${selected.currency} ${fmtConverted(p.annual)}`}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
+                    Indicative only: the NGN catalogue price is the price. You are billed in NGN; a converted
+                    figure is shown so you can see roughly what it means in {selected.currency}.
+                  </p>
+                </>
+              ) : (
+                <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">{selected.note}</p>
+              )}
+            </div>
+          )}
+          <p className="mt-3 text-[13px] leading-relaxed text-[var(--dim)]">
+            {regional.data.ratesAvailable
+              ? `Latest rates from ${regional.data.rateSource}, rates of ${regional.data.rateSourceDate ? fmtDate(regional.data.rateSourceDate) : "—"}, fetched ${regional.data.rateFetchedAt ? fmtDate(regional.data.rateFetchedAt.slice(0, 10)) : "—"}. Rates count as fresh for 24 hours.`
+              : "No exchange rate has been fetched yet — nothing is converted until a real rate arrives."}
+          </p>
+          {isOwner && (
+            <div className="mt-2">
+              <button type="button" disabled={refreshRates.isPending} onClick={() => refreshRates.mutate()} className={ghostBtn}>
+                {refreshRates.isPending ? "Fetching live rates…" : "Refresh exchange rates"}
+              </button>
+              {message && <p role="status" className="mt-2 text-sm text-[var(--success)]">{message}</p>}
+              <ErrorLine error={error} />
+            </div>
+          )}
+        </div>
+      )}
+    </Panel>
   );
 }

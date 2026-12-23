@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { PdfBuilder } from "./pdf";
 import { Empty, ErrorLine, FIELDS, Field, Panel, errMsg, ghostBtn, inputCls, primaryBtn } from "./ui";
+import { InfoItem, InfoStrip, PipelineStrip, jumpTo } from "./DivisionChrome";
 
 export type RoomBox = {
   name: string; kind: string; width: number; length: number; x: number; y: number; floor: number;
@@ -127,8 +128,8 @@ export function generateLayout(req: Requirements): RoomBox[] {
 }
 
 const KIND_FILL: Record<string, string> = {
-  Living: "#164e63", Kitchen: "#7c4a12", Bedroom: "#1e3a5f", Bathroom: "#155e75",
-  Circulation: "#334155", Utility: "#3f3f46", Other: "#365314", Garage: "#44403c",
+  Living: "var(--accent)", Kitchen: "var(--bronze)", Bedroom: "var(--dim)", Bathroom: "var(--accent-soft)",
+  Circulation: "var(--faint)", Utility: "var(--border-strong)", Other: "var(--success)", Garage: "var(--graphite-2)",
 };
 
 export function DesignStudio({ onOpenProject }: { onOpenProject: (id: number) => void }) {
@@ -165,7 +166,7 @@ export function DesignStudio({ onOpenProject }: { onOpenProject: (id: number) =>
     }),
     onSuccess: (r) => {
       setSavedId(r.id); setRevision(r.revision);
-      setMessage(`Saved as revision ${r.revision} — ${STATUS_LABEL[status]}. Conceptual packs are never construction-ready.`);
+      setMessage(`Saved as revision ${r.revision} — ${(STATUS_LABEL[status] ?? status)}. Conceptual packs are never construction-ready.`);
       setError(""); refresh();
     },
     onError: (e) => setError(errMsg(e, "Couldn't save that design.")),
@@ -222,21 +223,40 @@ export function DesignStudio({ onOpenProject }: { onOpenProject: (id: number) =>
   return (
     <main className="mx-auto max-w-6xl space-y-3 px-3 pb-8 pt-3 sm:px-4">
       <div className="app-ribbon px-4 py-4">
-        <p className="font-mono text-[9px] font-bold tracking-[0.22em] text-[#7fd4ec]">DESIGN REQUEST STUDIO · DOWNLOADABLE PLANS & DOCUMENTATION</p>
-        <h1 className="mt-0.5 text-xl font-bold tracking-tight sm:text-2xl">Describe the building. Review the concept. Download the pack.</h1>
-        <p className="mt-1 max-w-3xl text-sm leading-relaxed text-slate-400">
-          ARCHSPHERE interprets your description, guides the requirements, and generates a conceptual floor
-          plan, elevations, section, site layout and schedules as a professional PDF pack with title blocks,
-          drawing numbers, scale note, revision and status. Conceptual drawings are never presented as
-          construction-ready: structural, electrical and mechanical drawings must be checked and approved by
-          appropriately qualified professionals before construction.
+        <p className="text-xs font-semibold text-[var(--accent-soft)]">Design request studio · downloadable plans & documentation</p>
+        <h1 className="mt-0.5 page-title">Describe the building. Review the concept. Download the pack.</h1>
+        <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
+          Describe the building and ARCHSPHERE generates a conceptual plan pack.
+          Conceptual drawings are never construction-ready: structural, electrical and
+          mechanical drawings must be checked and approved by appropriately qualified
+          professionals before construction.
         </p>
+        <details className="explain">
+          <summary>What the pack contains</summary>
+          <p className="max-w-3xl pb-1 text-sm leading-relaxed text-[var(--dim)]">
+            A conceptual floor plan, elevations, section, site layout and schedules as a
+            professional PDF pack with title blocks, drawing numbers, scale note, revision
+            and status.
+          </p>
+        </details>
       </div>
-      {message && <p role="status" className="rounded-md border border-emerald-400/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">{message}</p>}
+      <PipelineStrip steps={[
+        { label: "Describe", state: title.trim() || "Untitled concept", onClick: () => jumpTo("design-describe") },
+        { label: "Concept model", state: `${rooms.length} spaces · ${gfa.toFixed(0)} m²`, onClick: () => jumpTo("design-proposal") },
+        { label: "Sheet pack", state: (STATUS_LABEL[status] ?? status), onClick: () => jumpTo("design-proposal") },
+        { label: "Saved packs", state: "Revisions kept with the pack", onClick: () => jumpTo("design-packs") },
+      ]} />
+      <InfoStrip tool="Concept — never construction-ready">
+        <InfoItem label="Footprint" value={`${req.buildingWidth} × ${req.buildingLength} m`} />
+        <InfoItem label="Floors" value={String(req.floors)} />
+        <InfoItem label="Status" value={(STATUS_LABEL[status] ?? status)} />
+        <span className="text-xs text-[var(--dim)]">Title block is fed once from the pack record; check and approval stay with qualified professionals.</span>
+      </InfoStrip>
+      {message && <p role="status" className="rounded-md border border-[color-mix(in_srgb,var(--success)_40%,transparent)] bg-[color-mix(in_srgb,var(--success)_10%,transparent)] px-4 py-3 text-sm text-[var(--success)]">{message}</p>}
       <ErrorLine error={error} />
 
       <div className="grid gap-3 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-        <Panel title="1 · Describe & define" sub="Building type, rooms, dimensions, plot, floors, style, accessibility, parking, outdoor space, location and budget.">
+        <Panel id="design-describe" title="1 · Describe & define" sub="Building type, rooms, dimensions, plot, floors, style, accessibility, parking, outdoor space, location and budget.">
           <div className="mt-3 space-y-2">
             <Field label="Design title"><input value={title} onChange={(e) => setTitle(e.target.value)} className={inputCls} {...FIELDS.saveDesignRequest.title} /></Field>
             <Field label="Describe the building you want">
@@ -262,15 +282,15 @@ export function DesignStudio({ onOpenProject }: { onOpenProject: (id: number) =>
                 {([["dining", "Dining"], ["study", "Study"], ["laundry", "Laundry"]] as ["dining" | "study" | "laundry", string][]).map(([k, label]) => (
                   <button key={k} type="button" aria-pressed={req[k] > 0}
                     onClick={() => set(k, req[k] > 0 ? 0 : 1)}
-                    className={`min-h-10 rounded-full px-3 text-xs font-semibold ${req[k] > 0 ? "bg-[#c19a5b] text-[#221806]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+                    className={`min-h-10 rounded-full px-3 text-xs font-semibold ${req[k] > 0 ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
                     {req[k] > 0 ? "✓ " : "+ "}{label}
                   </button>
                 ))}
               </div>
               <Field label="Location"><input value={req.location} onChange={(e) => set("location", e.target.value)} className={inputCls} {...FIELDS.createProjectFromDesign.location} placeholder="City, country — regulations verified locally" /></Field>
-              <div className="col-span-2 rounded-md border border-[#2fb6d9]/35 bg-[#2fb6d9]/[0.05] px-3 py-3">
+              <div className="col-span-2 rounded-md border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[var(--accent)]/[0.05] px-3 py-3">
                 <p className="text-sm font-bold">Project place & live weather — required to create the project</p>
-                <p className="mt-0.5 text-xs leading-relaxed text-slate-400">
+                <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--dim)]">
                   {place
                     ? `Picked: ${place.name}, ${[place.admin1, place.country].filter(Boolean).join(", ")} · ${place.latitude.toFixed(4)}, ${place.longitude.toFixed(4)} · ${place.timezone}. Live weather and climate will load for this exact place.`
                     : "Search any city/town in any country and pick the correct result. Country, coordinates and timezone travel with the project; weather is never guessed."}
@@ -284,19 +304,19 @@ export function DesignStudio({ onOpenProject }: { onOpenProject: (id: number) =>
                   </button>
                 </div>
                 {placeSearch.data && !placeSearch.data.candidates.length && (
-                  <p role="alert" className="mt-2 text-sm text-amber-300">{placeSearch.data.error || "No matching place found. Try the nearest city/town."}</p>
+                  <p role="alert" className="mt-2 text-sm text-[var(--warning-text)]">{placeSearch.data.error || "No matching place found. Try the nearest city/town."}</p>
                 )}
                 {(placeSearch.data?.candidates ?? []).length > 0 && (
-                  <ul className="mt-2 divide-y divide-white/10 rounded-md border border-white/12">
+                  <ul className="mt-2 divide-y divide-[var(--border)] rounded-md border border-[var(--border)]">
                     {placeSearch.data!.candidates.map((c) => (
                       <li key={`${c.latitude}-${c.longitude}-${c.name}`}>
                         <button type="button" onClick={() => { setPlace(c); set("location", c.name); }}
-                          className="flex w-full flex-wrap items-center gap-2 px-3 py-2.5 text-left hover:bg-white/[0.04]">
+                          className="flex w-full flex-wrap items-center gap-2 px-3 py-2.5 text-left hover:bg-[var(--surface-3)]">
                           <span className="min-w-0 flex-1">
                             <span className="block font-bold">{c.name}</span>
-                            <span className="block text-xs text-slate-400">{[c.admin2, c.admin1, c.country].filter(Boolean).join(", ")} · {c.latitude.toFixed(4)}, {c.longitude.toFixed(4)} · {c.timezone}</span>
+                            <span className="block text-xs text-[var(--dim)]">{[c.admin2, c.admin1, c.country].filter(Boolean).join(", ")} · {c.latitude.toFixed(4)}, {c.longitude.toFixed(4)} · {c.timezone}</span>
                           </span>
-                          <span className="font-mono text-[10px] font-bold text-[#7fd4ec]">USE THIS PLACE</span>
+                          <span className="font-mono text-[11px] font-bold text-[var(--accent-soft)]">Use this place</span>
                         </button>
                       </li>
                     ))}
@@ -316,7 +336,7 @@ export function DesignStudio({ onOpenProject }: { onOpenProject: (id: number) =>
             </div>
             <Programme req={req} rooms={rooms} />
             <MissingInfo req={req} set={set} placePicked={Boolean(place)} />
-            <p className="text-xs leading-relaxed text-slate-500">
+            <p className="text-[13px] leading-relaxed text-[var(--dim)]">
               “Approved by authorised professional” and “Issued for construction” can only be granted by a
               named professional on the project record — never by this generator. Location regulations are
               recorded and verified locally; ARCHSPHERE claims no compliance.
@@ -324,7 +344,7 @@ export function DesignStudio({ onOpenProject }: { onOpenProject: (id: number) =>
           </div>
         </Panel>
 
-        <Panel title="2 · Conceptual proposal" sub={`${rooms.length} spaces · ${gfa.toFixed(0)} m² modelled · footprint ${req.buildingWidth} × ${req.buildingLength} m · ${req.floors} floor${req.floors === 1 ? "" : "s"} · status: ${STATUS_LABEL[status]}`}>
+        <Panel id="design-proposal" title="2 · Conceptual proposal" sub={`${rooms.length} spaces · ${gfa.toFixed(0)} m² modelled · footprint ${req.buildingWidth} × ${req.buildingLength} m · ${req.floors} floor${req.floors === 1 ? "" : "s"} · status: ${(STATUS_LABEL[status] ?? status)}`}>
           <PlanSvg req={req} rooms={rooms} editable selected={selectedRoom}
             onSelect={setSelectedRoom}
             onMove={(i, x, y) => setEditedRooms(rooms.map((r, j) => (j === i ? { ...r, x, y } : r)))} />
@@ -353,7 +373,7 @@ export function DesignStudio({ onOpenProject }: { onOpenProject: (id: number) =>
               Create real project from this design
             </button>
           </div>
-          <p className="mt-2 text-xs leading-relaxed text-slate-500">
+          <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
             The PDF reflects this exact layout and revision — change a room dimension and regenerate, and the
             drawing changes with it. Creating a project puts these spaces into Studio on the shared record,
             where Site, Engineering, BOQ and the Building Intelligence Graph take over.
@@ -361,16 +381,16 @@ export function DesignStudio({ onOpenProject }: { onOpenProject: (id: number) =>
         </Panel>
       </div>
 
-      <Panel title="Saved design packs" sub="Each pack keeps its requirements, layout, status and revision history.">
+      <Panel id="design-packs" title="Saved design packs" sub="Each pack keeps its requirements, layout, status and revision history.">
         {(saved.data?.designs ?? []).length === 0 ? (
           <Empty title="No saved packs yet">Save the concept above and it will live here, ready to revise, download or turn into a project.</Empty>
         ) : (
           <ul className="mt-3 space-y-2">
             {saved.data!.designs.map((d) => (
-              <li key={d.id} className="flex flex-wrap items-center gap-3 rounded-md border border-white/10 bg-white/[0.025] px-3.5 py-3">
+              <li key={d.id} className="flex flex-wrap items-center gap-3 rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3.5 py-3">
                 <div className="min-w-0 flex-1">
                   <p className="font-bold">{d.title}</p>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-[var(--dim)]">
                     {STATUS_LABEL[d.status] ?? d.status} · revision {d.revision}
                     {d.projectId ? " · linked to a project" : ""}
                   </p>
@@ -392,7 +412,7 @@ export function DesignStudio({ onOpenProject }: { onOpenProject: (id: number) =>
                   ? <button type="button" className={ghostBtn} onClick={() => onOpenProject(d.projectId!)}>Open project</button>
                   : null}
                 <button type="button" aria-label={`Delete ${d.title}`} onClick={() => remove.mutate(d.id)}
-                  className="min-h-11 rounded-md border border-white/15 px-3 text-sm font-bold text-slate-300">Delete</button>
+                  className="min-h-11 rounded-md border border-[var(--border)] px-3 text-sm font-bold text-[var(--dim)]">Delete</button>
               </li>
             ))}
           </ul>
@@ -417,9 +437,9 @@ function PlanSvg({ req, rooms, editable, selected, onSelect, onMove }: {
         <figure key={floor}>
           <svg ref={(el) => { svgRefs.current[floor] = el; }}
             viewBox={`-1.2 -1.6 ${W + 2.4} ${L + 2.8}`}
-            className={`w-full rounded-md bg-[#0b1624] ${editable ? "touch-none select-none" : ""}`} role="img"
+            className={`w-full rounded-md bg-[var(--surface)] ${editable ? "touch-none select-none" : ""}`} role="img"
             aria-label={`Conceptual floor plan, level ${floor}${editable ? ". Drag rooms to rearrange the concept." : ""}`}>
-            <rect x={0} y={0} width={W} height={L} fill="none" stroke="#7fd4ec" strokeWidth={0.14} />
+            <rect x={0} y={0} width={W} height={L} fill="none" stroke="var(--accent-soft)" strokeWidth={0.14} />
             {rooms.map((r, i) => r.floor !== floor ? null : (
               <g key={i}
                 className={editable ? "cursor-move" : undefined}
@@ -444,35 +464,35 @@ function PlanSvg({ req, rooms, editable, selected, onSelect, onMove }: {
                 onPointerUp={editable ? () => { dragRef.current = null; } : undefined}
                 onPointerCancel={editable ? () => { dragRef.current = null; } : undefined}>
                 <rect x={r.x} y={r.y} width={r.width} height={r.length}
-                  fill={KIND_FILL[r.kind] ?? "#1e293b"}
-                  stroke={selected === i ? "#ffffff" : "#94a3b8"} strokeWidth={selected === i ? 0.12 : 0.05} />
+                  fill={KIND_FILL[r.kind] ?? "var(--surface-3)"}
+                  stroke={selected === i ? "var(--text)" : "var(--dim)"} strokeWidth={selected === i ? 0.12 : 0.05} />
                 {r.kind === "Bedroom" && (
                   <rect x={r.x + 0.25} y={r.y + 0.25} width={Math.min(1.6, r.width - 0.5)} height={Math.min(2.1, r.length - 0.5)}
-                    fill="none" stroke="#cbd5e1" strokeWidth={0.04} />
+                    fill="none" stroke="var(--text)" strokeWidth={0.04} />
                 )}
                 {r.kind === "Living" && (
                   <rect x={r.x + 0.25} y={r.y + r.length - 1.05} width={Math.min(2.4, r.width - 0.5)} height={0.8}
-                    fill="none" stroke="#cbd5e1" strokeWidth={0.04} />
+                    fill="none" stroke="var(--text)" strokeWidth={0.04} />
                 )}
                 <text x={r.x + r.width / 2} y={r.y + r.length / 2 - 0.12} textAnchor="middle"
-                  fill="#f1f5f9" fontSize={Math.min(0.52, r.width / Math.max(6, r.name.length) * 1.9)} fontWeight="700">
+                  fill="var(--on-accent)" fontSize={Math.min(0.52, r.width / Math.max(6, r.name.length) * 1.9)} fontWeight="700">
                   {r.name}
                 </text>
                 <text x={r.x + r.width / 2} y={r.y + r.length / 2 + 0.42} textAnchor="middle"
-                  fill="#a5c8dd" fontSize={0.4} fontFamily="IBM Plex Mono, monospace">
+                  fill="color-mix(in srgb, var(--on-accent) 75%, transparent)" fontSize={0.4} fontFamily="IBM Plex Mono, monospace">
                   {r.width.toFixed(1)} × {r.length.toFixed(1)} m
                 </text>
               </g>
             ))}
-            <text x={W / 2} y={-0.7} textAnchor="middle" fill="#dcb87a" fontSize={0.55} fontFamily="IBM Plex Mono, monospace">
+            <text x={W / 2} y={-0.7} textAnchor="middle" fill="var(--bronze-bright)" fontSize={0.55} fontFamily="IBM Plex Mono, monospace">
               {W.toFixed(1)} m
             </text>
-            <text x={-0.7} y={L / 2} textAnchor="middle" fill="#dcb87a" fontSize={0.55}
+            <text x={-0.7} y={L / 2} textAnchor="middle" fill="var(--bronze-bright)" fontSize={0.55}
               fontFamily="IBM Plex Mono, monospace" transform={`rotate(-90 -0.7 ${L / 2})`}>
               {L.toFixed(1)} m
             </text>
           </svg>
-          <figcaption className="mt-1 font-mono text-[10px] tracking-wide text-slate-400">
+          <figcaption className="mt-1 font-mono text-[11px] tracking-wide text-[var(--dim)]">
             CONCEPTUAL FLOOR PLAN · LEVEL {floor} · NOT TO CONSTRUCTION SCALE · FURNITURE INDICATIVE{editable ? " · DRAG ROOMS TO REARRANGE" : ""}
           </figcaption>
         </figure>
@@ -489,22 +509,22 @@ function ElevationSvg({ req, label, rear, side }: {
   const windows = Math.max(2, Math.round(W / 3));
   return (
     <figure>
-      <svg viewBox={`-1 -1 ${W + 2} ${H + 2.2}`} className="w-full rounded-md bg-[#0b1624]" role="img" aria-label={label}>
-        <polygon points={`-0.4,1.6 ${W / 2},0 ${W + 0.4},1.6`} fill="#334155" stroke="#7fd4ec" strokeWidth={0.08} />
-        <rect x={0} y={1.6} width={W} height={H - 1.6} fill="#132235" stroke="#94a3b8" strokeWidth={0.08} />
+      <svg viewBox={`-1 -1 ${W + 2} ${H + 2.2}`} className="w-full rounded-md bg-[var(--surface)]" role="img" aria-label={label}>
+        <polygon points={`-0.4,1.6 ${W / 2},0 ${W + 0.4},1.6`} fill="var(--dim)" stroke="var(--accent-soft)" strokeWidth={0.08} />
+        <rect x={0} y={1.6} width={W} height={H - 1.6} fill="var(--surface-3)" stroke="var(--dim)" strokeWidth={0.08} />
         {Array.from({ length: req.floors }).map((_, f) => (
           <g key={f}>
             {Array.from({ length: windows }).map((__, i) => (
               <rect key={i} x={0.7 + i * ((W - 1.4) / windows)} y={2.1 + f * 3.1}
-                width={(W - 1.4) / windows - 0.7} height={1.7} fill="#2fb6d9" opacity={0.55} />
+                width={(W - 1.4) / windows - 0.7} height={1.7} fill="var(--accent)" opacity={0.55} />
             ))}
           </g>
         ))}
-        {!rear && <rect x={W / 2 - 0.55} y={H - 2.2} width={1.1} height={2.2} fill="#c19a5b" />}
-        {rear && <rect x={W - 1.8} y={H - 2.2} width={1.0} height={2.2} fill="#8a6a35" />}
-        <line x1={-0.8} y1={H} x2={W + 0.8} y2={H} stroke="#647b93" strokeWidth={0.08} />
+        {!rear && <rect x={W / 2 - 0.55} y={H - 2.2} width={1.1} height={2.2} fill="var(--bronze)" />}
+        {rear && <rect x={W - 1.8} y={H - 2.2} width={1.0} height={2.2} fill="var(--bronze)" />}
+        <line x1={-0.8} y1={H} x2={W + 0.8} y2={H} stroke="var(--faint)" strokeWidth={0.08} />
       </svg>
-      <figcaption className="mt-1 font-mono text-[10px] tracking-wide text-slate-400">
+      <figcaption className="mt-1 font-mono text-[11px] tracking-wide text-[var(--dim)]">
         {label.toUpperCase()} · {req.style.toUpperCase()} · CONCEPTUAL
       </figcaption>
     </figure>
@@ -519,18 +539,18 @@ function MassingSvg({ req }: { req: Requirements }) {
   const px = (x: number, y: number, z: number): [number, number] =>
     [ox + (x - y) * s * 0.86, oy + (x + y) * s * 0.5 - z * s];
   const poly = (pts: [number, number][], fill: string) => (
-    <polygon points={pts.map((p) => p.join(",")).join(" ")} fill={fill} stroke="#7fd4ec" strokeWidth={1} />
+    <polygon points={pts.map((p) => p.join(",")).join(" ")} fill={fill} stroke="var(--accent-soft)" strokeWidth={1} />
   );
   return (
     <figure>
-      <svg viewBox="0 0 340 230" className="w-full rounded-md bg-[#0b1624]" role="img" aria-label="Basic 3D massing visualisation">
-        {poly([px(0, 0, 0), px(W, 0, 0), px(W, 0, H), px(0, 0, H)], "#164e63")}
-        {poly([px(W, 0, 0), px(W, L, 0), px(W, L, H), px(W, 0, H)], "#1e3a5f")}
-        {poly([px(0, 0, H), px(W, 0, H), px(W, L, H), px(0, L, H)], "#155e75")}
-        {poly([px(-1, -1, H + 0.4), px(W + 1, -1, H + 0.4), px(W / 2, L / 2, H + 2.2)], "#334155")}
-        {poly([px(W + 1, -1, H + 0.4), px(W + 1, L + 1, H + 0.4), px(W / 2, L / 2, H + 2.2)], "#3f4c63")}
+      <svg viewBox="0 0 340 230" className="w-full rounded-md bg-[var(--surface)]" role="img" aria-label="Basic 3D massing visualisation">
+        {poly([px(0, 0, 0), px(W, 0, 0), px(W, 0, H), px(0, 0, H)], "var(--accent)")}
+        {poly([px(W, 0, 0), px(W, L, 0), px(W, L, H), px(W, 0, H)], "var(--surface-3)")}
+        {poly([px(0, 0, H), px(W, 0, H), px(W, L, H), px(0, L, H)], "var(--accent-soft)")}
+        {poly([px(-1, -1, H + 0.4), px(W + 1, -1, H + 0.4), px(W / 2, L / 2, H + 2.2)], "var(--dim)")}
+        {poly([px(W + 1, -1, H + 0.4), px(W + 1, L + 1, H + 0.4), px(W / 2, L / 2, H + 2.2)], "var(--border-strong)")}
       </svg>
-      <figcaption className="mt-1 font-mono text-[10px] tracking-wide text-slate-400">
+      <figcaption className="mt-1 font-mono text-[11px] tracking-wide text-[var(--dim)]">
         BASIC 3D MASSING · {req.buildingWidth} × {req.buildingLength} M · {req.floors} FLOOR{req.floors === 1 ? "" : "S"}
       </figcaption>
     </figure>
@@ -545,28 +565,28 @@ function SiteLayoutSvg({ req }: { req: Requirements }) {
   const coverage = Math.round((req.buildingWidth * req.buildingLength) / (pw * pl) * 100);
   return (
     <figure>
-      <svg viewBox={`-1.5 -2 ${pw + 3} ${pl + 4.5}`} className="w-full rounded-md bg-[#0b1624]" role="img"
+      <svg viewBox={`-1.5 -2 ${pw + 3} ${pl + 4.5}`} className="w-full rounded-md bg-[var(--surface)]" role="img"
         aria-label={`Conceptual site layout: ${req.buildingWidth} by ${req.buildingLength} metre footprint on a ${pw} by ${pl} metre plot`}>
-        <rect x={0} y={0} width={pw} height={pl} fill="#0e2a1c" stroke="#34d399" strokeWidth={0.12} />
+        <rect x={0} y={0} width={pw} height={pl} fill="color-mix(in srgb, var(--success) 18%, var(--surface))" stroke="var(--success)" strokeWidth={0.12} />
         <rect x={bx} y={by} width={req.buildingWidth} height={req.buildingLength}
-          fill="#132235" stroke="#7fd4ec" strokeWidth={0.14} />
+          fill="var(--surface-3)" stroke="var(--accent-soft)" strokeWidth={0.14} />
         <rect x={bx + req.buildingWidth / 2 - 0.6} y={by + req.buildingLength} width={1.2} height={pl - by - req.buildingLength}
-          fill="#334155" opacity={0.8} />
-        <text x={pw / 2} y={by + req.buildingLength / 2} textAnchor="middle" fill="#cbd5e1" fontSize={Math.max(0.9, pw / 16)} fontWeight="bold">
+          fill="var(--dim)" opacity={0.8} />
+        <text x={pw / 2} y={by + req.buildingLength / 2} textAnchor="middle" fill="var(--text)" fontSize={Math.max(0.9, pw / 16)} fontWeight="bold">
           {req.buildingWidth} × {req.buildingLength} m
         </text>
-        <text x={0.4} y={1.4} fill="#a7f3d0" fontSize={Math.max(0.8, pw / 18)}>
+        <text x={0.4} y={1.4} fill="var(--success)" fontSize={Math.max(0.8, pw / 18)}>
           Plot {pw} × {pl} m · {coverage}% coverage
         </text>
-        <text x={pw / 2} y={pl + 1.6} textAnchor="middle" fill="#94a3b8" fontSize={Math.max(0.8, pw / 18)}>
+        <text x={pw / 2} y={pl + 1.6} textAnchor="middle" fill="var(--dim)" fontSize={Math.max(0.8, pw / 18)}>
           ACCESS / FRONTAGE — CONFIRM ON SURVEY
         </text>
         <g transform={`translate(${pw - 0.8},${-0.6})`}>
-          <polygon points="0,-0.9 0.35,0.5 0,0.15 -0.35,0.5" fill="#dcb87a" />
-          <text x={0.55} y={0.35} fill="#dcb87a" fontSize={0.9} fontWeight="bold">N?</text>
+          <polygon points="0,-0.9 0.35,0.5 0,0.15 -0.35,0.5" fill="var(--bronze-bright)" />
+          <text x={0.55} y={0.35} fill="var(--bronze-bright)" fontSize={0.9} fontWeight="bold">N?</text>
         </g>
       </svg>
-      <figcaption className="mt-1 font-mono text-[10px] tracking-wide text-slate-400">
+      <figcaption className="mt-1 font-mono text-[11px] tracking-wide text-[var(--dim)]">
         SITE LAYOUT · CONCEPTUAL · SETBACKS, ORIENTATION AND ACCESS TO BE CONFIRMED FROM SURVEY AND LOCAL RULES
         {req.parking ? ` · ${req.parking.toUpperCase()}` : ""}{req.outdoor ? ` · ${req.outdoor.toUpperCase()}` : ""}
       </figcaption>
@@ -585,19 +605,19 @@ function Programme({ req, rooms }: { req: Requirements; rooms: RoomBox[] }) {
   ];
   const rows = allRows.filter(([, n]) => n > 0);
   return (
-    <div className="rounded-md border border-white/10 bg-white/[0.025] px-3 py-3">
-      <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-[#7fd4ec]">STRUCTURED BUILDING PROGRAMME</p>
+    <div className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3 py-3">
+      <p className="text-xs font-semibold text-[var(--accent-soft)]">Structured building programme</p>
       <ul className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
         {rows.map(([label, n]) => (
           <li key={label} className="flex justify-between gap-2">
-            <span className="text-slate-300">{label}</span><span className="font-mono font-bold">{n}</span>
+            <span className="text-[var(--dim)]">{label}</span><span className="font-mono font-bold">{n}</span>
           </li>
         ))}
         <li className="flex justify-between gap-2">
-          <span className="text-slate-300">Spaces modelled</span><span className="font-mono font-bold">{rooms.length}</span>
+          <span className="text-[var(--dim)]">Spaces modelled</span><span className="font-mono font-bold">{rooms.length}</span>
         </li>
       </ul>
-      <p className={`mt-2 text-xs leading-relaxed ${total > footprint * 1.02 ? "font-semibold text-amber-300" : "text-slate-400"}`}>
+      <p className={`mt-2 text-[13px] leading-relaxed ${total > footprint * 1.02 ? "font-semibold text-[var(--warning-text)]" : "text-[var(--dim)]"}`}>
         Modelled area {total.toFixed(0)} m² against {footprint.toFixed(0)} m² of footprint
         ({req.buildingWidth} × {req.buildingLength} m × {req.floors} floor{req.floors === 1 ? "" : "s"}).
         {total > footprint * 1.02
@@ -649,11 +669,11 @@ function MissingInfo({ req, set, placePicked }: {
   ];
   const open = questions.filter((x) => !x.done).length;
   return (
-    <div className="rounded-md border border-[#c19a5b]/35 bg-[#c19a5b]/[0.05] px-3 py-3">
-      <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-[#dcb87a]">
+    <div className="rounded-md border border-[color-mix(in_srgb,var(--bronze)_35%,transparent)] bg-[var(--bronze)]/[0.05] px-3 py-3">
+      <p className="text-xs font-semibold text-[var(--bronze-bright)]">
         MISSING INFORMATION · {open} OPEN
       </p>
-      <p className="mt-1 text-xs leading-relaxed text-slate-400">
+      <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
         A concept can start without these; a professional design cannot. Answer what you know —
         the rest stays honestly open for the architect, engineer and local authority.
       </p>
@@ -661,7 +681,7 @@ function MissingInfo({ req, set, placePicked }: {
         {questions.map((item) => (
           <li key={item.q}>
             <p className="text-sm">
-              <span aria-hidden className={item.done ? "text-emerald-400" : "text-amber-300"}>{item.done ? "✓ " : "? "}</span>
+              <span aria-hidden className={item.done ? "text-[var(--success)]" : "text-[var(--warning-text)]"}>{item.done ? "✓ " : "? "}</span>
               {item.q}
             </p>
             {!item.done && item.field && <div className="mt-1">{item.field}</div>}
@@ -682,9 +702,9 @@ function RoomEditor({ rooms, selected, floors, edited, onChange, onSelect, onRes
     onChange(rooms.map((r, i) => (i === selected ? { ...r, ...p } : r)));
   };
   return (
-    <div className="mt-3 rounded-md border border-white/10 bg-white/[0.025] px-3 py-3">
+    <div className="mt-3 rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3 py-3">
       <div className="flex flex-wrap items-center gap-2">
-        <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-[#7fd4ec]">
+        <p className="text-xs font-semibold text-[var(--accent-soft)]">
           EDIT THE CONCEPT{edited ? " · EDITED BY YOU" : ""}
         </p>
         <span className="flex-1" />
@@ -716,13 +736,13 @@ function RoomEditor({ rooms, selected, floors, edited, onChange, onSelect, onRes
             <button type="button" onClick={() => {
               onChange(rooms.filter((_, i) => i !== selected));
               onSelect(null);
-            }} className="min-h-11 rounded-md border border-red-300/50 px-3 text-sm font-semibold text-red-300">
+            }} className="min-h-11 rounded-md border border-[color-mix(in_srgb,var(--danger)_45%,transparent)]/50 px-3 text-sm font-semibold text-[var(--danger-soft)]">
               Remove room
             </button>
           </div>
         </div>
       ) : (
-        <p className="mt-1.5 text-sm text-slate-400">
+        <p className="mt-1.5 text-sm text-[var(--dim)]">
           Drag any room on the plan, or tap one to rename, resize, move it between floors or remove it.
           Your edits are what gets saved, downloaded and turned into a project — the generator never overwrites them silently.
         </p>
@@ -737,25 +757,25 @@ function SectionSvg({ req, rooms }: { req: Requirements; rooms: RoomBox[] }) {
   const ground = rooms.filter((r) => r.floor === 0).slice(0, 5);
   return (
     <figure>
-      <svg viewBox={`-1 -1 ${W + 2} ${H + 2.2}`} className="w-full rounded-md bg-[#0b1624]" role="img" aria-label="Conceptual section A-A">
-        <polygon points={`-0.4,1.6 ${W / 2},0 ${W + 0.4},1.6`} fill="none" stroke="#7fd4ec" strokeWidth={0.09} />
-        <rect x={0} y={1.6} width={W} height={H - 1.6} fill="none" stroke="#94a3b8" strokeWidth={0.09} />
+      <svg viewBox={`-1 -1 ${W + 2} ${H + 2.2}`} className="w-full rounded-md bg-[var(--surface)]" role="img" aria-label="Conceptual section A-A">
+        <polygon points={`-0.4,1.6 ${W / 2},0 ${W + 0.4},1.6`} fill="none" stroke="var(--accent-soft)" strokeWidth={0.09} />
+        <rect x={0} y={1.6} width={W} height={H - 1.6} fill="none" stroke="var(--dim)" strokeWidth={0.09} />
         {Array.from({ length: req.floors }).map((_, f) => (
-          <line key={f} x1={0} y1={H - f * 3.1} x2={W} y2={H - f * 3.1} stroke="#647b93" strokeWidth={0.07} />
+          <line key={f} x1={0} y1={H - f * 3.1} x2={W} y2={H - f * 3.1} stroke="var(--faint)" strokeWidth={0.07} />
         ))}
         {ground.map((r, i) => (
           <g key={i}>
-            <line x1={r.x} y1={1.6} x2={r.x} y2={H} stroke="#475569" strokeWidth={0.05} strokeDasharray="0.25 0.2" />
-            <text x={r.x + r.width / 2} y={H - 0.35} textAnchor="middle" fill="#a5c8dd" fontSize={0.42}>
+            <line x1={r.x} y1={1.6} x2={r.x} y2={H} stroke="var(--dim)" strokeWidth={0.05} strokeDasharray="0.25 0.2" />
+            <text x={r.x + r.width / 2} y={H - 0.35} textAnchor="middle" fill="var(--dim)" fontSize={0.42}>
               {r.name.length > 12 ? `${r.name.slice(0, 11)}…` : r.name}
             </text>
           </g>
         ))}
-        <line x1={-0.8} y1={H} x2={W + 0.8} y2={H} stroke="#647b93" strokeWidth={0.08} />
-        <text x={W + 0.7} y={H - 1.4} fill="#dcb87a" fontSize={0.45} fontFamily="IBM Plex Mono, monospace"
+        <line x1={-0.8} y1={H} x2={W + 0.8} y2={H} stroke="var(--faint)" strokeWidth={0.08} />
+        <text x={W + 0.7} y={H - 1.4} fill="var(--bronze-bright)" fontSize={0.45} fontFamily="IBM Plex Mono, monospace"
           transform={`rotate(-90 ${W + 0.7} ${H - 1.4})`}>3.1 m floor-to-floor assumed</text>
       </svg>
-      <figcaption className="mt-1 font-mono text-[10px] tracking-wide text-slate-400">
+      <figcaption className="mt-1 font-mono text-[11px] tracking-wide text-[var(--dim)]">
         SECTION A–A · CONCEPTUAL · STRUCTURE BY QUALIFIED ENGINEER
       </figcaption>
     </figure>
@@ -768,27 +788,27 @@ function Schedules({ rooms, req }: { rooms: RoomBox[]; req: Requirements }) {
   return (
     <div className="mt-4 grid gap-3 sm:grid-cols-3">
       <div>
-        <h3 className="font-mono text-[10px] font-bold tracking-[0.16em] text-[#7fd4ec]">ROOM SCHEDULE</h3>
-        <ul className="mt-1.5 space-y-1 text-[13px] text-slate-300">
+        <h3 className="text-xs font-semibold text-[var(--accent-soft)]">Room schedule</h3>
+        <ul className="mt-1.5 space-y-1 text-[13px] text-[var(--dim)]">
           {rooms.map((r, i) => (
             <li key={i} className="flex justify-between gap-2">
               <span>{r.name}{req.floors > 1 ? ` · L${r.floor}` : ""}</span>
-              <span className="font-mono text-slate-400">{(r.width * r.length).toFixed(1)} m²</span>
+              <span className="font-mono text-[var(--dim)]">{(r.width * r.length).toFixed(1)} m²</span>
             </li>
           ))}
         </ul>
       </div>
       <div>
-        <h3 className="font-mono text-[10px] font-bold tracking-[0.16em] text-[#7fd4ec]">DOOR & WINDOW SCHEDULE</h3>
-        <ul className="mt-1.5 space-y-1 text-[13px] text-slate-300">
-          <li className="flex justify-between"><span>Doors (concept count)</span><span className="font-mono text-slate-400">{doors} no.</span></li>
-          <li className="flex justify-between"><span>Windows (concept count)</span><span className="font-mono text-slate-400">{windows} no.</span></li>
-          <li className="text-xs leading-relaxed text-slate-500">Sizes, fire ratings and hardware are set during professional design development.</li>
+        <h3 className="text-xs font-semibold text-[var(--accent-soft)]">Door & window schedule</h3>
+        <ul className="mt-1.5 space-y-1 text-[13px] text-[var(--dim)]">
+          <li className="flex justify-between"><span>Doors (concept count)</span><span className="font-mono text-[var(--dim)]">{doors} no.</span></li>
+          <li className="flex justify-between"><span>Windows (concept count)</span><span className="font-mono text-[var(--dim)]">{windows} no.</span></li>
+          <li className="text-[13px] leading-relaxed text-[var(--dim)]">Sizes, fire ratings and hardware are set during professional design development.</li>
         </ul>
       </div>
       <div>
-        <h3 className="font-mono text-[10px] font-bold tracking-[0.16em] text-[#7fd4ec]">MATERIAL SUGGESTIONS</h3>
-        <ul className="mt-1.5 space-y-1 text-[13px] leading-snug text-slate-300">
+        <h3 className="text-xs font-semibold text-[var(--accent-soft)]">Material suggestions</h3>
+        <ul className="mt-1.5 space-y-1 text-[13px] leading-snug text-[var(--dim)]">
           <li>Structure & walls — specified by the structural engineer for the location</li>
           <li>Roofing, glazing & finishes — selected against local climate and budget</li>
           <li>Preliminary quantities price from recorded market prices in Market Intelligence</li>
@@ -803,7 +823,7 @@ function downloadPack(
   status: string, revision: number,
 ) {
   const pdf = new PdfBuilder(true);
-  const statusLabel = STATUS_LABEL[status] ?? status;
+  const statusLabel = (STATUS_LABEL[status] ?? status) ?? status;
   const date = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
   const block = (drawing: string, sheetTitle: string) => pdf.titleBlock([
     ["Project", title], ["Drawing", `${drawing} — ${sheetTitle}`],
@@ -834,7 +854,7 @@ function downloadPack(
     "professional design team, not an assumption this pack has made for you.",
     104, 11, 16, 0.25);
   y = pdf.paragraph(56, y + 10,
-    "Legend: dark teal = living/parlour, navy = bedroom, steel blue = bathroom, brown = kitchen, " +
+    "Legend: deep teal = living/parlour, grey = bedroom, teal = bathroom, bronze = kitchen, " +
     "grey = circulation/garage, green = study/other. Furniture is indicative only.",
     104, 10.5, 15, 0.3);
   y = pdf.paragraph(56, y + 14,
@@ -916,8 +936,12 @@ function downloadPack(
     sy += 15;
   }
   sy += 10;
-  pdf.text(440, sy, "Door & window schedule (concept counts)", 12, true, 0.1); sy += 20;
-  pdf.text(440, sy, `Doors ${rooms.length + 1} no. · Windows ${Math.max(rooms.length, req.bedrooms * 2 + 4)} no.`, 9.5, false, 0.2); sy += 24;
+  pdf.text(440, sy, "Door & window schedule", 12, true, 0.1); sy += 20;
+  sy = pdf.paragraph(440, sy,
+    "Openings are not modelled at concept stage, so no door or window counts are stated here. " +
+    "Place real doors and windows on the Studio plan once this becomes a project and the schedules " +
+    "will measure them from the model.",
+    58, 9.5, 14, 0.3); sy += 10;
   pdf.text(440, sy, "Preliminary quantity note", 12, true, 0.1); sy += 20;
   sy = pdf.paragraph(440, sy,
     `Modelled floor area ${rooms.reduce((s, r) => s + r.width * r.length, 0).toFixed(0)} m2. ` +

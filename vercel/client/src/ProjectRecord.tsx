@@ -29,21 +29,21 @@ export function useRecordInvalidate(projectId: number, invalidate: () => void) {
 }
 
 export const REV_STATUS: Record<Revision["status"], [string, string]> = {
-  draft: ["Draft", "bg-slate-500/12 text-slate-600 dark:text-slate-300"],
-  for_review: ["In review", "bg-[#e8a13a]/15 text-[#8a5a06] dark:text-[#e8a13a]"],
-  issued: ["Issued", "bg-[#2fb6d9]/15 text-[#0b5a73] dark:text-[#7fd4ec]"],
-  approved: ["Approved", "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"],
-  superseded: ["Superseded", "bg-slate-500/10 text-slate-500 line-through"],
+  draft: ["Draft", "bg-[var(--surface-3)] text-[var(--dim)]"],
+  for_review: ["In review", "bg-[color-mix(in_srgb,var(--amber)_15%,transparent)] text-[var(--warning-text)]"],
+  issued: ["Issued", "bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] text-[var(--accent-soft)]"],
+  approved: ["Approved", "bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]"],
+  superseded: ["Superseded", "bg-[var(--surface-3)] text-[var(--dim)] line-through"],
 };
 export const APPR_STATUS: Record<Approval["status"], [string, string]> = {
-  pending: ["In review", "bg-[#e8a13a]/15 text-[#8a5a06] dark:text-[#e8a13a]"],
-  approved: ["Approved", "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"],
-  changes_requested: ["Changes requested", "bg-orange-500/15 text-orange-700 dark:text-orange-300"],
-  rejected: ["Rejected", "bg-red-500/12 text-red-700 dark:text-red-300"],
+  pending: ["In review", "bg-[color-mix(in_srgb,var(--amber)_15%,transparent)] text-[var(--warning-text)]"],
+  approved: ["Approved", "bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]"],
+  changes_requested: ["Changes requested", "bg-[color-mix(in_srgb,var(--amber)_15%,transparent)] text-[var(--warning-text)]"],
+  rejected: ["Rejected", "bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] text-[var(--danger)]"],
 };
 
 export function StatusPill({ label, cls }: { label: string; cls: string }) {
-  return <span className={`shrink-0 rounded-full px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-wide ${cls}`}>{label}</span>;
+  return <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${cls}`}>{label}</span>;
 }
 
 const when = (iso: string) =>
@@ -52,60 +52,163 @@ const when = (iso: string) =>
 /* ---------------- The shared project record ---------------- */
 
 const SECTIONS = [
+  ["record", "Record"],
   ["files", "Files, drawings & models"],
   ["tasks", "Tasks"],
-  ["revisions", "Revisions"],
-  ["approvals", "Approvals"],
   ["team", "Team"],
-  ["activity", "Activity"],
 ] as const;
 
 export function ProjectRecordTab({ data, invalidate, goTab }: {
   data: Detail; invalidate: () => void; goTab: (t: string) => void;
 }) {
   const p = data.project!;
-  const [section, setSection] = useState<string>("files");
+  const [section, setSection] = useState<string>("record");
   const record = useProjectRecord(p.id);
   const rec = record.data;
   const openTasks = data.tasks.filter((t) => !t.done).length;
   const pending = rec?.approvals.filter((a) => a.status === "pending").length ?? 0;
 
   return (
-    <section className="mt-8">
-      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <p className="font-mono text-sm text-[#8a6a35] dark:text-[#dcb87a]">SHARED FOUNDATION</p>
-        <h2 className="text-2xl font-bold tracking-tight">Project record</h2>
-        <p className="font-mono text-xs text-[var(--dim)]">ONE IDENTITY · EVERY DIVISION READS IT</p>
+    <section className="mt-3">
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 px-1">
+        <h2 className="text-2xl font-bold tracking-tight">Record</h2>
+        <p className="text-sm text-[var(--dim)]">
+          Revisions, approvals and the timeline in one place — held once, read by every division.
+          {pending ? ` ${pending} approval${pending === 1 ? "" : "s"} pending.` : ""}
+        </p>
       </div>
-      <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
-        Files, drawings, the model, tasks, revisions, approvals, the team and the audit trail for{" "}
-        {p.name}, held once rather than copied between divisions. A revision issued here is the
-        revision Engineering reviews and Build prices from.
-      </p>
 
-      <nav className="mt-5 flex flex-wrap gap-1.5" aria-label="Project record sections">
+      <nav className="mt-4 flex flex-wrap gap-1.5" aria-label="Project record sections">
         {SECTIONS.map(([id, label]) => (
           <button key={id} type="button" aria-pressed={section === id} onClick={() => setSection(id)}
-            className={`min-h-10 rounded-full px-4 text-sm font-semibold ${
-              section === id ? "bg-[var(--ink)] text-white dark:bg-[#c19a5b] dark:text-[#221806]" : "border border-[var(--border)] bg-[var(--surface)]"
+            className={`min-h-11 rounded-full px-4 text-sm font-semibold ${
+              section === id
+                ? "bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-[var(--text)] shadow-[inset_0_-2px_0_var(--accent)]"
+                : "border border-[var(--border)] bg-[var(--surface)] text-[var(--dim)]"
             }`}>
             {label}
             {id === "tasks" && openTasks > 0 ? ` (${openTasks})` : ""}
-            {id === "approvals" && pending > 0 ? ` (${pending})` : ""}
-            {id === "revisions" && rec?.revisions.length ? ` (${rec.revisions.length})` : ""}
+            {id === "record" && pending > 0 ? ` (${pending} pending)` : ""}
           </button>
         ))}
       </nav>
 
-      <div className="mt-6">
-        {section === "files" && <FilesSection data={data} rec={rec} goTab={goTab} onRevisions={() => setSection("revisions")} />}
+      <div className="mt-4">
+        {section === "record" && (
+          <div className="space-y-3">
+            <UnifiedRecord data={data} rec={rec} loading={record.isPending} goTab={goTab} />
+            <div className="grid items-start gap-3 xl:grid-cols-2">
+              <RevisionsPanel data={data} invalidate={invalidate} />
+              <ApprovalsPanel data={data} invalidate={invalidate} />
+            </div>
+          </div>
+        )}
+        {section === "files" && <FilesSection data={data} rec={rec} goTab={goTab} onRevisions={() => setSection("record")} />}
         {section === "tasks" && <AllTasks data={data} invalidate={invalidate} goTab={goTab} />}
-        {section === "revisions" && <RevisionsPanel data={data} invalidate={invalidate} />}
-        {section === "approvals" && <ApprovalsPanel data={data} invalidate={invalidate} />}
         {section === "team" && <TeamSection data={data} goTab={goTab} />}
-        {section === "activity" && <ActivityPanel data={data} rec={rec} loading={record.isPending} />}
       </div>
     </section>
+  );
+}
+
+type RecordEntry = {
+  key: string; kind: "Revision" | "Approval" | "Timeline"; at: string; title: string;
+  status: string; owner: string; detail: string; tab: string;
+};
+
+/** One chronological record: revisions, approvals and audit timeline
+ * merged, filterable, with detail beside the list — not three lists. */
+function UnifiedRecord({ data: _data, rec, loading, goTab }: {
+  data: Detail; rec: Record_ | undefined; loading: boolean; goTab: (t: string) => void;
+}) {
+  const [filter, setFilter] = useState<"All" | RecordEntry["kind"]>("All");
+  const [sel, setSel] = useState<RecordEntry | null>(null);
+  const entries: RecordEntry[] = [
+    ...(rec?.revisions ?? []).map((r): RecordEntry => ({
+      key: `rev-${r.id}`, kind: "Revision", at: r.createdAt,
+      title: `${r.reference ? `${r.reference} · ` : ""}${r.title} (rev ${r.revision})`,
+      status: REV_STATUS[r.status][0],
+      owner: r.approvedBy || r.checkedBy || "Unassigned",
+      detail: [r.kind, divisionById(r.division).name, r.notes].filter(Boolean).join(" · "),
+      tab: r.division,
+    })),
+    ...(rec?.approvals ?? []).map((a): RecordEntry => ({
+      key: `appr-${a.id}`, kind: "Approval", at: a.decidedAt ?? a.createdAt,
+      title: a.title, status: APPR_STATUS[a.status][0],
+      owner: a.status === "pending" ? (a.requestedFrom || "Unassigned") : (a.decidedBy || "Unassigned"),
+      detail: [divisionById(a.division).name, a.dueDate && a.status === "pending" ? `due ${fmtDate(a.dueDate)}` : "", a.decisionNotes].filter(Boolean).join(" · "),
+      tab: a.division,
+    })),
+    ...(rec?.activity ?? []).map((a): RecordEntry => ({
+      key: `act-${a.id}`, kind: "Timeline", at: a.createdAt,
+      title: a.entity ? `${a.action} — ${a.entity}` : a.action,
+      status: "Recorded", owner: a.actor, detail: a.detail, tab: "record",
+    })),
+  ].sort((a, b) => b.at.localeCompare(a.at));
+  const visible = filter === "All" ? entries : entries.filter((e) => e.kind === filter);
+  return (
+    <Panel title="Revisions, approvals & timeline"
+      sub="One chronological record. Select an entry to see its detail beside the list; recording and deciding happen in the panels below.">
+      <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Record filter">
+        {(["All", "Revision", "Approval", "Timeline"] as const).map((f) => (
+          <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}
+            className={`min-h-10 rounded-full px-3.5 text-[13px] font-bold ${filter === f
+              ? "bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-[var(--text)]"
+              : "border border-[var(--border)] text-[var(--dim)]"}`}>
+            {f === "All" ? "All" : `${f}s`} ({f === "All" ? entries.length : entries.filter((e) => e.kind === f).length})
+          </button>
+        ))}
+      </div>
+      {loading ? <p className="mt-4 text-sm text-[var(--dim)]">Reading the record…</p>
+      : visible.length === 0 ? (
+        <Empty title="Nothing on the record yet">
+          Record the first revision or request the first approval below. Every important
+          action is then logged here in order, with the named person responsible.
+        </Empty>
+      ) : (
+        <div className={`mt-3 grid items-start gap-3 ${sel ? "lg:grid-cols-[minmax(0,1fr)_320px]" : ""}`}>
+          <ol className="divide-y divide-[var(--border)]">
+            {visible.slice(0, 30).map((e) => (
+              <li key={e.key}>
+                <button type="button" onClick={() => setSel(e)} aria-pressed={sel?.key === e.key}
+                  className="flex w-full flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2.5 text-left hover:bg-[var(--surface-2)]">
+                  <span className="w-28 shrink-0 font-mono text-[11px] font-bold tracking-wide text-[var(--dim)]">
+                    {e.kind.toUpperCase()}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-semibold leading-snug">{e.title}</span>
+                    <span className="block text-[13px] text-[var(--dim)]">
+                      {e.status} · With: {e.owner} · {when(e.at)}
+                    </span>
+                  </span>
+                  <span className="text-[var(--dim)]" aria-hidden>›</span>
+                </button>
+              </li>
+            ))}
+          </ol>
+          {sel && (
+            <aside className="app-panel h-fit px-4 py-4 lg:sticky lg:top-3" aria-label={`Record detail: ${sel.title}`}>
+              <div className="flex items-start justify-between gap-3">
+                <p className="text-xs font-semibold text-[var(--accent-soft)]">{sel.kind.toUpperCase()} · {sel.status.toUpperCase()}</p>
+                <button type="button" onClick={() => setSel(null)} aria-label="Close record detail" className="min-h-9 px-2 text-[var(--dim)]">✕</button>
+              </div>
+              <h3 className="mt-1 text-lg font-bold leading-snug tracking-tight">{sel.title}</h3>
+              <dl className="mt-3 space-y-1.5 text-sm">
+                <div className="flex justify-between gap-3"><dt className="text-[var(--dim)]">With</dt><dd className="text-right font-semibold">{sel.owner}</dd></div>
+                <div className="flex justify-between gap-3"><dt className="text-[var(--dim)]">Date</dt><dd className="font-semibold">{when(sel.at)}</dd></div>
+              </dl>
+              {sel.detail && <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">{sel.detail}</p>}
+              {sel.tab !== "record" && (
+                <button type="button" onClick={() => goTab(sel.tab)}
+                  className="mt-4 min-h-11 w-full rounded-md bg-[var(--accent)] px-4 text-sm font-bold text-[var(--on-accent)]">
+                  Open in {divisionById(sel.tab).name} →
+                </button>
+              )}
+            </aside>
+          )}
+        </div>
+      )}
+    </Panel>
   );
 }
 
@@ -119,14 +222,14 @@ function FilesSection({ data, rec, goTab, onRevisions }: {
       <Panel title="Drawings & models"
         sub="The live Studio model, plus every drawing and model revision on record."
         action={<button type="button" onClick={() => goTab("studio")} className={ghostBtn}>Open Studio</button>}>
-        <div className="mt-4 rounded-lg bg-[#0c1a2e] px-4 py-3.5 text-white">
-          <p className="font-mono text-[10px] tracking-[0.16em] text-[#dcb87a]">LIVE MODEL · STUDIO</p>
+        <div className="mt-4 rounded-lg bg-[var(--ink)] px-4 py-3.5 text-[var(--text)]">
+          <p className="text-xs font-semibold text-[var(--bronze-bright)]">Live model · studio</p>
           <p className="mt-1 font-semibold">
             {data.rooms.length
               ? `${data.rooms.length} rooms · ${data.rooms.reduce((s, r) => s + r.width * r.length, 0).toFixed(0)} m² · ${floors.length} floor${floors.length === 1 ? "" : "s"}`
               : "Nothing modelled yet"}
           </p>
-          <p className="mt-0.5 text-xs leading-relaxed text-slate-400">
+          <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--dim)]">
             {data.rooms.length
               ? "This is the model Engineering checks and the takeoff measures. Record a revision whenever you issue it, so the team knows which state they're pricing."
               : "Draw rooms in Studio and the model appears here, checked by Engineering and measured into the BOQ."}
@@ -197,7 +300,7 @@ function AllTasks({ data, invalidate, goTab }: {
       <div className="mt-4 flex flex-wrap gap-1.5" role="group" aria-label="Task filter">
         {([["open", "Open"], ["overdue", "Overdue"], ["all", "All"], ...DIVISIONS.map((d) => [d.id, d.name] as [string, string])] as [string, string][]).map(([id, label]) => (
           <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(id)}
-            className={`min-h-9 rounded-full px-3 text-xs font-semibold ${filter === id ? "bg-[var(--ink)] text-white dark:bg-[#c19a5b] dark:text-[#221806]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+            className={`min-h-9 rounded-full px-3 text-xs font-semibold ${filter === id ? "bg-[var(--ink)] text-[var(--text)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
             {label}
           </button>
         ))}
@@ -209,14 +312,14 @@ function AllTasks({ data, invalidate, goTab }: {
           {tasks.map((t) => {
             const overdue = !t.done && t.dueDate && t.dueDate < data.today;
             return (
-              <li key={t.id} className={`flex flex-wrap items-center gap-3 rounded-xl border px-3.5 py-2.5 ${overdue ? "border-red-400/70 bg-red-500/[0.05]" : "border-[var(--border)]"}`}>
+              <li key={t.id} className={`flex flex-wrap items-center gap-3 rounded-xl border px-3.5 py-2.5 ${overdue ? "border-[color-mix(in_srgb,var(--danger)_70%,transparent)] bg-[color-mix(in_srgb,var(--danger)_5%,transparent)]" : "border-[var(--border)]"}`}>
                 <input type="checkbox" checked={t.done} onChange={() => toggle.mutate(t)}
-                  aria-label={`Mark “${t.title}” ${t.done ? "open" : "done"}`} className="h-5 w-5 shrink-0 accent-[#0e7ea3]" />
+                  aria-label={`Mark “${t.title}” ${t.done ? "open" : "done"}`} className="h-5 w-5 shrink-0 accent-[var(--accent)]" />
                 <button type="button" onClick={() => goTab(t.division)} className="shrink-0 font-mono text-[11px] font-bold text-[var(--accent)]">
                   {divisionById(t.division).code} {divisionById(t.division).name.toUpperCase()}
                 </button>
                 <span className={`min-w-0 flex-1 font-medium ${t.done ? "text-[var(--dim)] line-through" : ""}`}>{t.title}</span>
-                <span className={`font-mono text-[11px] ${overdue ? "font-bold text-red-600 dark:text-red-400" : "text-[var(--dim)]"}`}>
+                <span className={`font-mono text-[11px] ${overdue ? "font-bold text-[var(--danger)]" : "text-[var(--dim)]"}`}>
                   {[t.priority === "high" ? "HIGH" : "", t.assignee, t.dueDate ? fmtDate(t.dueDate) : ""].filter(Boolean).join(" · ").toUpperCase()}
                 </span>
               </li>
@@ -239,7 +342,7 @@ function TeamSection({ data, goTab }: { data: Detail; goTab: (t: string) => void
         <ul className="mt-4 grid gap-3 sm:grid-cols-2">
           {data.team.map((m) => (
             <li key={m.id} className="rounded-xl border border-[var(--border)] px-4 py-3">
-              <p className="font-mono text-[10px] font-bold uppercase tracking-wide text-[var(--accent)]">
+              <p className="text-xs font-semibold text-[var(--accent)]">
                 {m.role || "Role not set"} · {divisionById(m.division).name}
               </p>
               <p className="mt-0.5 font-bold">{m.name}</p>
@@ -251,7 +354,7 @@ function TeamSection({ data, goTab }: { data: Detail; goTab: (t: string) => void
           ))}
         </ul>
       )}
-      <p className="mt-4 text-xs leading-relaxed text-[var(--dim)]">
+      <p className="mt-4 text-[13px] leading-relaxed text-[var(--dim)]">
         Recording a team doesn't give anyone sign-in access — the workspace is owner-private until
         invitations and role-based permissions ship. The access register in Administration is
         where you'll stage who gets which role.
@@ -281,8 +384,8 @@ export function ActivityPanel({ data, rec, loading }: {
         <ol className="mt-4 space-y-0">
           {audit.map((a) => (
             <li key={a.id} className="relative border-l border-[var(--border)] pb-4 pl-5 last:pb-1">
-              <span className="absolute -left-[5px] top-1.5 h-2.5 w-2.5 rotate-45 border border-[#c19a5b] bg-[var(--surface)]" aria-hidden />
-              <p className="font-mono text-[10px] uppercase tracking-wide text-[var(--dim)]">
+              <span className="absolute -left-[5px] top-1.5 h-2.5 w-2.5 rotate-45 border border-[var(--bronze)] bg-[var(--surface)]" aria-hidden />
+              <p className="text-xs font-semibold text-[var(--dim)]">
                 {new Date(a.createdAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · {a.actor}
               </p>
               <p className="text-sm"><span className="font-bold">{a.action}</span>{a.entity ? <> — {a.entity}</> : null}</p>
@@ -291,7 +394,7 @@ export function ActivityPanel({ data, rec, loading }: {
           ))}
         </ol>
       )}
-      <h3 className="mt-6 font-mono text-[11px] font-bold tracking-[0.16em] text-[var(--dim)]">
+      <h3 className="mt-6 text-xs font-semibold text-[var(--dim)]">
         {audit.length ? "EARLIER MILESTONES, FROM THE RECORDS" : "MILESTONES SO FAR, FROM THE RECORDS"}
       </h3>
       <ul className="mt-2 divide-y divide-[var(--border)] text-sm">
@@ -304,7 +407,7 @@ export function ActivityPanel({ data, rec, loading }: {
         ))}
       </ul>
       {audit.length === 0 && (
-        <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
+        <p className="mt-3 text-[13px] leading-relaxed text-[var(--dim)]">
           The live audit trail starts with your next important action — a revision, an approval
           decision, an issue, an AI question or a review.
         </p>
@@ -328,7 +431,7 @@ export function RevisionsPanel({ data, invalidate, division, title = "Revision r
 
   return (
     <Panel title={title}
-      sub="Drawings, models, reports and specifications with a real issue status. Issuing a newer revision of the same reference supersedes the old one — nothing is silently overwritten."
+      sub="Drawings, models, reports and specifications with a real issue status. Issuing needs a named checker, approval needs a named authorised professional, and issuing a newer revision of the same reference supersedes the old one — issued history is preserved, never edited or deleted."
       action={editing === null ? (
         <button type="button" onClick={() => setEditing("new")} className={primaryBtn}>Record a revision</button>
       ) : undefined}>
@@ -345,25 +448,45 @@ export function RevisionsPanel({ data, invalidate, division, title = "Revision r
           state of the design they reviewed.
         </Empty>
       ) : (
+        <>
+        {(() => {
+          const current = revs.filter((r) => r.status === "approved" || r.status === "issued");
+          return current.length ? (
+            <p className="mt-4 rounded-lg border border-[color-mix(in_srgb,var(--success)_40%,transparent)] bg-[color-mix(in_srgb,var(--success)_8%,transparent)] px-3.5 py-2.5 text-sm" role="status">
+              <span className="font-bold">Current issued / approved:</span>{" "}
+              {current.map((r) => `${r.reference || r.title} rev ${r.revision}${r.approvedBy ? ` (approved by ${r.approvedBy})` : r.checkedBy ? ` (checked by ${r.checkedBy})` : ""}`).join(" · ")}
+            </p>
+          ) : null;
+        })()}
         <ol className="mt-5 space-y-0">
           {revs.map((r) => {
             const doc = data.documents.find((d) => d.id === r.documentId);
             return (
               <li key={r.id} className="relative border-l border-[var(--border)] pb-5 pl-5 last:pb-1">
-                <span className={`absolute -left-[6px] top-1 h-3 w-3 rotate-45 ${r.status === "superseded" ? "border border-[var(--border)] bg-[var(--surface)]" : "bg-[#c19a5b]"}`} aria-hidden />
+                <span className={`absolute -left-[6px] top-1 h-3 w-3 rotate-45 ${r.status === "superseded" ? "border border-[var(--border)] bg-[var(--surface)]" : "bg-[var(--bronze)]"}`} aria-hidden />
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-xs font-bold text-[var(--accent)]">{r.reference || "NO REF"}</span>
                   <span className="rounded bg-[var(--bg)] px-2 py-0.5 font-mono text-xs font-bold">rev {r.revision}</span>
                   <StatusPill label={REV_STATUS[r.status][0]} cls={REV_STATUS[r.status][1]} />
-                  <span className="font-mono text-[10px] uppercase tracking-wide text-[var(--dim)]">
+                  <span className="text-xs font-semibold text-[var(--dim)]">
                     {r.kind} · {divisionById(r.division).name} · {when(r.createdAt)}
                   </span>
                   <span className="ml-auto flex items-center">
-                    <button type="button" onClick={() => setEditing(r)} className="min-h-9 px-2 font-mono text-xs font-bold text-[var(--accent)]">EDIT</button>
-                    <DeleteBtn label={`Delete revision ${r.reference || r.title} ${r.revision}`} onClick={() => remove.mutate(r.id)} />
+                    {["issued", "approved", "superseded"].includes(r.status) ? (
+                      <span className="font-mono text-[11px] font-bold tracking-wide text-[var(--dim)]">Preserved history</span>
+                    ) : (<>
+                      <button type="button" onClick={() => setEditing(r)} className="min-h-9 px-2 font-mono text-xs font-bold text-[var(--accent)]">Edit</button>
+                      <DeleteBtn label={`Delete revision ${r.reference || r.title} ${r.revision}`} onClick={() => remove.mutate(r.id)} />
+                    </>)}
                   </span>
                 </div>
                 <p className={`mt-0.5 font-semibold ${r.status === "superseded" ? "text-[var(--dim)]" : ""}`}>{r.title}</p>
+                {(r.checkedBy || r.approvedBy) && (
+                  <p className="text-xs text-[var(--dim)]">
+                    {r.checkedBy ? `Checked by ${r.checkedBy}` : ""}{r.checkedBy && r.approvedBy ? " · " : ""}
+                    {r.approvedBy ? `Approved by ${r.approvedBy} (authorised professional)` : ""}
+                  </p>
+                )}
                 {r.notes && <p className="text-sm leading-relaxed text-[var(--dim)]">{r.notes}</p>}
                 {doc && (
                   <a href={doc.url} target="_blank" rel="noreferrer" className="text-sm font-medium text-[var(--accent)] underline-offset-4 hover:underline">
@@ -374,6 +497,7 @@ export function RevisionsPanel({ data, invalidate, division, title = "Revision r
             );
           })}
         </ol>
+        </>
       )}
     </Panel>
   );
@@ -391,6 +515,7 @@ function RevisionForm({ data, existing, defaultDivision, onDone, onCancel }: {
     revision: existing?.revision ?? "P01",
     status: existing?.status ?? ("draft" as Revision["status"]),
     documentId: existing?.documentId?.toString() ?? "", notes: existing?.notes ?? "",
+    checkedBy: existing?.checkedBy ?? "", approvedBy: existing?.approvedBy ?? "",
   });
   const [error, setError] = useState("");
   const save = useMutation({
@@ -398,6 +523,7 @@ function RevisionForm({ data, existing, defaultDivision, onDone, onCancel }: {
       id: existing?.id ?? null, projectId: p.id, division: f.division, kind: f.kind,
       title: f.title.trim(), reference: f.reference.trim(), revision: f.revision.trim() || "P01",
       status: f.status, documentId: f.documentId ? Number(f.documentId) : null, notes: f.notes,
+      checkedBy: f.checkedBy.trim(), approvedBy: f.approvedBy.trim(),
     }),
     onSuccess: onDone,
     onError: (e) => setError(errMsg(e, "Couldn't save the revision.")),
@@ -406,6 +532,12 @@ function RevisionForm({ data, existing, defaultDivision, onDone, onCancel }: {
     <form className="mt-5 rounded-xl bg-[var(--bg)] p-4" onSubmit={(e) => {
       e.preventDefault();
       if (!f.title.trim()) { setError("Give the revision a title — what is this drawing or model?"); return; }
+      if ((f.status === "issued" || f.status === "approved") && !f.checkedBy.trim()) {
+        setError("Issuing needs a named checker. Who checked this revision?"); return;
+      }
+      if (f.status === "approved" && !f.approvedBy.trim()) {
+        setError("Approval needs a named authorised professional. Who approved this revision?"); return;
+      }
       setError(""); save.mutate();
     }}>
       <div className="grid gap-3 sm:grid-cols-3">
@@ -432,6 +564,12 @@ function RevisionForm({ data, existing, defaultDivision, onDone, onCancel }: {
             <option value="">No file linked{data.documents.length ? "" : " — upload one in Documents"}</option>
             {data.documents.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
+        </Field>
+        <Field label={f.status === "issued" || f.status === "approved" ? "Checked by (named checker, required)" : "Checked by (named checker)"}>
+          <input value={f.checkedBy} onChange={(e) => setF({ ...f, checkedBy: e.target.value })} placeholder="Name of the person who checked it" className={inputCls} {...FIELDS.saveRevision.checkedBy} />
+        </Field>
+        <Field label={f.status === "approved" ? "Approved by (authorised professional, required)" : "Approved by (authorised professional)"} className="sm:col-span-2">
+          <input value={f.approvedBy} onChange={(e) => setF({ ...f, approvedBy: e.target.value })} placeholder="Only a named authorised professional can approve — never the generator" className={inputCls} {...FIELDS.saveRevision.approvedBy} />
         </Field>
         <Field label="What changed" className="sm:col-span-3">
           <input value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder="Stair moved, kitchen enlarged, issued to the structural engineer…" className={inputCls} {...FIELDS.saveRevision.notes} />
@@ -480,10 +618,10 @@ export function ApprovalsPanel({ data, invalidate, division, title = "Approval r
       ) : (
         <ul className="mt-5 space-y-2">
           {items.map((a) => (
-            <li key={a.id} className={`rounded-xl border px-4 py-3 ${a.status === "pending" && a.dueDate && a.dueDate < data.today ? "border-red-400/70 bg-red-500/[0.04]" : "border-[var(--border)]"}`}>
+            <li key={a.id} className={`rounded-xl border px-4 py-3 ${a.status === "pending" && a.dueDate && a.dueDate < data.today ? "border-[color-mix(in_srgb,var(--danger)_70%,transparent)] bg-[color-mix(in_srgb,var(--danger)_4%,transparent)]" : "border-[var(--border)]"}`}>
               <div className="flex flex-wrap items-center gap-2">
                 <StatusPill label={APPR_STATUS[a.status][0]} cls={APPR_STATUS[a.status][1]} />
-                <span className="font-mono text-[10px] uppercase tracking-wide text-[var(--dim)]">
+                <span className="text-xs font-semibold text-[var(--dim)]">
                   {divisionById(a.division).name}
                   {a.dueDate && a.status === "pending" ? ` · due ${fmtDate(a.dueDate)}` : ""}
                 </span>
@@ -624,13 +762,13 @@ export function IssuesPanel({ data, invalidate }: { data: Detail; invalidate: ()
       ) : (
         <ul className="mt-4 space-y-2">
           {visible.map((i) => (
-            <li key={i.id} className={`rounded-xl border px-4 py-3 ${i.severity === "high" && i.status !== "resolved" && i.status !== "closed" ? "border-red-400/60 bg-red-500/[0.04]" : "border-[var(--border)]"}`}>
+            <li key={i.id} className={`rounded-xl border px-4 py-3 ${i.severity === "high" && i.status !== "resolved" && i.status !== "closed" ? "border-[color-mix(in_srgb,var(--danger)_60%,transparent)] bg-[color-mix(in_srgb,var(--danger)_4%,transparent)]" : "border-[var(--border)]"}`}>
               <div className="flex flex-wrap items-center gap-2">
                 <SeverityChip severity={i.severity} />
-                <span className="font-mono text-[11px] uppercase tracking-wide text-[var(--accent)]">{i.discipline}</span>
-                {i.sourceKey && <span className="font-mono text-[10px] text-[var(--dim)]">FROM THE CLASH RUN</span>}
+                <span className="text-xs font-semibold text-[var(--accent)]">{i.discipline}</span>
+                {i.sourceKey && <span className="font-mono text-[11px] text-[var(--dim)]">From the clash run</span>}
                 <span className="ml-auto flex items-center">
-                  <button type="button" onClick={() => setEditing(i)} className="min-h-9 px-2 font-mono text-xs font-bold text-[var(--accent)]">EDIT</button>
+                  <button type="button" onClick={() => setEditing(i)} className="min-h-9 px-2 font-mono text-xs font-bold text-[var(--accent)]">Edit</button>
                   <DeleteBtn label={`Delete issue ${i.title}`} onClick={() => remove.mutate(i.id)} />
                 </span>
               </div>
@@ -641,7 +779,7 @@ export function IssuesPanel({ data, invalidate }: { data: Detail; invalidate: ()
                   {(Object.keys(ISSUE_STATUS) as Issue["status"][]).map((s) => (
                     <button key={s} type="button" aria-pressed={i.status === s} disabled={setStatus.isPending}
                       onClick={() => setStatus.mutate({ i, status: s })}
-                      className={`min-h-9 rounded-full px-3 text-xs font-bold ${i.status === s ? "bg-[var(--ink)] text-white dark:bg-[#c19a5b] dark:text-[#221806]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+                      className={`min-h-9 rounded-full px-3 text-xs font-bold ${i.status === s ? "bg-[var(--ink)] text-[var(--text)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
                       {ISSUE_STATUS[s]}
                     </button>
                   ))}

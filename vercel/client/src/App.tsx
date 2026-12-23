@@ -1,10 +1,16 @@
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, setSessionToken } from "./api";
-import type { AppUser } from "./Auth";
+import type { AppUser, InitialMfaStep } from "./Auth";
+import { oauthCallbackParams } from "./Auth";
 import { Shell } from "./Shell";
-import { DIVISIONS, divisionById } from "./data";
+import { DIVISIONS, STAGES, divisionById } from "./data";
 import { AppIcon, BrandMark, divisionIcon } from "./AppIcons";
+import { DIVISION_ENV } from "./DivisionHeader";
+import {
+  filterAttention, loadDevicePrefs, saveDevicePrefs, type UserPrefs,
+} from "./prefs";
+import { setFormatPrefs } from "./data";
 
 /* Code-split views: the public launch page, the workspace shell and each
    heavy division load only when opened, so first paint carries the shell
@@ -12,6 +18,7 @@ import { AppIcon, BrandMark, divisionIcon } from "./AppIcons";
 const Landing = lazy(() => import("./Landing").then((m) => ({ default: m.Landing })));
 const AuthScreen = lazy(() => import("./Auth").then((m) => ({ default: m.AuthScreen })));
 const AccountPage = lazy(() => import("./Auth").then((m) => ({ default: m.AccountPage })));
+const OAuthCallbackHandler = lazy(() => import("./Auth").then((m) => ({ default: m.OAuthCallbackHandler })));
 const IntelligenceChat = lazy(() => import("./IntelligenceChat").then((m) => ({ default: m.IntelligenceChat })));
 const FieldMode = lazy(() => import("./FieldMode").then((m) => ({ default: m.FieldMode })));
 const Workspace = lazy(() => import("./Workspace").then((m) => ({ default: m.Workspace })));
@@ -24,16 +31,18 @@ const BillingPage = lazy(() => import("./Billing").then((m) => ({ default: m.Bil
 const MarketPage = lazy(() => import("./Market").then((m) => ({ default: m.MarketPage })));
 const DesignStudio = lazy(() => import("./DesignStudio").then((m) => ({ default: m.DesignStudio })));
 const StandardsPage = lazy(() => import("./Production").then((m) => ({ default: m.StandardsPage })));
+const GuidedTour = lazy(() => import("./Tour").then((m) => ({ default: m.GuidedTour })));
+const SettingsPage = lazy(() => import("./Settings").then((m) => ({ default: m.SettingsPage })));
 const IntegrationsPage = lazy(() => import("./Production").then((m) => ({ default: m.IntegrationsPage })));
 
 function ViewLoading({ label = "Loading" }: { label?: string }) {
   return (
     <div className="mx-auto max-w-6xl px-3 pb-8 pt-3 sm:px-4" role="status" aria-label={`${label} loading`}>
       <section className="app-panel px-5 py-8">
-        <p className="font-mono text-[10px] tracking-[0.22em] text-[#7fd4ec]">ARCHSPHERE</p>
+        <p className="text-xs font-semibold text-[var(--accent-soft)]">ARCHSPHERE</p>
         <p className="mt-2 text-lg font-bold tracking-tight">{label}…</p>
-        <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-white/10" aria-hidden>
-          <div className="h-full w-1/3 animate-pulse rounded-full bg-[#2fb6d9]" />
+        <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-[var(--surface-3)]" aria-hidden>
+          <div className="h-full w-1/3 animate-pulse rounded-full bg-[var(--accent)]" />
         </div>
       </section>
     </div>
@@ -48,7 +57,7 @@ type View =
   | { kind: "field" }
   | { kind: "account" }
   | { kind: "dashboard"; focus?: "home" | "projects" }
-  | { kind: "connect" }
+  | { kind: "connect"; tab?: "partners" }
   | { kind: "admin" }
   | { kind: "roadmap" }
   | { kind: "billing" }
@@ -56,11 +65,42 @@ type View =
   | { kind: "design" }
   | { kind: "standards" }
   | { kind: "integrations" }
+  | { kind: "settings" }
   | { kind: "create" }
   | { kind: "needsProject"; division: string }
   | { kind: "project"; id: number; tab: string };
 
 const STORAGE_KEY = "archsphere-current-project";
+
+/* One theme rule everywhere (landing, sign-in, workspace): LIGHT is
+   the default for every new visitor and every new account. The theme
+   changes only on an explicit tap — in Settings (Light / Dark /
+   System) or on a quick Light/Dark switch, which writes the same
+   saved choice. It never follows the phone's dark setting by default
+   and never flips on drag, swipe, scroll or pull-to-refresh: a
+   refresh simply re-reads the saved choice. The choice is kept on
+   this device and, for a signed-in account, on the account itself
+   (app_users.theme_preference), so it survives refresh, sign-out /
+   sign-in and reopening the app. */
+export type ThemePref = "dark" | "light";
+export type ThemeChoice = "light" | "dark" | "system";
+const THEME_KEY = "archsphere-theme-choice";
+/* The pre-Settings key held only light/dark from the old toggle, whose
+   dark could arrive by accident (system-dark default after a drag
+   refresh). It is retired, not migrated: everyone starts light and
+   chooses again deliberately. */
+const LEGACY_THEME_KEY = "archsphere-theme";
+function loadThemeChoice(): ThemeChoice {
+  try {
+    localStorage.removeItem(LEGACY_THEME_KEY);
+    const stored = localStorage.getItem(THEME_KEY);
+    if (stored === "light" || stored === "dark" || stored === "system") return stored;
+  } catch { /* private mode; the session still starts light */ }
+  return "light";
+}
+function saveThemeChoice(choice: ThemeChoice) {
+  try { localStorage.setItem(THEME_KEY, choice); } catch { /* private mode */ }
+}
 
 /* Hash routing: every view has a stable deep link (#/project/12/studio),
    so refresh restores the exact view, browser back/forward walk the
@@ -81,7 +121,7 @@ export function hashForView(view: View): string {
     case "field": return "#/field";
     case "account": return "#/account";
     case "dashboard": return view.focus === "projects" ? "#/projects" : "#/home";
-    case "connect": return "#/connect";
+    case "connect": return view.tab === "partners" ? "#/connect/partners" : "#/connect";
     case "admin": return "#/admin";
     case "roadmap": return "#/roadmap";
     case "billing": return "#/billing";
@@ -89,6 +129,7 @@ export function hashForView(view: View): string {
     case "design": return "#/design-studio";
     case "standards": return "#/standards";
     case "integrations": return "#/integrations";
+    case "settings": return "#/settings";
     case "create": return "#/projects/new";
     case "needsProject": return `#/division/${view.division}`;
     case "project": return `#/project/${view.id}/${view.tab}`;
@@ -111,7 +152,7 @@ export function viewFromHash(hash: string): View | null {
     case "home": case "dashboard": return { kind: "dashboard", focus: "home" };
     case "projects":
       return a === "new" ? { kind: "create" } : { kind: "dashboard", focus: "projects" };
-    case "connect": return { kind: "connect" };
+    case "connect": return a === "partners" ? { kind: "connect", tab: "partners" } : { kind: "connect" };
     case "admin": return { kind: "admin" };
     case "roadmap": return { kind: "roadmap" };
     case "billing": return { kind: "billing" };
@@ -119,6 +160,7 @@ export function viewFromHash(hash: string): View | null {
     case "design-studio": case "design": return { kind: "design" };
     case "standards": return { kind: "standards" };
     case "integrations": return { kind: "integrations" };
+    case "settings": return { kind: "settings" };
     case "division":
       return a && DIVISIONS.some((d) => d.id === a) ? { kind: "needsProject", division: a } : null;
     case "project": {
@@ -134,12 +176,43 @@ const isPublicView = (v: View) => v.kind === "landing" || v.kind === "auth";
 
 export function App() {
   const [view, setView] = useState<View>({ kind: "boot" });
+  const [oauthCallback, setOauthCallback] = useState(() => oauthCallbackParams() !== null);
+  const [authInitialError, setAuthInitialError] = useState("");
+  const [authInitialMfa, setAuthInitialMfa] = useState<InitialMfaStep | null>(null);
+  const [accountNotice, setAccountNotice] = useState("");
   const [currentProjectId, setCurrentProjectId] = useState<number | null>(() => {
     try {
       const saved = Number(localStorage.getItem(STORAGE_KEY));
       return saved > 0 ? saved : null;
     } catch { return null; }
   });
+  const [themeChoice, setThemeChoice] = useState<ThemeChoice>(loadThemeChoice);
+  const [systemDark, setSystemDark] = useState<boolean>(() => {
+    try { return window.matchMedia("(prefers-color-scheme: dark)").matches; }
+    catch { return false; }
+  });
+  /* "System" is the only choice that listens to the phone setting, and
+     only because the user explicitly picked it in Settings. */
+  useEffect(() => {
+    let mq: MediaQueryList;
+    try { mq = window.matchMedia("(prefers-color-scheme: dark)"); }
+    catch { return; }
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  const theme: ThemePref =
+    themeChoice === "system" ? (systemDark ? "dark" : "light") : themeChoice;
+  /* Browser chrome follows the same resolved theme, so a refresh can
+     never paint a black frame around a light app (or the reverse). */
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", theme === "dark" ? "#17191d" : "#faf8f4");
+    const scheme = document.querySelector('meta[name="color-scheme"]');
+    if (scheme) scheme.setAttribute("content", theme);
+  }, [theme]);
   const queryClient = useQueryClient();
   const intendedRef = useRef<View | null>(null);
   const viewRef = useRef<View>({ kind: "boot" });
@@ -148,8 +221,101 @@ export function App() {
   // door. The server decides which — the client never guesses.
   const access = useQuery({ queryKey: ["access"], queryFn: () => api.getAccess({}) });
   const [userOverride, setUserOverride] = useState<AppUser | null | undefined>(undefined);
+  /* The example type tapped on Home, carried into Projects (banner) and
+     then into New project (type pre-filled). Kept in sessionStorage so a
+     refresh on Projects keeps the "Start a … project" banner. */
+  const [initialProjectType, setInitialProjectTypeState] = useState<string | undefined>(() => {
+    try { return sessionStorage.getItem("archsphere-pending-type") ?? undefined; }
+    catch { return undefined; }
+  });
+  const setInitialProjectType = (type: string | undefined) => {
+    setInitialProjectTypeState(type);
+    try {
+      if (type) sessionStorage.setItem("archsphere-pending-type", type);
+      else sessionStorage.removeItem("archsphere-pending-type");
+    } catch { /* private mode; the in-memory value still carries the flow */ }
+  };
+  /* The division the user came from when they tapped Create on a division
+     gate. Carried through New project so creation lands directly on that
+     division's tab — the project model stays one shared record; only the
+     landing tab remembers where the user started. Kept in sessionStorage
+     so a refresh on New project keeps the destination. */
+  const [pendingDivision, setPendingDivisionState] = useState<string | undefined>(() => {
+    try {
+      const saved = sessionStorage.getItem("archsphere-pending-division") ?? undefined;
+      return saved && DIVISIONS.some((d) => d.id === saved) ? saved : undefined;
+    } catch { return undefined; }
+  });
+  const setPendingDivision = (division: string | undefined) => {
+    setPendingDivisionState(division);
+    try {
+      if (division) sessionStorage.setItem("archsphere-pending-division", division);
+      else sessionStorage.removeItem("archsphere-pending-division");
+    } catch { /* private mode; the in-memory value still carries the flow */ }
+  };
   const user = userOverride !== undefined ? userOverride : (access.data?.user ?? null);
   const isOwner = access.data?.isOwner === true && !user;
+  /* The one writer of the theme choice: Settings and every quick
+     Light/Dark switch go through here, so they can never disagree.
+     Applies immediately, saves on this device, and for a signed-in
+     account saves on the account too. Resolves true when there is no
+     account copy to save or it saved. */
+  const applyThemeChoice = async (choice: ThemeChoice): Promise<boolean> => {
+    setThemeChoice(choice);
+    saveThemeChoice(choice);
+    if (!user) return true;
+    try {
+      await api.setThemePreference({ themePreference: choice });
+      return true;
+    } catch { return false; }
+  };
+  const toggleTheme = () => {
+    void applyThemeChoice(theme === "dark" ? "light" : "dark");
+  };
+  /* Settings choices beyond appearance (language/region, currency,
+     units, notifications): same one-writer rule as the theme. Device
+     copy always; account copy when signed in, so they follow sign-in.
+     The founder's choices live on the device. */
+  const [prefs, setPrefs] = useState<UserPrefs>(loadDevicePrefs);
+  useEffect(() => { setFormatPrefs(prefs); }, [prefs]);
+  const applyPrefs = async (next: UserPrefs): Promise<boolean> => {
+    setPrefs(next);
+    saveDevicePrefs(next);
+    if (!user) return true;
+    try {
+      const r = await api.updateSettings({
+        language: next.language as "en-GB" | "en-US" | "fr-FR" | "es-ES" | "pt-PT" | "ar-EG",
+        regionCountry: next.regionCountry,
+        displayCurrency: next.displayCurrency,
+        units: next.units,
+        notif: next.notif,
+      });
+      setPrefs(r.prefs);
+      saveDevicePrefs(r.prefs);
+      void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      return true;
+    } catch { return false; }
+  };
+  const appliedAccountPrefsRef = useRef<number | null>(null);
+  useEffect(() => {
+    const accountUser = access.data?.user;
+    if (!accountUser || appliedAccountPrefsRef.current === accountUser.id) return;
+    appliedAccountPrefsRef.current = accountUser.id;
+    setPrefs(accountUser.prefs);
+    saveDevicePrefs(accountUser.prefs);
+  }, [access.data?.user]);
+  /* Sign-in / reopening with a session: the account's saved choice is
+     the truth (it may have been set on another device) and is mirrored
+     onto this device. Applied once per account per session so a later
+     refetch can never undo a fresh tap. */
+  const appliedAccountThemeRef = useRef<number | null>(null);
+  useEffect(() => {
+    const accountUser = access.data?.user;
+    if (!accountUser || appliedAccountThemeRef.current === accountUser.id) return;
+    appliedAccountThemeRef.current = accountUser.id;
+    setThemeChoice(accountUser.themePreference);
+    saveThemeChoice(accountUser.themePreference);
+  }, [access.data?.user]);
   /* Session rotation: a signed-in account's token rotates once a day while
      in use (14-day lifetime). Failure never signs anyone out by itself. */
   const rotatedRef = useRef(false);
@@ -162,8 +328,17 @@ export function App() {
   }, [access.data?.user]);
   useEffect(() => { viewRef.current = view; }, [view]);
   useEffect(() => {
+    if (oauthCallback) return;
     if (view.kind !== "boot") return;
     if (access.data) {
+      // A limited MFA-setup session (password passed, enrolment owed)
+      // must not land in the workspace: send it to sign in again, and
+      // the password step returns the enrolment screen instead.
+      if (access.data.mfaSetupRequired) {
+        setView({ kind: "auth", mode: "signin" });
+        window.history.replaceState(null, "", "#/signin");
+        return;
+      }
       const intended = viewFromHash(window.location.hash);
       const signedIn = access.data.isOwner || Boolean(access.data.user);
       if (signedIn) {
@@ -182,7 +357,7 @@ export function App() {
         window.history.replaceState(null, "", "#/");
       }
     } else if (access.isError) setView({ kind: "landing" });
-  }, [view.kind, access.data, access.isError]);
+  }, [view.kind, access.data, access.isError, oauthCallback]);
 
   /* Browser back / forward and pasted deep links. */
   useEffect(() => {
@@ -209,6 +384,26 @@ export function App() {
     enabled: view.kind !== "landing" && view.kind !== "boot" && view.kind !== "auth",
   });
   const projects = dashboard.data?.projects ?? [];
+
+  /* Guided-tour state lives with the other hooks, above every early
+     return — hook order must never depend on the current view. */
+  const [tourOpen, setTourOpen] = useState(false);
+  const tourDecidedRef = useRef(false);
+  useEffect(() => {
+    /* Wait for the account read as well as the dashboard: deciding on
+       dashboard alone races sign-in and re-shows the tour to an account
+       that already finished it on another device. */
+    if (tourDecidedRef.current || !dashboard.data || !access.data) return;
+    tourDecidedRef.current = true;
+    let deviceDone = false;
+    try { deviceDone = localStorage.getItem("archsphere-tour-done") === "1"; } catch { /* private mode */ }
+    if (!deviceDone && !(access.data.user?.tourDone)) setTourOpen(true);
+  }, [dashboard.data, access.data]);
+  useEffect(() => {
+    const replay = () => setTourOpen(true);
+    window.addEventListener("archsphere:replay-tour", replay);
+    return () => window.removeEventListener("archsphere:replay-tour", replay);
+  }, []);
 
   /* Phase 6 measured timings: one page-load and one dashboard-load
      sample per session, reported for the founder performance view.
@@ -261,10 +456,32 @@ export function App() {
     });
   };
   const openProjectTab = (id: number, tab: string) => {
+    // Billing notifications carry projectId 0: they open Billing, not a project.
+    if (id === 0 || tab === "billing") return go({ kind: "billing" });
     setCurrentProjectId(id);
     go({ kind: "project", id, tab });
   };
+  const startProject = (projectType?: string, division?: string) => {
+    setInitialProjectType(projectType);
+    /* Only a division gate sets a landing division; every other Create
+       entry point clears it, so a stale division can never hijack a
+       later, unrelated project creation. */
+    setPendingDivision(division);
+    go({ kind: "create" });
+  };
+  /* Home's example structures take the user to Projects, carrying the
+     type — Projects is the working structure, not the gallery again. */
+  const goProjects = (projectType?: string) => {
+    setInitialProjectType(projectType);
+    go({ kind: "dashboard", focus: "projects" });
+  };
   const onAuthDone = (signedInUser: AppUser) => {
+    appliedAccountPrefsRef.current = signedInUser.id;
+    setPrefs(signedInUser.prefs);
+    saveDevicePrefs(signedInUser.prefs);
+    appliedAccountThemeRef.current = signedInUser.id;
+    setThemeChoice(signedInUser.themePreference);
+    saveThemeChoice(signedInUser.themePreference);
     setUserOverride(signedInUser);
     queryClient.clear();
     const intended = intendedRef.current;
@@ -281,6 +498,8 @@ export function App() {
   const onSignOut = async () => {
     try { await api.signOut({}); } catch { /* session already gone */ }
     setSessionToken(null);
+    appliedAccountThemeRef.current = null;
+    appliedAccountPrefsRef.current = null;
     setUserOverride(null);
     intendedRef.current = null;
     setCurrentProjectId(null);
@@ -295,16 +514,48 @@ export function App() {
       : `${view.kind[0]!.toUpperCase()}${view.kind.slice(1)} · ARCHSPHERE`;
   }, [view]);
 
-  if (view.kind === "boot") return <BootSplash />;
+  if (oauthCallback) {
+    return (
+      <Suspense fallback={<BootSplash theme={theme} />}>
+        <OAuthCallbackHandler
+          theme={theme}
+          onDone={(signedInUser) => { setOauthCallback(false); onAuthDone(signedInUser); }}
+          onLinked={(linkedUser, message) => {
+            setOauthCallback(false);
+            setUserOverride(linkedUser);
+            setAccountNotice(message);
+            queryClient.clear();
+            go({ kind: "account" });
+          }}
+          onMfa={(step) => {
+            setOauthCallback(false);
+            setAuthInitialMfa(step);
+            setAuthInitialError("");
+            go({ kind: "auth", mode: "signin" });
+          }}
+          onError={(message) => {
+            setOauthCallback(false);
+            setAuthInitialError(message);
+            setAuthInitialMfa(null);
+            go({ kind: "auth", mode: "signin" });
+          }}
+        />
+      </Suspense>
+    );
+  }
+
+  if (view.kind === "boot") return <BootSplash theme={theme} />;
 
   if (view.kind === "landing") {
     return (
-      <Suspense fallback={<BootSplash />}>
+      <Suspense fallback={<BootSplash theme={theme} />}>
       <Landing
         onEnter={() => go({ kind: "dashboard" })}
         onAuth={(mode) => go({ kind: "auth", mode })}
         user={user}
         onSignOut={onSignOut}
+        theme={theme}
+        onToggleTheme={toggleTheme}
       />
       </Suspense>
     );
@@ -312,12 +563,17 @@ export function App() {
 
   if (view.kind === "auth") {
     return (
-      <Suspense fallback={<BootSplash />}>
+      <Suspense fallback={<BootSplash theme={theme} />}>
       <AuthScreen
         mode={view.mode}
+        theme={theme}
+        themeChoice={themeChoice}
+        onToggleTheme={toggleTheme}
         onMode={(mode) => go({ kind: "auth", mode })}
         onDone={onAuthDone}
         onBack={() => go({ kind: "landing" })}
+        initialError={authInitialError}
+        initialMfaStep={authInitialMfa}
       />
       </Suspense>
     );
@@ -333,9 +589,9 @@ export function App() {
     : view.kind;
 
   const viewLabel =
-    view.kind === "dashboard" ? (view.focus === "projects" ? "Projects" : "Ecosystem home")
+    view.kind === "dashboard" ? (view.focus === "projects" ? "Projects" : "Command Centre")
     : view.kind === "project"
-      ? view.tab === "overview" ? "Project overview"
+      ? view.tab === "overview" ? "Project structure"
         : view.tab === "record" ? "Project record"
         : view.tab === "documents" ? "Documents"
         : view.tab === "system" ? "Impact & Graph"
@@ -350,10 +606,37 @@ export function App() {
     : view.kind === "design" ? "Design Studio"
     : view.kind === "standards" ? "Global Standards Library"
     : view.kind === "integrations" ? "Integrations"
+    : view.kind === "settings" ? "Settings"
     : view.kind === "create" ? "New project"
     : view.kind === "connect" ? "Connect"
-    : view.kind === "admin" ? "Administration"
+    : view.kind === "admin" ? (isOwner ? "Administration" : "Your account")
     : "Roadmap";
+
+  /* First-minute guided tour: shown once to a first-time user — recorded
+     on the account for signed-up users and on this device for the founder,
+     so it never reappears on every sign-in or phone. Settings can replay
+     it. It walks the real app: the user's first project when they have
+     one, the labelled examples on Home when they do not. */
+  const finishTour = () => {
+    setTourOpen(false);
+    try { localStorage.setItem("archsphere-tour-done", "1"); } catch { /* private mode */ }
+    if (user) {
+      setUserOverride({ ...user, tourDone: true });
+      void api.completeTour({}).catch(() => undefined);
+    }
+  };
+  const tourShowView = (structureView: "structure" | "materials" | "schedule") => {
+    try { sessionStorage.setItem("archsphere-structure-view", structureView); } catch { /* private mode */ }
+    const first = projects[0];
+    if (first) {
+      if (!(view.kind === "project" && view.id === first.id && view.tab === "overview"))
+        openProjectTab(first.id, "overview");
+      window.setTimeout(() =>
+        window.dispatchEvent(new CustomEvent("archsphere:structure-view", { detail: structureView })), 450);
+    } else if (view.kind !== "dashboard") {
+      go({ kind: "dashboard", focus: "home" });
+    }
+  };
 
   const navigate = (target: string) => {
     if (target === "dashboard") return go({ kind: "dashboard", focus: "home" });
@@ -372,6 +655,7 @@ export function App() {
     if (target === "design") return go({ kind: "design" });
     if (target === "standards") return go({ kind: "standards" });
     if (target === "integrations") return go({ kind: "integrations" });
+    if (target === "settings") return go({ kind: "settings" });
     // Connect is both a division and the platform-wide directory; inside a
     // project it opens that project's team and suppliers.
     if (DIVISIONS.some((d) => d.id === target)) {
@@ -385,12 +669,16 @@ export function App() {
     <Shell
       active={active}
       viewLabel={viewLabel}
+      theme={theme}
+      themeChoice={themeChoice}
+      onToggleTheme={toggleTheme}
+      onThemeChoice={(choice) => { void applyThemeChoice(choice); }}
       projects={projects}
       currentProjectId={currentProjectId}
-      attention={dashboard.data?.attention ?? []}
+      attention={filterAttention(dashboard.data?.attention ?? [], prefs)}
       onNavigate={navigate}
       onSwitchProject={(id) => openProjectTab(id, view.kind === "project" ? view.tab : "overview")}
-      onCreate={() => go({ kind: "create" })}
+      onCreate={() => startProject()}
       onLanding={() => go({ kind: "landing" })}
       user={user}
       isOwner={isOwner}
@@ -403,46 +691,90 @@ export function App() {
         <div className="mx-auto grid max-w-6xl gap-3 px-3 pb-8 pt-3 sm:px-4 lg:grid-cols-[minmax(0,1fr)_300px]">
           <section className="app-panel">
             <div className="app-panel-head px-4 py-4 sm:px-5">
-              <p className="font-mono text-[10px] tracking-[0.22em] text-[#dcb87a]">NEW PROJECT · ANY COUNTRY · ANY PROJECT TYPE</p>
-              <h1 className="mt-1 text-2xl font-bold tracking-tight sm:text-3xl">Put any project, anywhere, into the ecosystem</h1>
+              <p className="text-xs font-semibold text-[var(--bronze-bright)]">New project · any country · any project type</p>
+              <h1 className="mt-1 page-title">Put any project, anywhere, into the ecosystem</h1>
               <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
                 A house, skyscraper, bridge, road, hospital, school, hotel, industrial plant or
-                infrastructure scheme — in any country. Jurisdiction, currency, units, coordinates,
-                weather/climate, regulations context and professional approval route travel with the
-                project instead of borrowing another place's assumptions.
+                infrastructure scheme — in any country. Creating the project — name,
+                country, place, type — is the only step you do: its structure is then
+                created automatically and opens straight away. You do not build the
+                structure yourself.
               </p>
+              {pendingDivision && (
+                <p className="mt-3 max-w-2xl rounded-md border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] px-3.5 py-2.5 text-sm leading-relaxed">
+                  You came from <strong>{divisionById(pendingDivision).name}</strong> — create
+                  the project and it opens straight into {divisionById(pendingDivision).name},
+                  on the same shared record every division uses.
+                  {pendingDivision === "site" && (
+                    <> Pick the real place below: its coordinates are what the weather
+                    and live map inside Site run on.</>
+                  )}
+                </p>
+              )}
+              <details className="explain">
+                <summary>What travels with the project</summary>
+                <p className="max-w-2xl pb-1 text-sm leading-relaxed text-[var(--dim)]">
+                  Jurisdiction, currency, units, coordinates, weather and climate, regulations
+                  context and the professional approval route — recorded for this place, instead
+                  of borrowing another place's assumptions.
+                </p>
+              </details>
             </div>
             <div className="p-4 sm:p-5">
               <ProjectForm
+                initialType={initialProjectType}
+                prefs={prefs}
                 onDone={(id) => {
+                  setInitialProjectType(undefined);
+                  const landingTab = pendingDivision ?? "overview";
+                  setPendingDivision(undefined);
                   queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-                  openProjectTab(id, "overview");
+                  openProjectTab(id, landingTab);
                 }}
-                onCancel={() => go({ kind: "dashboard", focus: "projects" })}
+                onCancel={() => {
+                  if (pendingDivision) {
+                    const division = pendingDivision;
+                    setPendingDivision(undefined);
+                    go({ kind: "needsProject", division });
+                  } else {
+                    go({ kind: "dashboard", focus: "projects" });
+                  }
+                }}
               />
             </div>
           </section>
           <aside className="app-panel h-fit">
             <div className="app-panel-head px-4 py-3">
-              <p className="font-mono text-[10px] tracking-[0.2em] text-[#7fd4ec]">WHAT OPENS NEXT</p>
-              <h2 className="mt-0.5 font-bold tracking-tight">Seven connected modules</h2>
+              <p className="text-xs font-semibold text-[var(--accent-soft)]">Created automatically for you</p>
+              <h2 className="mt-0.5 font-bold tracking-tight">Your structure opens straight away</h2>
+              <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
+                The moment the project is created, its workspace opens into this
+                structure — all from the project's real record. Nothing here is
+                yours to build by hand.
+              </p>
             </div>
-            <ul className="divide-y divide-white/8">
-              {DIVISIONS.map((d) => (
-                <li key={d.id} className="flex items-center gap-3 px-4 py-2.5">
-                  <span className="flex h-9 w-9 items-center justify-center rounded-md bg-[#2fb6d9]/12 text-[#7fd4ec]">
-                    <AppIcon name={divisionIcon(d.id)} className="h-[18px] w-[18px]" />
+            <ul className="divide-y divide-[var(--border)]">
+              {([
+                ["model", "3D structure", "Model tree, large 3D model and properties inspector"],
+                ["layers", "Material quantity", "Measured materials and the BOQ register"],
+                ["schedule", "Schedule Gantt", "Programme phases and dated tasks"],
+                ["grid", "BIM explorer", "The model data as a queryable grid"],
+                ["documents", "Documents & site", "Files, site photos and field records"],
+              ] as const).map(([icon, name, tagline]) => (
+                <li key={name} className="flex items-center gap-3 px-4 py-2.5">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] text-[var(--accent-soft)]">
+                    <AppIcon name={icon} className="h-[18px] w-[18px]" />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-bold leading-tight">{d.name}</span>
-                    <span className="block truncate text-xs text-[var(--dim)]">{d.tagline}</span>
+                    <span className="block text-sm font-bold leading-tight">{name}</span>
+                    <span className="block text-xs leading-relaxed text-[var(--dim)]">{tagline}</span>
                   </span>
-                  <span className="font-mono text-[10px] text-[#dcb87a]">{d.code}</span>
                 </li>
               ))}
             </ul>
-            <p className="border-t border-white/10 px-4 py-3 font-mono text-[9px] leading-relaxed tracking-wide text-slate-500">
-              ALL COUNTRIES · ALL PROJECT TYPES · 14 STAGES · ONE RECORD
+            <p className="border-t border-[var(--border)] px-4 py-3 text-[13px] leading-relaxed text-[var(--dim)]">
+              Plus the seven divisions, 14 stages and one shared record — all
+              countries, all project types.
             </p>
           </aside>
         </div>
@@ -450,7 +782,9 @@ export function App() {
 
       {view.kind === "dashboard" && (
         <Dashboard
-          data={dashboard.data}
+          data={dashboard.data
+            ? { ...dashboard.data, attention: filterAttention(dashboard.data.attention, prefs) }
+            : dashboard.data}
           loading={dashboard.isPending}
           error={dashboard.isError}
           focus={view.focus ?? "home"}
@@ -458,7 +792,7 @@ export function App() {
           onOpen={(id) => openProjectTab(id, "overview")}
           onOpenTab={openProjectTab}
           onSelectProject={setCurrentProjectId}
-          onCreate={() => go({ kind: "create" })}
+          onCreate={startProject}
           openConnect={() => go({ kind: "connect" })}
           isOwner={isOwner}
           onChat={() => go({ kind: "chat" })}
@@ -466,6 +800,9 @@ export function App() {
           onMarket={() => go({ kind: "market" })}
           onBilling={() => go({ kind: "billing" })}
           onRetry={() => void dashboard.refetch()}
+          onGoProjects={goProjects}
+          pendingType={initialProjectType}
+          onClearPendingType={() => setInitialProjectType(undefined)}
         />
       )}
 
@@ -474,34 +811,37 @@ export function App() {
           projects={projects}
           currentProjectId={currentProjectId}
           onSelectProject={setCurrentProjectId}
-          onCreateProject={() => go({ kind: "create" })}
+          onCreateProject={() => startProject()}
           onDesignStudio={() => go({ kind: "design" })}
           onOpenProjectTab={openProjectTab}
         />
       )}
 
       {view.kind === "account" && user && (
-        <AccountPage user={user} onUser={setUserOverride} onSignOut={onSignOut} onBilling={() => go({ kind: "billing" })} />
+        <>
+          {accountNotice && (
+            <p role="status" className="mx-auto mt-3 w-full max-w-6xl rounded-md border border-[color-mix(in_srgb,var(--success)_40%,transparent)] bg-[color-mix(in_srgb,var(--success)_8%,transparent)] px-4 py-3 text-sm font-semibold text-[var(--success)]">
+              {accountNotice}
+            </p>
+          )}
+          <AccountPage user={user} onUser={setUserOverride} onSignOut={onSignOut} onBilling={() => go({ kind: "billing" })} />
+        </>
       )}
       {view.kind === "account" && !user && (
         <div className="mx-auto max-w-2xl px-4 py-10">
           <section className="app-panel px-5 py-6">
-            <h1 className="text-xl font-bold tracking-tight">You're in the founder workspace</h1>
+            <h1 className="page-title">You're in the founder workspace</h1>
             <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
               Account settings belong to signed-up users. Create an account to see exactly what
               a new user gets — their own clean workspace — then sign out to return here.
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
               <button type="button" onClick={() => go({ kind: "billing" })}
-                className="min-h-11 rounded-md bg-[#c19a5b] px-5 text-sm font-bold text-[#221806]">
+                className="min-h-11 rounded-md bg-[var(--bronze)] px-5 text-sm font-bold text-[var(--on-bronze)]">
                 Founder billing & commercial model
               </button>
-              <button type="button" onClick={() => go({ kind: "admin" })}
-                className="min-h-11 rounded-md border border-white/20 px-5 text-sm font-bold">
-                Administration
-              </button>
               <button type="button" onClick={() => go({ kind: "auth", mode: "signup" })}
-                className="min-h-11 rounded-md border border-white/20 px-5 text-sm font-bold">
+                className="min-h-11 rounded-md border border-[var(--border)] px-5 text-sm font-bold">
                 Sign up as a new user
               </button>
             </div>
@@ -514,26 +854,43 @@ export function App() {
           projects={projects}
           currentProjectId={currentProjectId}
           onSelectProject={setCurrentProjectId}
-          onCreateProject={() => go({ kind: "create" })}
+          onCreateProject={() => startProject()}
           onOpenProjectTab={openProjectTab}
         />
       )}
 
-      {view.kind === "connect" && <ConnectPage onOpenProject={(id) => openProjectTab(id, "connect")} onBilling={() => go({ kind: "billing" })} />}
+      {view.kind === "connect" && <ConnectPage key={view.tab ?? "directory"} initialTab={view.tab} onOpenProject={(id) => openProjectTab(id, "connect")} onBilling={() => go({ kind: "billing" })} />}
 
-      {view.kind === "admin" && (
+      {view.kind === "admin" && isOwner && (
         <AdminPage onOpenProject={(id) => openProjectTab(id, "record")} onRoadmap={() => go({ kind: "roadmap" })} />
       )}
+      {view.kind === "admin" && !isOwner && user && (
+        <AccountPage user={user} onUser={setUserOverride} onSignOut={onSignOut} onBilling={() => go({ kind: "billing" })} />
+      )}
 
-      {view.kind === "roadmap" && <RoadmapPage onAdmin={() => go(isOwner ? { kind: "admin" } : { kind: "account" })} />}
+      {view.kind === "roadmap" && <RoadmapPage />}
 
       {view.kind === "billing" && <BillingPage isOwner={isOwner} />}
-      {view.kind === "market" && <MarketPage onOpenProjectTab={openProjectTab} />}
+      {view.kind === "market" && <MarketPage onOpenProjectTab={openProjectTab} onOpenConnect={() => go({ kind: "connect", tab: "partners" })} />}
       {view.kind === "design" && (
         <DesignStudio onOpenProject={(id) => openProjectTab(id, "studio")} />
       )}
       {view.kind === "standards" && <StandardsPage />}
       {view.kind === "integrations" && <IntegrationsPage />}
+      {view.kind === "settings" && (
+        <SettingsPage
+          choice={themeChoice}
+          resolved={theme}
+          onChoose={applyThemeChoice}
+          prefs={prefs}
+          onPrefs={applyPrefs}
+          user={user}
+          isOwner={isOwner}
+          onNavigate={navigate}
+          onSignOut={onSignOut}
+          onUser={setUserOverride}
+        />
+      )}
 
       {view.kind === "needsProject" && (
         <NeedsProject
@@ -541,7 +898,7 @@ export function App() {
           projects={projects}
           loading={dashboard.isPending}
           onPick={(id) => openProjectTab(id, view.division)}
-          onCreate={() => go({ kind: "create" })}
+          onCreate={() => startProject(undefined, view.division)}
         />
       )}
 
@@ -556,14 +913,78 @@ export function App() {
         />
       )}
       </Suspense>
+      {tourOpen && (
+        <Suspense fallback={null}>
+          <GuidedTour
+            hasProject={projects.length > 0}
+            onShowView={tourShowView}
+            onCreateProject={() => startProject()}
+            onDone={finishTour}
+          />
+        </Suspense>
+      )}
     </Shell>
   );
 }
 
 /**
+ * What each division will actually contain once a project exists — shown
+ * on the gate so Site, Engineering, Studio and the rest never look like
+ * the same screen wearing a different name. Every item names a panel or
+ * register that really ships inside that division's tab; nothing here is
+ * a mock-up of a tool that does not exist.
+ */
+const DIVISION_PREVIEW: Record<string, { title: string; detail: string }[]> = {
+  intelligence: [
+    { title: "Specialised agents", detail: "Architecture, engineering, site, regulations, cost and construction agents reading the same project record — not one generic chatbot." },
+    { title: "Intelligence brief", detail: "Facts, assumptions and estimates kept apart, with sources, confidence and what still needs human review." },
+    { title: "Suggested next tasks", detail: "Next actions drawn from what is actually recorded on this project, not generic advice." },
+    { title: "Standing warnings", detail: "Gaps and risks Intelligence can see across the other divisions, named plainly." },
+  ],
+  site: [
+    { title: "Weather & climate for building here", detail: "At the top of Site: live current weather, 7-day forecast and typical climate for the project's coordinates, with a plain-language building verdict." },
+    { title: "Map canvas", detail: "Boundaries, dimensions, setbacks, orientation and coverage turned into real numbers." },
+    { title: "Live GIS", detail: "Further down Site: the live OpenStreetMap place, map and nearby features within 500 m of the recorded coordinates." },
+    { title: "Feasibility report", detail: "An appraisal from your own numbers, read with the place's weather and climate." },
+  ],
+  studio: [
+    { title: "Floor plan & drafting sheet", detail: "Spaces modelled on the plan become the project's real rooms." },
+    { title: "3D model viewport", detail: "Model tree, large 3D model and properties inspector, built from those rooms." },
+    { title: "Areas, takeoff & revisions", detail: "Schedule of areas, quantity takeoff and the revision timeline for drawings and model." },
+    { title: "Shaded render", detail: "The model's real volumes in a material palette, for decisions and client conversations." },
+  ],
+  engineering: [
+    { title: "Disciplines", detail: "Structural, civil, electrical, mechanical / HVAC, plumbing, fire and more — coordinated on one record." },
+    { title: "Clash review", detail: "An automated coordination run across disciplines, with issues and reviews to work through." },
+    { title: "Engineering checks register", detail: "Checks worked with a named checker; preliminary calculation sheets show method and assumptions, and are never certified design." },
+    { title: "Approval records", detail: "Engineering approvals recorded against the project, not buried in email." },
+  ],
+  build: [
+    { title: "Bill of quantities", detail: "Measured lines priced from your recorded rates and quotations — prices are never invented." },
+    { title: "Construction programme", detail: "A schedule Gantt built from the project's real dated phases and tasks." },
+    { title: "Procurement", detail: "Supplier quotations and orders tracked through delivery to installation." },
+    { title: "Valuations & progress", detail: "Valuations, cashflow and progress measured against the budget." },
+  ],
+  connect: [
+    { title: "Project team", detail: "The architect, engineers, QS and contractor attached to this project." },
+    { title: "Firms & professionals", detail: "The directory of profiles and firms, with verification labels that stay honest." },
+    { title: "Suppliers & quotations", detail: "Quoted prices from suppliers that can become a real BOQ rate in Build." },
+    { title: "Marketplace", detail: "Materials, equipment and services from the businesses of the built environment." },
+  ],
+  twin: [
+    { title: "Asset register", detail: "Assets, warranties and the handover record for the finished building." },
+    { title: "Maintenance history", detail: "Inspection and maintenance rhythm kept per asset, across the building's life." },
+    { title: "As-built completeness", detail: "How complete the handover record really is, shown honestly." },
+    { title: "Meter readings", detail: "Source-labelled readings — manual, bill or named meter — never pretend telemetry." },
+  ],
+};
+
+/**
  * Divisions aren't free-floating tools; they work on a project's record.
  * When nothing is selected, the shell asks rather than opening an empty
- * imitation of the division.
+ * imitation of the division — but the gate is division-aware: each
+ * division previews its own contents, and creating from here lands
+ * directly on that division's tab.
  */
 function NeedsProject({ division, projects, loading, onPick, onCreate }: {
   division: string;
@@ -577,50 +998,101 @@ function NeedsProject({ division, projects, loading, onPick, onCreate }: {
     <div className="mx-auto max-w-4xl px-3 pb-8 pt-3 sm:px-4">
       <section className="app-panel">
         <div className="app-panel-head flex items-start gap-4 px-4 py-5 sm:px-5">
-          <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-[#2fb6d9]/40 bg-[#2fb6d9]/12 text-[#7fd4ec]">
+          <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] text-[var(--accent-soft)]">
             <AppIcon name={divisionIcon(d.id)} className="h-7 w-7" />
           </span>
           <div className="min-w-0">
-            <p className="font-mono text-[10px] tracking-[0.22em] text-[#dcb87a]">{d.code} / 07 · {d.name.toUpperCase()}</p>
-            <h1 className="mt-1 text-2xl font-bold tracking-tight sm:text-3xl">{d.name} works on a project</h1>
+            <p className="section-label"><span className="code-label text-[var(--bronze-bright)]">{d.code} / 07</span> · {DIVISION_ENV[d.id]?.environment}</p>
+            <h1 className="mt-1 page-title">{d.name} works on a project</h1>
             <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
               {d.blurb} Pick the project it should open inside — after that, every division stays
               with that project until you switch.
             </p>
+            <p className="mt-2 flex flex-wrap items-center gap-1" aria-label={`Lifecycle stages ${d.name} serves`}>
+              <span className="text-xs font-semibold text-[var(--dim)]">Serves</span>
+              {d.stages.map((s) => (
+                <span key={s} className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-xs font-semibold text-[var(--dim)]">
+                  <span className="code-label">{String(s + 1).padStart(2, "0")}</span> {STAGES[s]?.name}
+                </span>
+              ))}
+            </p>
           </div>
         </div>
         <div className="px-4 pb-5 sm:px-5">
+        <section aria-label={`${d.name} preview`} className="mt-5">
+          <h2 className="section-title">Inside {d.name}, once a project exists</h2>
+          <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+            This is {d.name}'s own workbench — every division has a different one,
+            all reading the same shared project record.
+          </p>
+          <ul className="mt-3 grid gap-px overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--border)] sm:grid-cols-2">
+            {(DIVISION_PREVIEW[d.id] ?? []).map((item) => (
+              <li key={item.title} className="bg-[var(--surface)] px-4 py-3.5">
+                <p className="flex items-baseline gap-2 text-sm font-bold leading-snug">
+                  <span aria-hidden className="text-[var(--accent-soft)]">✓</span>
+                  {item.title}
+                </p>
+                <p className="mt-1 pl-5 text-sm leading-relaxed text-[var(--dim)]">{item.detail}</p>
+              </li>
+            ))}
+          </ul>
+          {d.id === "site" && (
+            <div className="mt-3 rounded-lg border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] px-4 py-3.5">
+              <p className="text-sm font-bold leading-snug">
+                Weather &amp; live map live inside Site once a project with coordinates exists
+              </p>
+              <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+                There is no weather or map to show before then — both run on the
+                project's real place. Once the project exists: open its{" "}
+                <strong className="text-[var(--text)]">Site</strong> tab for{" "}
+                <strong className="text-[var(--text)]">“Weather &amp; climate for building here”</strong>{" "}
+                at the top, then scroll down to{" "}
+                <strong className="text-[var(--text)]">Live GIS</strong> for the live map.
+                The project's Structure overview also carries a{" "}
+                <strong className="text-[var(--text)]">“Location &amp; live weather”</strong> card.
+              </p>
+            </div>
+          )}
+        </section>
       {loading ? (
         <p className="mt-8 text-[var(--dim)]">Reading your projects…</p>
       ) : projects.length === 0 ? (
-        <div className="mt-8 rounded-xl border border-dashed border-[var(--border)] px-6 py-8">
+        <div className="mt-6 rounded-xl border border-dashed border-[var(--border)] px-6 py-8">
           <p className="font-bold">There's no project yet</p>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-            Create one real project and every division gets something to work on — the site checks
-            the plan, the model prices the BOQ, and the agents cite what's actually recorded.
+            Create one real project and {d.name} opens on it straight away — and every
+            other division gets something to work on too: the site checks the plan, the
+            model prices the BOQ, and the agents cite what's actually recorded.
           </p>
           <button type="button" onClick={onCreate}
-            className="mt-4 min-h-11 rounded-lg bg-[#c19a5b] px-5 text-sm font-bold text-[#221806]">
-            Create the first project
+            className="mt-4 min-h-11 rounded-lg bg-[var(--bronze)] px-5 text-sm font-bold text-[var(--on-bronze)]">
+            Create the first project — then open {d.name}
           </button>
         </div>
       ) : (
-        <ul className="mt-8 space-y-2">
+        <>
+        <h2 className="mt-6 section-title">Open {d.name} inside a project</h2>
+        <ul className="mt-3 space-y-2">
           {projects.map((p) => (
             <li key={p.id}>
               <button type="button" onClick={() => onPick(p.id)}
-                className="flex w-full flex-wrap items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5 py-4 text-left hover:border-[#c19a5b]">
+                className="flex w-full flex-wrap items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5 py-4 text-left hover:border-[var(--bronze)]">
                 <span className="min-w-0 flex-1">
                   <span className="block font-bold tracking-tight">{p.name}</span>
                   <span className="block text-sm text-[var(--dim)]">
                     {p.type}{[p.location, p.country].filter(Boolean).length ? ` · ${[p.location, p.country].filter(Boolean).join(", ")}` : ""}
                   </span>
                 </span>
-                <span className="font-mono text-xs font-bold text-[#8a6a35] dark:text-[#dcb87a]">OPEN {d.name.toUpperCase()} →</span>
+                <span className="text-sm font-bold text-[var(--accent-soft)]">Open {d.name} →</span>
               </button>
             </li>
           ))}
         </ul>
+        <button type="button" onClick={onCreate}
+          className="mt-4 min-h-11 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-5 text-sm font-bold hover:border-[var(--bronze)]">
+          Create a new project — then open {d.name}
+        </button>
+        </>
       )}
         </div>
       </section>
@@ -630,19 +1102,19 @@ function NeedsProject({ division, projects, loading, onPick, onCreate }: {
 
 
 /** First paint is the app itself, never a website: brand, modules, status. */
-function BootSplash() {
+function BootSplash({ theme }: { theme: ThemePref }) {
   return (
-    <div className="archsphere-app flex h-[100dvh] flex-col items-center justify-center px-6 text-center text-[var(--text)]" role="status" aria-label="Opening ARCHSPHERE">
+    <div className="archsphere-app flex h-[100dvh] flex-col items-center justify-center px-6 text-center text-[var(--text)]" data-theme={theme} role="status" aria-label="Opening ARCHSPHERE">
       <div className="app-splash flex flex-col items-center">
         <BrandMark className="h-20 w-20" />
         <p className="mt-5 text-2xl font-extrabold tracking-[0.28em]">ARCHSPHERE</p>
-        <p className="mt-1.5 font-mono text-[10px] tracking-[0.3em] text-[#7fd4ec]">ARCHITECTURE · ENGINEERING · CONSTRUCTION</p>
+        <p className="mt-1.5 font-mono text-[11px] tracking-[0.3em] text-[var(--accent-soft)]">ARCHITECTURE · ENGINEERING · CONSTRUCTION</p>
         <div className="mt-7 flex gap-1.5" aria-hidden>
           {DIVISIONS.map((d) => (
-            <span key={d.id} className="h-1.5 w-8 rounded-full bg-[#2fb6d9]/70" title={d.name} />
+            <span key={d.id} className="h-1.5 w-8 rounded-full bg-[color-mix(in_srgb,var(--accent)_70%,transparent)]" title={d.name} />
           ))}
         </div>
-        <p className="mt-4 font-mono text-[10px] tracking-[0.22em] text-slate-500">OPENING WORKSPACE…</p>
+        <p className="mt-4 text-xs font-semibold text-[var(--dim)]">Opening workspace…</p>
       </div>
     </div>
   );

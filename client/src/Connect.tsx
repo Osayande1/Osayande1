@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
-import { CURRENCIES, DIRECTORY_KINDS, DIVISIONS, PRODUCT_CATEGORIES, TEAM_ROLES, UNITS, compactMoney, money } from "./data";
+import { CURRENCIES, DIRECTORY_KINDS, DIVISIONS, PRODUCT_CATEGORIES, TEAM_ROLES, UNITS, compactMoney, fmtDate, money } from "./data";
 import type { Detail } from "./analysis";
 import { DeleteBtn, Empty, ErrorLine, FIELDS, Field, Panel, errMsg, ghostBtn, inputCls, primaryBtn } from "./ui";
+import { DivisionHeader } from "./DivisionHeader";
+import { Monogram, SegmentedTabs, VerificationBadge } from "./DivisionChrome";
+import { PartnerHub } from "./PartnerHub";
 
 type ConnectData = ApiResponse<typeof api, "getConnect">;
 type Entry = ConnectData["directory"][number];
@@ -14,52 +17,64 @@ const kindName = (k: string) => DIRECTORY_KINDS.find((d) => d.id === k)?.name ??
 
 /* ================= Global Connect page ================= */
 
-export function ConnectPage({ onOpenProject, onBilling }: { onOpenProject: (id: number) => void; onBilling?: () => void }) {
+export function ConnectPage({ onOpenProject, onBilling, initialTab }: { onOpenProject: (id: number) => void; onBilling?: () => void; initialTab?: "partners" }) {
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey: ["connect"], queryFn: () => api.getConnect({}) });
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ["connect"] });
     queryClient.invalidateQueries({ queryKey: ["dashboard"] });
   };
-  const [tab, setTab] = useState<"directory" | "marketplace">("directory");
+  const [tab, setTab] = useState<"directory" | "marketplace" | "partners">(initialTab ?? "directory");
+  const hub = useQuery({ queryKey: ["partner-hub"], queryFn: () => api.getPartnerHub({}) });
   const data = query.data;
 
   return (
-    <main className="mx-auto max-w-6xl px-5 pb-20 pt-10">
-      <p className="font-mono text-xs tracking-[0.2em] text-[var(--accent)]">06 · ARCHSPHERE CONNECT</p>
-      <h1 className="mt-2 text-3xl font-bold tracking-tight">Your firms, suppliers and prices</h1>
-      <p className="mt-2 max-w-2xl leading-relaxed text-[var(--dim)]">
-        Suppliers, manufacturers, contractors and professionals with listing tiers and verification
-        status; featured placements are labelled and never certify quality or reliability. Quotation
-        requests and ordinary enquiries are free. Everything plugs into projects: a supplier becomes
-        a procurement order, a priced material becomes a BOQ line, and completed transactions record
-        their commission transparently.
+    <main className="mx-auto max-w-6xl px-3 pb-20 pt-3 sm:px-4">
+      <DivisionHeader divisionId="connect" title="Your firms, suppliers, prices and partners"
+        tagline="The people and businesses of the built environment — directory, marketplace and the Partner Hub, plugged into your projects." />
+      <p className="mt-3 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
+        Suppliers, manufacturers, contractors and professionals, with listing tiers and
+        verification status — plus the Partner Hub, where companies partner with
+        ARCHSPHERE and with each other after founder approval. Featured placements are
+        labelled and never certify quality or reliability; quotation requests and
+        ordinary enquiries are free.
       </p>
+      <details className="explain">
+        <summary>How Connect plugs into projects</summary>
+        <p className="max-w-2xl pb-1 text-sm leading-relaxed text-[var(--dim)]">
+          A supplier becomes a procurement order, a priced material becomes a BOQ line,
+          and completed transactions record their commission transparently.
+        </p>
+      </details>
 
-      <nav className="mt-7 flex flex-wrap gap-1.5" aria-label="Connect sections">
-        {([["directory", `Directory${data ? ` (${data.directory.length})` : ""}`],
-           ["marketplace", `Marketplace${data ? ` (${data.products.length})` : ""}`]] as const).map(([id, label]) => (
-          <button key={id} type="button" aria-pressed={tab === id} onClick={() => setTab(id)}
-            className={`min-h-11 rounded-full px-5 text-sm font-semibold ${tab === id ? "bg-[var(--ink)] text-white dark:bg-[#2fb6d9] dark:text-[#06222e]" : "border border-[var(--border)] bg-[var(--surface)]"}`}>
-            {label}
-          </button>
-        ))}
-      </nav>
+      <div className="mt-5">
+        <SegmentedTabs label="Connect sections" active={tab}
+          tabs={[
+            { id: "directory", label: "Directory", badge: data ? String(data.directory.length) : undefined },
+            { id: "marketplace", label: "Marketplace", badge: data ? String(data.products.length) : undefined },
+            { id: "partners", label: "Partner Hub", badge: hub.data
+              ? hub.data.isFounder && hub.data.pendingCount > 0
+                ? `${hub.data.pendingCount} to decide`
+                : String(hub.data.partners.length)
+              : undefined },
+          ]}
+          onPick={(id) => setTab(id as typeof tab)} />
+      </div>
 
-      {query.isPending && <p className="mt-10 text-[var(--dim)]">Loading Connect…</p>}
-      {query.isError && (
+      {tab !== "partners" && query.isPending && <p className="mt-10 text-[var(--dim)]">Loading Connect…</p>}
+      {tab !== "partners" && query.isError && (
         <div className="app-panel mt-10 px-5 py-6" role="alert">
           <p className="font-bold">Couldn't load Connect.</p>
           <p className="mt-1 text-sm text-[var(--dim)]">The connection or server didn't answer. Nothing was changed.</p>
           <button type="button" disabled={query.isFetching} onClick={() => void query.refetch()}
-            className="mt-4 min-h-11 rounded-md bg-[#c19a5b] px-5 text-sm font-bold text-[#221806] disabled:opacity-60">
+            className="mt-4 min-h-11 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)] disabled:opacity-60">
             {query.isFetching ? "Retrying…" : "Retry"}
           </button>
         </div>
       )}
-      {data && (tab === "directory"
-        ? <Directory data={data} invalidate={invalidate} onBilling={onBilling} />
-        : <Marketplace data={data} invalidate={invalidate} onOpenProject={onOpenProject} />)}
+      {tab === "partners" && <PartnerHub onBilling={onBilling} />}
+      {data && tab === "directory" && <Directory data={data} invalidate={invalidate} onBilling={onBilling} />}
+      {data && tab === "marketplace" && <Marketplace data={data} invalidate={invalidate} onOpenProject={onOpenProject} />}
     </main>
   );
 }
@@ -84,13 +99,13 @@ function Directory({ data, invalidate, onBilling }: { data: ConnectData; invalid
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter by kind">
         {[{ id: "all", name: "Everyone" }, ...DIRECTORY_KINDS].map((k) => (
           <button key={k.id} type="button" aria-pressed={kind === k.id} onClick={() => setKind(k.id)}
-            className={`min-h-9 rounded-full px-3.5 text-xs font-bold ${kind === k.id ? "bg-[var(--ink)] text-white dark:bg-[#2fb6d9] dark:text-[#06222e]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+            className={`min-h-9 rounded-full px-3.5 text-xs font-bold ${kind === k.id ? "bg-[var(--ink)] text-[var(--text)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
             {k.name}{k.id !== "all" ? `s ${data.directory.filter((d) => d.kind === k.id).length}` : ""}
           </button>
         ))}
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#c19a5b]/50 bg-[#c19a5b]/[0.06] px-4 py-3">
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[color-mix(in_srgb,var(--bronze)_50%,transparent)] bg-[var(--bronze)]/[0.06] px-4 py-3">
         <p className="min-w-56 flex-1 text-sm leading-relaxed text-[var(--dim)]">
           <span className="font-bold text-[var(--text)]">Supplier listings:</span> Basic free ·
           Professional ₦10,000/month · Premium ₦30,000/month · annual −15%.
@@ -98,19 +113,77 @@ function Directory({ data, invalidate, onBilling }: { data: ConnectData; invalid
         </p>
         {onBilling && <button type="button" onClick={onBilling} className={ghostBtn}>Supplier plans in Billing</button>}
       </div>
+      {data.canVerifyDirectory
+        ? <DirectoryVerificationQueue invalidate={invalidate} isFounder={data.isFounder} />
+        : (
+          <p className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm leading-relaxed text-[var(--dim)]">
+            <span className="font-bold text-[var(--text)]">How verification works:</span> an entry's
+            owner can never verify or feature their own entry. Verification is done by the founder,
+            or by an independent verifier the founder appoints in the founder organisation
+            (Organisation admin or Project lead) — with the verifier's name, date and reason recorded
+            on the entry. Featured placement additionally needs an active Premium Supplier listing
+            and a verified entry. Set an entry to “pending” to ask for verification.
+          </p>
+        )}
+      {(() => {
+        const seen = new Map<string, Entry>();
+        const duplicates: Entry[] = [];
+        for (const d of data.directory) {
+          const key = d.name.trim().toLowerCase();
+          if (seen.has(key)) duplicates.push(d); else seen.set(key, d);
+        }
+        const triage = [
+          ...data.directory.filter((d) => d.verificationStatus === "pending")
+            .map((d) => ({ d, why: "Awaiting verification — accept by completing verification, or decline back to unverified" })),
+          ...duplicates.map((d) => ({ d, why: "Possible duplicate of an earlier entry with the same name" })),
+          ...data.directory.filter((d) => !d.location && !d.country)
+            .map((d) => ({ d, why: "No location recorded — a supplier without a place can't be priced for delivery" })),
+        ];
+        if (!triage.length) return null;
+        return (
+          <section className="app-panel" aria-label="Triage inbox">
+            <div className="app-panel-head px-4 py-3">
+              <p className="text-xs font-semibold text-[var(--accent-soft)]">Triage inbox</p>
+              <h3 className="text-[15px] font-bold tracking-tight">{triage.length} item{triage.length === 1 ? "" : "s"} to decide before they enter a workflow</h3>
+              <p className="text-xs text-[var(--dim)]">Accept into the directory properly, decline it, or mark it a duplicate — nothing drifts in undecided.</p>
+            </div>
+            <ul className="divide-y divide-[var(--border)]">
+              {triage.slice(0, 10).map(({ d, why }, i) => (
+                <li key={`${d.id}-${i}`} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                  <Monogram name={d.name} />
+                  <div className="min-w-40 flex-1">
+                    <p className="font-bold leading-snug">{d.name} <VerificationBadge status={d.verificationStatus} /></p>
+                    <p className="text-[13px] leading-relaxed text-[var(--dim)]">{why}</p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button type="button" onClick={() => setEditing(d)}
+                      className="min-h-10 rounded-md bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--on-accent)]">
+                      Accept — complete entry
+                    </button>
+                    <button type="button" onClick={() => remove.mutate(d.id)}
+                      className="min-h-10 rounded-md border border-[var(--border-strong)] px-3.5 text-xs font-bold hover:border-[var(--danger)]">
+                      {why.startsWith("Possible duplicate") ? "Duplicate — remove" : "Decline — remove"}
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })()}
       {editing && (
         <EntryForm entry={editing === "new" ? null : editing} invalidate={invalidate} onDone={() => setEditing(null)} />
       )}
 
       {data.directory.length === 0 && !editing ? (
-        <div className="blueprint-grid rounded-xl p-6 text-white sm:p-10">
+        <div className="app-panel p-6 text-[var(--text)] sm:p-10">
           <h2 className="max-w-md text-2xl font-bold tracking-tight">Start with the people you already call.</h2>
-          <p className="mt-3 max-w-lg text-sm leading-relaxed text-slate-300">
+          <p className="mt-3 max-w-lg text-sm leading-relaxed text-[var(--dim)]">
             Your cement supplier, the structural engineer you trust, the contractor from the last
             job. Once they're here, procurement knows them by name and their prices live in the
             marketplace next door.
           </p>
-          <button type="button" onClick={() => setEditing("new")} className="mt-6 min-h-12 rounded-lg bg-[#e8a13a] px-6 font-semibold text-[#2a1a02]">
+          <button type="button" onClick={() => setEditing("new")} className="mt-6 min-h-12 rounded-lg bg-[var(--accent)] px-6 font-semibold text-[var(--on-accent)]">
             Add the first entry
           </button>
         </div>
@@ -128,16 +201,12 @@ function Directory({ data, invalidate, onBilling }: { data: ConnectData; invalid
                   <h3 className="mt-1 text-lg font-bold tracking-tight">{d.name}</h3>
                   <p className="text-sm text-[var(--dim)]">{[d.location, d.country].filter(Boolean).join(", ") || "Location not recorded"}</p>
                   <p className="mt-2 flex flex-wrap gap-1.5">
-                    <span className="rounded-full bg-[#2fb6d9]/15 px-2.5 py-1 font-mono text-[10px] font-bold text-[#0b5a73] dark:text-[#7fd4ec]">
+                    <span className="rounded-full bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] px-2.5 py-1 font-mono text-[11px] font-bold text-[var(--accent-soft)]">
                       {d.listingTier.toUpperCase()} LISTING
                     </span>
-                    <span className={`rounded-full px-2.5 py-1 font-mono text-[10px] font-bold ${d.verificationStatus === "verified" ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : "bg-[#e8a13a]/15 text-[#8a5a06] dark:text-[#f2c14e]"}`}>
-                      {d.verificationStatus.toUpperCase()}
-                    </span>
+                    <VerificationBadge status={d.verificationStatus} />
                     {d.featured && (
-                      <span className="rounded-full bg-[#c19a5b]/20 px-2.5 py-1 font-mono text-[10px] font-bold text-[#8a6a35] dark:text-[#dcb87a]">
-                        FEATURED — PAID PLACEMENT
-                      </span>
+                      <span className="rounded-full border border-[var(--border-strong)] px-2.5 py-1 font-mono text-[11px] font-bold text-[var(--dim)]">Featured listing · paid placement</span>
                     )}
                   </p>
                   {(d.categories || d.serviceArea) && (
@@ -150,9 +219,26 @@ function Directory({ data, invalidate, onBilling }: { data: ConnectData; invalid
                     <p className="mt-1 text-sm">
                       <span className="font-semibold">Qualifications:</span>{" "}
                       <span className="text-[var(--dim)]">{d.qualifications}</span>{" "}
-                      <span className="font-mono text-[10px] font-bold text-[#8a5a06] dark:text-[#f2c14e]">
+                      <span className="font-mono text-[11px] font-bold text-[var(--warning-text)]">
                         {d.verificationStatus === "verified" ? "VERIFIED" : "SELF-DECLARED — NOT VERIFIED"}
                       </span>
+                    </p>
+                  )}
+                  {(d.verifiedBy || d.featuredBy || d.submittedByName) && (
+                    <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--dim)]">
+                      {d.verificationStatus === "verified" && d.verifiedBy
+                        ? <>Verified by <span className="font-semibold text-[var(--text)]">{d.verifiedBy}</span>
+                            {d.verifiedAt ? ` · ${fmtDate(d.verifiedAt.slice(0, 10))}` : ""}
+                            {d.verificationReason ? ` — ${d.verificationReason}` : ""}</>
+                        : d.verificationReason
+                          ? <>Verification: {d.verificationReason}</>
+                          : null}
+                      {d.featured && d.featuredBy
+                        ? <><br />Featured by {d.featuredBy}
+                            {d.featuredAt ? ` · ${fmtDate(d.featuredAt.slice(0, 10))}` : ""}
+                            {d.featuredReason ? ` — ${d.featuredReason}` : ""} (paid Premium placement)</>
+                        : null}
+                      {d.submittedByName ? <><br />Submitted by {d.submittedByName}</> : null}
                     </p>
                   )}
                   {d.portfolioUrl && (
@@ -164,9 +250,7 @@ function Directory({ data, invalidate, onBilling }: { data: ConnectData; invalid
                     </p>
                   )}
                 </div>
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--ink)] font-mono text-sm font-bold text-[#2fb6d9]" aria-hidden>
-                  {d.name.trim().slice(0, 1).toUpperCase()}
-                </span>
+                <Monogram name={d.name} size="lg" />
               </div>
               {d.notes && <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">{d.notes}</p>}
               <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-[var(--dim)]">
@@ -182,13 +266,166 @@ function Directory({ data, invalidate, onBilling }: { data: ConnectData; invalid
                   <a href={`mailto:${d.email}`} className="inline-flex min-h-10 items-center rounded-lg border border-[var(--border)] px-3.5 text-xs font-bold">Email</a>
                 )}
                 <button type="button" onClick={() => setEditing(d)} className="min-h-10 rounded-lg border border-[var(--border)] px-3.5 text-xs font-bold">Edit</button>
-                <button type="button" onClick={() => remove.mutate(d.id)} className="min-h-10 px-2 text-xs font-semibold text-[var(--dim)] hover:text-red-600">Remove</button>
+                <button type="button" onClick={() => remove.mutate(d.id)} className="min-h-10 px-2 text-xs font-semibold text-[var(--dim)] hover:text-[var(--danger)]">Remove</button>
               </div>
             </li>
           ))}
         </ul>
       )}
     </div>
+  );
+}
+
+/**
+ * Founder / independent-verifier queue (Phase 6 trust control). Only
+ * rendered when the server says this actor may verify: the founder, or a
+ * user the founder appointed in the founder organisation. Entries the
+ * actor's own workspace submitted are shown but cannot be decided here —
+ * the server refuses them too.
+ */
+function DirectoryVerificationQueue({ invalidate, isFounder }: { invalidate: () => void; isFounder: boolean }) {
+  const qc = useQueryClient();
+  const queue = useQuery({
+    queryKey: ["directory-verification-queue"],
+    queryFn: () => api.getDirectoryVerificationQueue({}),
+  });
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["directory-verification-queue"] });
+    invalidate();
+  };
+  const rows = queue.data?.entries ?? [];
+  const pending = rows.filter((r) => r.verificationStatus !== "verified");
+  return (
+    <Panel
+      title="Directory verification queue"
+      sub={isFounder
+        ? "You are the founder: verify entries other workspaces submitted, and feature verified Premium Supplier listings. Your own workspace's entries cannot be verified by you — an appointed independent verifier decides those. Every decision records verifier, date and reason, plus a billing/audit event."
+        : "You are a founder-appointed independent verifier: verify entries you did not submit, and feature verified Premium Supplier listings. Every decision records verifier, date and reason, plus a billing/audit event."}
+    >
+      {queue.isPending && <p className="mt-3 text-sm text-[var(--dim)]" role="status">Reading the verification queue…</p>}
+      {queue.isError && <ErrorLine error={errMsg(queue.error, "The queue couldn't load.")} />}
+      {queue.data && rows.length === 0 && (
+        <Empty title="No directory entries yet">
+          Entries submitted by any workspace appear here for verification. Nothing is verified
+          automatically, and an owner can never verify their own entry.
+        </Empty>
+      )}
+      {queue.data && rows.length > 0 && (
+        <>
+          <p className="mt-3 text-xs font-semibold text-[var(--dim)]">
+            {pending.length} AWAITING VERIFICATION · {rows.length - pending.length} VERIFIED · {rows.filter((r) => r.featured).length} FEATURED
+          </p>
+          <ul className="mt-3 space-y-2">
+            {rows.map((r) => <VerificationRow key={r.id} r={r} refresh={refresh} />)}
+          </ul>
+        </>
+      )}
+    </Panel>
+  );
+}
+
+type QueueEntry = ApiResponse<typeof api, "getDirectoryVerificationQueue">["entries"][number];
+
+function VerificationRow({ r, refresh }: { r: QueueEntry; refresh: () => void }) {
+  const [verifier, setVerifier] = useState("");
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const decide = useMutation({
+    mutationFn: (decision: "verify" | "reject" | "unverify" | "feature" | "unfeature") =>
+      api.verifyDirectoryEntry({ id: r.id, decision, verifierName: verifier.trim(), reason: reason.trim() }),
+    onSuccess: (res) => { setMessage(res.message); setError(""); refresh(); },
+    onError: (e) => setError(errMsg(e, "Couldn't record that decision.")),
+  });
+  const act = (decision: "verify" | "reject" | "unverify" | "feature" | "unfeature") => {
+    if (!verifier.trim()) { setError("Name the verifier — an unnamed check is not verification."); return; }
+    if (!reason.trim()) { setError("Record the reason — what was checked."); return; }
+    setError(""); decide.mutate(decision);
+  };
+  return (
+    <li className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3.5 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="min-w-0 flex-1 font-bold leading-snug">
+          {r.name}
+          <span className="font-normal text-[var(--dim)]"> · {kindName(r.kind)}
+            {r.discipline ? ` · ${r.discipline}` : ""}
+            {[r.location, r.country].filter(Boolean).length ? ` · ${[r.location, r.country].filter(Boolean).join(", ")}` : ""}
+          </span>
+        </p>
+        <span className="rounded-full bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] px-2.5 py-1 font-mono text-[11px] font-bold text-[var(--accent-soft)]">
+          {r.listingTier.toUpperCase()} LISTING
+        </span>
+        <span className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-bold ${r.verificationStatus === "verified" ? "bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]" : "bg-[color-mix(in_srgb,var(--amber)_15%,transparent)] text-[var(--warning-text)]"}`}>
+          {r.verificationStatus.toUpperCase()}
+        </span>
+        {r.featured && (
+          <span className="rounded-full bg-[color-mix(in_srgb,var(--bronze)_20%,transparent)] px-2.5 py-1 font-mono text-[11px] font-bold text-[var(--bronze)]">Featured — paid placement</span>
+        )}
+      </div>
+      <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
+        Submitted by {r.submittedByName || "the owning workspace"}
+        {r.email ? ` · ${r.email}` : ""}{r.contact ? ` · ${r.contact}` : ""}
+        {r.qualifications ? <><br />Qualifications (self-declared until verified): {r.qualifications}</> : null}
+        {r.verifiedBy ? <><br />Last decision by {r.verifiedBy}
+          {r.verifiedAt ? ` · ${fmtDate(r.verifiedAt.slice(0, 10))}` : ""}
+          {r.verificationReason ? ` — ${r.verificationReason}` : ""}</> : null}
+        {r.featuredBy ? <><br />Featured decision by {r.featuredBy}
+          {r.featuredAt ? ` · ${fmtDate(r.featuredAt.slice(0, 10))}` : ""}
+          {r.featuredReason ? ` — ${r.featuredReason}` : ""}</> : null}
+      </p>
+      {r.ownSubmission ? (
+        <p className="mt-2 text-sm leading-relaxed text-[var(--warning-text)]">
+          Submitted by your own workspace — you cannot verify or feature it.
+          {r.verificationStatus !== "verified"
+            ? " An appointed independent verifier must decide this entry."
+            : ""}
+        </p>
+      ) : (
+        <>
+          <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+            <input aria-label={`Verifier name for ${r.name}`} value={verifier}
+              onChange={(e) => setVerifier(e.target.value)}
+              placeholder="Verifier name (not the submitter)" className={inputCls}
+              {...FIELDS.verifyDirectoryEntry.verifierName} />
+            <input aria-label={`Verification reason for ${r.name}`} value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="What was checked (documents seen, called, visited…)" className={inputCls}
+              {...FIELDS.verifyDirectoryEntry.reason} />
+          </div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {r.verificationStatus !== "verified" && (
+              <button type="button" disabled={decide.isPending} onClick={() => act("verify")}
+                className="min-h-11 rounded-md bg-[color-mix(in_srgb,var(--success)_85%,transparent)] px-4 text-sm font-bold text-[var(--on-accent)] disabled:opacity-60">
+                Verify entry
+              </button>
+            )}
+            {r.verificationStatus === "verified" && !r.featured && (
+              <button type="button" disabled={decide.isPending} onClick={() => act("feature")} className={primaryBtn}>
+                Feature (Premium only)
+              </button>
+            )}
+            {r.featured && (
+              <button type="button" disabled={decide.isPending} onClick={() => act("unfeature")} className={ghostBtn}>
+                Remove featured
+              </button>
+            )}
+            {r.verificationStatus === "verified" && (
+              <button type="button" disabled={decide.isPending} onClick={() => act("unverify")} className={ghostBtn}>
+                Return to pending
+              </button>
+            )}
+            {r.verificationStatus !== "verified" && (
+              <button type="button" disabled={decide.isPending} onClick={() => act("reject")}
+                className="min-h-11 rounded-md border border-[color-mix(in_srgb,var(--danger)_50%,transparent)] px-4 text-sm font-bold text-[var(--danger-soft)] disabled:opacity-60">
+                Reject verification
+              </button>
+            )}
+          </div>
+        </>
+      )}
+      {message && <p role="status" className="mt-2 text-sm text-[var(--success)]">{message}</p>}
+      <ErrorLine error={error} />
+    </li>
   );
 }
 
@@ -235,22 +472,35 @@ function EntryForm({ entry, invalidate, onDone }: { entry: Entry | null; invalid
         <Field label="Services offered"><input value={f.services} onChange={set("services")} placeholder="Structural design, site supervision, BOQ preparation…" className={inputCls} {...FIELDS.saveDirectoryEntry.services} /></Field>
         <Field label="Qualifications (self-declared until verified)"><input value={f.qualifications} onChange={set("qualifications")} placeholder="BSc, MNIA, COREN reg. no.…" className={inputCls} {...FIELDS.saveDirectoryEntry.qualifications} /></Field>
         <Field label="Portfolio URL"><input value={f.portfolioUrl} onChange={set("portfolioUrl")} placeholder="Website or portfolio link" className={inputCls} {...FIELDS.saveDirectoryEntry.portfolioUrl} /></Field>
-        <Field label="Verification status">
-          <select aria-label="Verification status" value={f.verificationStatus}
-            onChange={(e) => setF({ ...f, verificationStatus: e.target.value as typeof f.verificationStatus })} className={inputCls}>
-            <option value="unverified">Unverified</option>
-            <option value="pending">Pending verification</option>
-            <option value="verified">Verified</option>
-          </select>
-        </Field>
-        <label className="flex min-h-11 items-center gap-2.5 text-sm font-semibold">
-          <input type="checkbox" checked={f.featured} onChange={(e) => setF({ ...f, featured: e.target.checked })} className="h-5 w-5" />
-          Featured placement (always labelled as paid promotion)
-        </label>
+        {/* Trust control (Phase 1): verification and featured placement
+            are never self-granted — a new entry starts unverified and
+            unfeatured, and an already-verified/featured entry keeps its
+            stored status (the server ignores these fields on edit). */}
+        {entry?.verificationStatus === "verified" ? (
+          <p className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm">
+            <span className="font-bold">Verification status: Verified</span>
+            <span className="block text-[13px] leading-relaxed text-[var(--dim)]">Set by {entry.verifiedBy || "independent verification"}{entry.verifiedAt ? ` · ${fmtDate(entry.verifiedAt.slice(0, 10))}` : ""}. It cannot be changed here — and changing the name, kind or email returns the entry to pending for re-verification.</span>
+          </p>
+        ) : (
+          <Field label="Verification status">
+            <select aria-label="Verification status" value={f.verificationStatus}
+              onChange={(e) => setF({ ...f, verificationStatus: e.target.value as typeof f.verificationStatus })} className={inputCls}>
+              <option value="unverified">Unverified</option>
+              <option value="pending">Pending verification</option>
+            </select>
+          </Field>
+        )}
+        {entry?.featured ? (
+          <p className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm">
+            <span className="font-bold">Featured placement</span>
+            <span className="block text-[13px] leading-relaxed text-[var(--dim)]">Set by {entry.featuredBy || "the founder / independent verifier"} for a verified Premium listing (always labelled as paid promotion). It cannot be changed here.</span>
+          </p>
+        ) : null}
         <Field label="Notes"><input value={f.notes} onChange={set("notes")} placeholder="Lead time, contact person…" className={inputCls} {...FIELDS.saveDirectoryEntry.notes} /></Field>
-        <p className="text-xs leading-relaxed text-[var(--dim)] sm:col-span-2">
+        <p className="text-[13px] leading-relaxed text-[var(--dim)] sm:col-span-2">
           Listing tier is not self-granted here: Basic is free, and Professional/Premium apply through
-          Billing after payment confirmation. Verification should reflect checks actually performed.
+          Billing after payment confirmation. Verification and featured placement are never self-granted
+          either — they come from independent verification or a founder action.
         </p>
         <div className="sm:col-span-2">
           <ErrorLine error={error} />
@@ -295,7 +545,7 @@ function Marketplace({ data, invalidate, onOpenProject }: {
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter by category">
           {["all", ...categories].map((c) => (
             <button key={c} type="button" aria-pressed={category === c} onClick={() => setCategory(c)}
-              className={`min-h-9 rounded-full px-3.5 text-xs font-bold ${category === c ? "bg-[var(--ink)] text-white dark:bg-[#2fb6d9] dark:text-[#06222e]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+              className={`min-h-9 rounded-full px-3.5 text-xs font-bold ${category === c ? "bg-[var(--ink)] text-[var(--text)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
               {c === "all" ? "Everything" : c}
             </button>
           ))}
@@ -307,47 +557,54 @@ function Marketplace({ data, invalidate, onOpenProject }: {
       )}
 
       {data.products.length === 0 && !editing ? (
-        <div className="blueprint-grid rounded-xl p-6 text-white sm:p-10">
+        <div className="app-panel p-6 text-[var(--text)] sm:p-10">
           <h2 className="max-w-md text-2xl font-bold tracking-tight">Prices you were actually quoted.</h2>
-          <p className="mt-3 max-w-lg text-sm leading-relaxed text-slate-300">
+          <p className="mt-3 max-w-lg text-sm leading-relaxed text-[var(--dim)]">
             Record a quotation once — material, supplier, price, lead time — and it's ready to drop
             into any project's bill of quantities or procurement list. No invented market prices,
             ever: this catalogue is only as real as what you put in it.
           </p>
-          <button type="button" onClick={() => setEditing("new")} className="mt-6 min-h-12 rounded-lg bg-[#e8a13a] px-6 font-semibold text-[#2a1a02]">
+          <button type="button" onClick={() => setEditing("new")} className="mt-6 min-h-12 rounded-lg bg-[var(--accent)] px-6 font-semibold text-[var(--on-accent)]">
             Record the first price
           </button>
         </div>
       ) : visible.length === 0 ? (
         <p className="text-[var(--dim)]">Nothing matches that search.</p>
       ) : (
-        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <ul className="app-panel divide-y divide-[var(--border)]" aria-label="Supplier catalogue">
           {visible.map((x) => (
-            <li key={x.id} className="flex flex-col rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
-              <p className="font-mono text-[11px] font-bold tracking-wide text-[var(--accent)]">{x.category.toUpperCase()}</p>
-              <h3 className="mt-1 font-bold leading-snug tracking-tight">{x.name}</h3>
-              <p className="mt-0.5 text-sm text-[var(--dim)]">{x.supplierName || "Supplier not linked"}</p>
-              <p className="mt-3 text-xl font-bold">{money(x.currency, x.price)}<span className="text-sm font-medium text-[var(--dim)]"> / {x.unit}</span></p>
-              <p className="mt-1 font-mono text-[11px] text-[var(--dim)]">
-                {x.leadTimeDays != null ? `${x.leadTimeDays} DAY LEAD · ` : ""}
-                {x.sourceDate
-                  ? `PRICED ${new Date(`${x.sourceDate}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }).toUpperCase()}`
-                  : `RECORDED ${new Date(x.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }).toUpperCase()}`}
-                {x.confidence !== "unknown" ? ` · ${x.confidence.toUpperCase()} CONFIDENCE` : ""}
-              </p>
-              <p className="mt-1 text-xs text-[var(--dim)]">
-                {x.source ? `Source: ${x.source}` : "No price source recorded — add the quotation it came from."}
-              </p>
-              {(x.brand || x.specification || x.availability || x.delivery) && (
-                <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
-                  {[x.brand, x.specification, x.availability, x.delivery ? `Delivery: ${x.delivery}` : ""].filter(Boolean).join(" · ")}
-                </p>
-              )}
-              {x.notes && <p className="mt-2 text-sm text-[var(--dim)]">{x.notes}</p>}
+            <li key={x.id} className="px-4 py-3.5">
+              <div className="flex flex-wrap items-start gap-3">
+                <Monogram name={x.supplierName || x.name} />
+                <div className="min-w-48 flex-1">
+                  <p className="font-mono text-[11px] font-bold tracking-wide text-[var(--accent-soft)]">{x.category.toUpperCase()}</p>
+                  <h3 className="font-bold leading-snug tracking-tight">{x.name}</h3>
+                  <p className="text-sm text-[var(--dim)]">
+                    {x.supplierName || "Supplier not linked"}
+                    {[x.brand, x.specification].filter(Boolean).length ? ` · ${[x.brand, x.specification].filter(Boolean).join(" · ")}` : ""}
+                  </p>
+                  <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
+                    {x.source ? `Source: ${x.source}` : "No price source recorded — add the quotation it came from."}
+                    {" · "}
+                    {x.sourceDate
+                      ? `Priced ${new Date(`${x.sourceDate}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`
+                      : `Recorded ${new Date(x.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`}
+                    {x.confidence !== "unknown" ? ` · ${x.confidence} confidence` : " · confidence not stated"}
+                    {x.leadTimeDays != null ? ` · ${x.leadTimeDays} day lead` : ""}
+                    {x.availability ? ` · ${x.availability}` : ""}
+                    {x.delivery ? ` · Delivery: ${x.delivery}` : ""}
+                  </p>
+                  {x.notes && <p className="mt-0.5 text-xs text-[var(--dim)]">{x.notes}</p>}
+                </div>
+                <div className="shrink-0 text-right">
+                  <p className="font-mono text-lg font-extrabold tabular-nums">{money(x.currency, x.price)}</p>
+                  <p className="font-mono text-[11px] text-[var(--dim)]">per {x.unit}</p>
+                </div>
+              </div>
               <UseProduct product={x} data={data} onOpenProject={onOpenProject} />
-              <div className="mt-3 flex gap-2 border-t border-[var(--border)] pt-3">
-                <button type="button" onClick={() => setEditing(x)} className="min-h-9 font-mono text-xs text-[var(--accent)]">EDIT PRICE</button>
-                <button type="button" onClick={() => remove.mutate(x.id)} className="min-h-9 font-mono text-xs text-[var(--dim)] hover:text-red-600">REMOVE</button>
+              <div className="mt-2 flex gap-2">
+                <button type="button" onClick={() => setEditing(x)} className="min-h-9 font-mono text-xs font-bold text-[var(--accent-soft)]">Edit price</button>
+                <button type="button" onClick={() => remove.mutate(x.id)} className="min-h-9 font-mono text-xs text-[var(--dim)] hover:text-[var(--danger)]">Remove</button>
               </div>
             </li>
           ))}
@@ -405,12 +662,12 @@ function Transactions({ data }: { data: ConnectData }) {
       sub="Quotation requests and ordinary enquiries are free. Commission applies only to a recorded transaction, inside the published range, with payer, delivery inclusion and tax disclosed. A completed transaction is one marked completed after delivery/service; cancellations, refunds and disputes keep their own status and do not count as earned commission. Buyer and seller are never both charged without a transparent agreed arrangement recorded in the notes.">
       <div className="mt-3 flex flex-wrap gap-2">
         {(market.data?.policy ?? []).map((p) => (
-          <span key={p.key} className="rounded-full bg-[#2fb6d9]/12 px-3 py-1.5 font-mono text-[11px] font-bold text-[#0b5a73] dark:text-[#7fd4ec]">
+          <span key={p.key} className="rounded-full bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] px-3 py-1.5 font-mono text-[11px] font-bold text-[var(--accent-soft)]">
             {p.label.toUpperCase()} {p.min}–{p.max}%
           </span>
         ))}
         {(market.data?.commissionEarned ?? []).map((e) => (
-          <span key={e.currency} className="rounded-full bg-emerald-500/12 px-3 py-1.5 font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+          <span key={e.currency} className="rounded-full bg-[color-mix(in_srgb,var(--success)_12%,transparent)] px-3 py-1.5 font-mono text-[11px] font-bold text-[var(--success)]">
             EARNED {money(e.currency, e.amount)} · {e.completed} COMPLETED
           </span>
         ))}
@@ -485,7 +742,7 @@ function Transactions({ data }: { data: ConnectData }) {
         </div>
         <div className="sm:col-span-2 lg:col-span-3">
           <button type="submit" disabled={save.isPending} className={primaryBtn}>Record transaction</button>
-          {message && <p role="status" className="mt-2 text-sm font-semibold text-emerald-700 dark:text-emerald-300">{message}</p>}
+          {message && <p role="status" className="mt-2 text-sm font-semibold text-[var(--success)]">{message}</p>}
           <ErrorLine error={error} />
         </div>
       </form>
@@ -509,7 +766,7 @@ function Transactions({ data }: { data: ConnectData }) {
                     {t.notes ? ` · ${t.notes}` : ""}
                   </p>
                 </div>
-                <span className="rounded-full bg-[#2fb6d9]/12 px-3 py-1 font-mono text-[10px] font-bold">{t.status.toUpperCase()}</span>
+                <span className="rounded-full bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] px-3 py-1 font-mono text-[11px] font-bold">{t.status.toUpperCase()}</span>
               </div>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {(["quoted", "ordered", "completed", "cancelled", "refunded", "disputed"] as const)
@@ -601,7 +858,7 @@ function UseProduct({ product, data, onOpenProject }: {
       </div>
       <ErrorLine error={error} />
       {done && (
-        <p className="mt-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+        <p className="mt-2 text-xs font-semibold text-[var(--success)]">
           {done}{" "}
           <button type="button" onClick={() => onOpenProject(Number(projectId))} className="text-[var(--accent)] underline">Open project</button>
         </p>
@@ -648,6 +905,7 @@ function ProductForm({ product, data, invalidate, onDone }: {
         e.preventDefault();
         if (!f.name.trim()) { setError("Name the material or product."); return; }
         if (f.price === "" || Number(f.price) < 0) { setError("Enter the quoted price."); return; }
+        if (!f.source.trim()) { setError("Name the source of this price — the quotation it came from."); return; }
         save.mutate();
       }}>
         <Field label="Material / product"><input value={f.name} onChange={set("name")} placeholder="Material / product name" className={inputCls} {...FIELDS.saveProduct.name} /></Field>
@@ -676,7 +934,7 @@ function ProductForm({ product, data, invalidate, onDone }: {
           </Field>
         </div>
         <Field label="Lead time (days)"><input inputMode="numeric" value={f.leadTimeDays} onChange={set("leadTimeDays")} placeholder="3" className={inputCls} {...FIELDS.saveProduct.leadTimeDays} /></Field>
-        <Field label="Price source (quotation)"><input value={f.source} onChange={set("source")} placeholder="Supplier quote ref / phone quote" className={inputCls} {...FIELDS.saveProduct.source} /></Field>
+        <Field label="Price source (quotation, required)"><input value={f.source} onChange={set("source")} placeholder="Supplier quote ref / phone quote" className={inputCls} {...FIELDS.saveProduct.source} /></Field>
         <Field label="Price date"><input type="date" value={f.sourceDate} onChange={set("sourceDate")} className={inputCls} aria-label="Date the price was quoted" /></Field>
         <Field label="Confidence">
           <select value={f.confidence} onChange={set("confidence")} className={inputCls} aria-label="Price confidence">
@@ -743,14 +1001,14 @@ export function ProjectConnect({ data, invalidate, goTab, openConnect }: {
               const mine = data.tasks.filter((t) => t.assignee === m.name);
               return (
                 <li key={m.id} className="flex items-start gap-3 rounded-xl border border-[var(--border)] px-4 py-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--ink)] font-mono text-sm font-bold text-[#2fb6d9]" aria-hidden>
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--ink)] font-mono text-sm font-bold text-[var(--accent)]" aria-hidden>
                     {m.name.trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase()}
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="font-semibold leading-tight">{m.name}</p>
                     <p className="text-sm text-[var(--dim)]">
                       {[m.role, m.firm].filter(Boolean).join(" · ")}{" "}
-                      <span className="rounded-full bg-[#2fb6d9]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#0b5a73] dark:text-[#7fd4ec]">
+                      <span className="rounded-full bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] px-2 py-0.5 font-mono text-[11px] font-bold text-[var(--accent-soft)]">
                         {m.accessRole.toUpperCase()}
                       </span>
                     </p>
@@ -792,7 +1050,7 @@ export function ProjectConnect({ data, invalidate, goTab, openConnect }: {
         <ErrorLine error={error} />
         {(connect.data?.directory ?? []).filter((d) => ["firm", "professional", "contractor"].includes(d.kind)).length > 0 && (
           <div className="mt-4">
-            <p className="font-mono text-[11px] uppercase tracking-wide text-[var(--dim)]">From your directory</p>
+            <p className="text-xs font-semibold text-[var(--dim)]">From your directory</p>
             <div className="mt-2 flex flex-wrap gap-1.5">
               {(connect.data?.directory ?? [])
                 .filter((d) => ["firm", "professional", "contractor"].includes(d.kind))
@@ -820,7 +1078,7 @@ export function ProjectConnect({ data, invalidate, goTab, openConnect }: {
                   <span className="font-mono text-xs text-[var(--dim)]">
                     {orders.length} ORDER{orders.length === 1 ? "" : "S"} · {money(p.currency, orders.reduce((x, o) => x + o.quantity * o.unitCost, 0))}
                   </span>
-                  {s.contact && <a href={`tel:${s.contact.replace(/[^\d+]/g, "")}`} className="font-mono text-xs font-bold text-[var(--accent)]">CALL</a>}
+                  {s.contact && <a href={`tel:${s.contact.replace(/[^\d+]/g, "")}`} className="font-mono text-xs font-bold text-[var(--accent)]">Call</a>}
                 </li>
               );
             })}
@@ -882,7 +1140,7 @@ function ProjectPrice({ product, data, invalidate, goTab }: {
         <span className="min-w-0 flex-1">
           <span className="font-semibold">{product.name}</span>
           <span className="text-sm text-[var(--dim)]"> · {product.supplierName || product.category}</span>
-          {foreign && <span className="ml-2 rounded-full bg-[#e8a13a]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#8a5a06] dark:text-[#e8a13a]">{product.currency}, PROJECT IS {p.currency}</span>}
+          {foreign && <span className="ml-2 rounded-full bg-[color-mix(in_srgb,var(--amber)_15%,transparent)] px-2 py-0.5 font-mono text-[11px] font-bold text-[var(--warning-text)]">{product.currency}, PROJECT IS {p.currency}</span>}
         </span>
         <span className="font-mono text-sm font-bold">{money(product.currency, product.price)} / {product.unit}</span>
       </div>
@@ -901,7 +1159,7 @@ function ProjectPrice({ product, data, invalidate, goTab }: {
           </button>
         ))}
         {done && (
-          <button type="button" onClick={() => goTab("build")} className="text-xs font-semibold text-emerald-700 underline dark:text-emerald-300">
+          <button type="button" onClick={() => goTab("build")} className="text-xs font-semibold text-[var(--success)] underline">
             ✓ {done} — view in Build
           </button>
         )}
