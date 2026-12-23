@@ -40,7 +40,7 @@ const FILES = [
   "server/src/actions.ts",
   "server/src/schema.ts",
   "client/dist/index.html",
-  "client/dist/assets/index-r5jpgb36.js",
+  "client/dist/assets/index-x6nj7bmt.js",
   "client/dist/assets/index-7ywyb72f.css",
   "client/src/cover-images.ts",
 ];
