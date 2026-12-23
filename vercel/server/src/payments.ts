@@ -1,4 +1,5 @@
 import type { Ctx } from "./vercel-shim.js";
+import { hostContracts } from "./vercel-privileged.js";
 import * as schema from "./schema.js";
 
 /**
@@ -16,6 +17,12 @@ import * as schema from "./schema.js";
  *   provider's verify API confirms status, amount, currency and reference.
  * - With no provider connected, nothing here invents a checkout: invoices
  *   are issued first and the founder confirms payment manually.
+ * - Sandbox testing only: ARCHSPHERE_PAYSTACK_API_BASE /
+ *   ARCHSPHERE_FLUTTERWAVE_API_BASE (see providerApiBase below) let the
+ *   verify call point at a local mock provider during a test run. They are
+ *   never set in production; unset, verification always goes to the real
+ *   provider. No real key is ever used in a test — test keys are
+ *   format-valid placeholders that no provider would accept.
  */
 
 export type ProviderKey = "paystack" | "flutterwave";
@@ -110,6 +117,26 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === "object" && !Array.isArray(v);
 }
 
+/**
+ * Provider API base URL. The real hosts are the default. The sandbox-test
+ * overrides (ARCHSPHERE_PAYSTACK_API_BASE /
+ * ARCHSPHERE_FLUTTERWAVE_API_BASE) exist ONLY so the checkout flow can be
+ * tested end to end against a local mock provider (no real key, no real
+ * money); they are read host-side in server/src/privileged.ts, because
+ * action code cannot read the environment. They are never set in
+ * production — unset, every verification goes to the real provider. If
+ * the privileged host function is unavailable, the real hosts are used.
+ * The calling action must declare hostContracts.hostProviderApiBases.
+ */
+export async function providerApiBase(ctx: Ctx, provider: ProviderKey): Promise<string> {
+  try {
+    const bases = await ctx.executePrivileged(hostContracts.hostProviderApiBases, {});
+    return provider === "paystack" ? bases.paystack : bases.flutterwave;
+  } catch {
+    return provider === "paystack" ? "https://api.paystack.co" : "https://api.flutterwave.com";
+  }
+}
+
 async function providerGet(url: string, secretKey: string): Promise<Record<string, unknown>> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
@@ -139,7 +166,7 @@ async function providerGet(url: string, secretKey: string): Promise<Record<strin
  *   (or verify_by_reference?tx_ref=), data.status === "successful",
  *   data.amount in major units, data.currency, data.tx_ref.
  */
-export async function verifyWithProvider(args: {
+export async function verifyWithProvider(ctx: Ctx, args: {
   provider: ProviderKey;
   secretKey: string;
   reference: string;
@@ -151,7 +178,7 @@ export async function verifyWithProvider(args: {
     if (!/^sk_(test|live)_/.test(secret))
       throw new Error("That does not look like a Paystack secret key (sk_test_… / sk_live_…). Nothing was activated.");
     const body = await providerGet(
-      `https://api.paystack.co/transaction/verify/${encodeURIComponent(args.reference)}`,
+      `${await providerApiBase(ctx, "paystack")}/transaction/verify/${encodeURIComponent(args.reference)}`,
       secret,
     );
     const data = isRecord(body.data) ? body.data : {};
@@ -169,9 +196,10 @@ export async function verifyWithProvider(args: {
   }
   if (!/^FLWSECK(_TEST)?-/.test(secret))
     throw new Error("That does not look like a Flutterwave secret key (FLWSECK_TEST-… / FLWSECK-…). Nothing was activated.");
+  const flutterwaveBase = await providerApiBase(ctx, "flutterwave");
   const url = args.providerTransactionId
-    ? `https://api.flutterwave.com/v3/transactions/${encodeURIComponent(args.providerTransactionId)}/verify`
-    : `https://api.flutterwave.com/v3/transactions/verify_by_reference?tx_ref=${encodeURIComponent(args.reference)}`;
+    ? `${flutterwaveBase}/v3/transactions/${encodeURIComponent(args.providerTransactionId)}/verify`
+    : `${flutterwaveBase}/v3/transactions/verify_by_reference?tx_ref=${encodeURIComponent(args.reference)}`;
   const body = await providerGet(url, secret);
   const data = isRecord(body.data) ? body.data : {};
   const status = typeof data.status === "string" ? data.status : "";

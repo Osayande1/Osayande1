@@ -29,6 +29,9 @@ export function BoqControlPanel({ data, invalidate }: { data: Detail; invalidate
   const [newQty, setNewQty] = useState("");
   const [newRate, setNewRate] = useState("");
   const [reason, setReason] = useState("");
+  const [varTitle, setVarTitle] = useState("");
+  const [varSection, setVarSection] = useState("Variations");
+  const [varUnit, setVarUnit] = useState("sum");
 
   const propose = useMutation({
     mutationFn: (args: Parameters<typeof api.proposeBoqChange>[0]) => api.proposeBoqChange(args),
@@ -62,10 +65,16 @@ export function BoqControlPanel({ data, invalidate }: { data: Detail; invalidate
   });
 
   /* Model drift: BOQ lines sourced from the Studio takeoff whose
-   * quantity no longer matches what the model measures. */
+   * quantity no longer matches what the model measures. Wall height
+   * comes from the recorded room clear heights where they exist; only
+   * when none is recorded does the check assume 3 m, and it says so. */
+  const recordedHeights = data.rooms.map((r) => r.heightM).filter((h): h is number => h != null && h > 0);
+  const driftWallHeight = recordedHeights.length
+    ? recordedHeights.reduce((sum, h) => sum + h, 0) / recordedHeights.length
+    : 3;
   const drift = (() => {
     if (!data.rooms.length) return [];
-    const lines = takeoff(data, 3);
+    const lines = takeoff(data, driftWallHeight);
     const out: { boqId: number; description: string; unit: string; boqQty: number; modelQty: number; rate: number }[] = [];
     for (const b of data.boq) {
       if (!/studio takeoff/i.test(b.source)) continue;
@@ -89,13 +98,20 @@ export function BoqControlPanel({ data, invalidate }: { data: Detail; invalidate
   return (
     <Panel id="build-boq-control" title="BOQ control — proposals, revisions & model drift"
       sub="Model changes, awarded prices and market moves never rewrite the approved budget silently. They arrive here as proposals; a named person approves or rejects, and frozen revisions keep every issued total exactly as it was.">
-      {message && <p className="mt-3 rounded-md border border-emerald-400/40 bg-emerald-500/10 px-3.5 py-2.5 text-sm" role="status">{message}</p>}
+      {message && <p className="mt-3 rounded-md border border-[color-mix(in_srgb,var(--success)_40%,transparent)] bg-[color-mix(in_srgb,var(--success)_10%,transparent)] px-3.5 py-2.5 text-sm" role="status">{message}</p>}
       <ErrorLine error={error} />
 
       {drift.length > 0 && (
-        <div className="mt-4 rounded-xl border border-[#e8a13a]/60 bg-[#e8a13a]/[0.07] px-4 py-3">
-          <p className="font-mono text-[11px] font-bold tracking-[0.14em] text-[#8a5a06] dark:text-[#e8a13a]">
+        <div className="mt-4 rounded-xl border border-[color-mix(in_srgb,var(--amber)_60%,transparent)] bg-[var(--amber)]/[0.07] px-4 py-3">
+          <p className="text-xs font-semibold text-[var(--warning-text)]">
             MODEL DRIFT · {drift.length} LINE{drift.length === 1 ? "" : "S"} NO LONGER MATCH THE STUDIO MODEL
+          </p>
+          <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
+            Measured at {recordedHeights.length
+              ? `the recorded room clear height (average ${driftWallHeight.toFixed(2)} m)`
+              : "an assumed 3 m wall height — no room clear height is recorded"}.
+            Approving a drift proposal changes quantity only; the rate and the rest of the
+            approved budget stay exactly as they are.
           </p>
           <ul className="mt-2 space-y-2 text-sm">
             {drift.map((d) => (
@@ -125,7 +141,7 @@ export function BoqControlPanel({ data, invalidate }: { data: Detail; invalidate
 
       <div className="mt-5 grid items-start gap-6 lg:grid-cols-2">
         <div>
-          <h3 className="font-mono text-[11px] font-bold tracking-[0.16em] text-[var(--dim)]">
+          <h3 className="text-xs font-semibold text-[var(--dim)]">
             CHANGE PROPOSALS · {pending.length} AWAITING DECISION
           </h3>
           {proposals.length === 0 ? (
@@ -144,10 +160,10 @@ export function BoqControlPanel({ data, invalidate }: { data: Detail; invalidate
                   const oldAmt = (x.oldQuantity ?? 0) * (x.oldRate ?? 0);
                   const newAmt = (x.newQuantity ?? x.oldQuantity ?? 0) * (x.newRate ?? x.oldRate ?? 0);
                   return (
-                    <li key={x.id} className={`rounded-xl border px-3.5 py-3 ${x.status === "pending" ? "border-[#c19a5b]/60" : "border-[var(--border)] opacity-80"}`}>
+                    <li key={x.id} className={`rounded-xl border px-3.5 py-3 ${x.status === "pending" ? "border-[color-mix(in_srgb,var(--bronze)_60%,transparent)]" : "border-[var(--border)] opacity-80"}`}>
                       <div className="flex flex-wrap items-baseline gap-2">
                         <span className="min-w-0 flex-1 font-semibold">{x.title}</span>
-                        <span className={`font-mono text-[10px] font-bold ${x.status === "pending" ? "text-[#dcb87a]" : x.status === "approved" ? "text-emerald-400" : "text-red-400"}`}>
+                        <span className={`font-mono text-[11px] font-bold ${x.status === "pending" ? "text-[var(--bronze-bright)]" : x.status === "approved" ? "text-[var(--success)]" : "text-[var(--danger)]"}`}>
                           {x.status.toUpperCase()}{x.decidedBy ? ` · ${x.decidedBy.toUpperCase()}` : ""}
                         </span>
                       </div>
@@ -159,8 +175,8 @@ export function BoqControlPanel({ data, invalidate }: { data: Detail; invalidate
                         {x.oldRate != null && x.newRate != null && x.oldRate !== x.newRate
                           ? ` · rate ${money(p.currency, x.oldRate)} → ${money(p.currency, x.newRate)}` : ""}
                       </p>
-                      {x.reason && <p className="mt-0.5 text-xs leading-relaxed text-[var(--dim)]">{x.reason}</p>}
-                      <p className="mt-0.5 font-mono text-[10px] text-slate-500">
+                      {x.reason && <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--dim)]">{x.reason}</p>}
+                      <p className="mt-0.5 font-mono text-[11px] text-[var(--dim)]">
                         {x.source ? `${x.source.toUpperCase()} · ` : ""}PROPOSED BY {x.proposedBy.toUpperCase()} · {x.createdAt.slice(0, 10)}
                         {x.decidedAt ? ` · DECIDED ${x.decidedAt}` : ""}
                       </p>
@@ -185,8 +201,20 @@ export function BoqControlPanel({ data, invalidate }: { data: Detail; invalidate
 
           <form className="mt-4 rounded-xl bg-[var(--bg)] p-3.5" onSubmit={(e) => {
             e.preventDefault();
+            if (proposeLineId === "new") {
+              if (!varTitle.trim()) { setError("Describe the new variation line."); return; }
+              if (!newQty || !newRate) { setError("A new variation line needs both a quantity and a rate."); return; }
+              propose.mutate({
+                projectId: p.id, boqItemId: null,
+                title: varTitle.trim(), reason: reason.trim(),
+                newQuantity: Number(newQty), newRate: Number(newRate),
+                source: "Manual variation proposal in Build", proposedBy: "",
+                section: varSection.trim() || "Variations", unit: varUnit.trim() || "sum",
+              });
+              return;
+            }
             const line = data.boq.find((b) => b.id === Number(proposeLineId));
-            if (!line) { setError("Pick the BOQ line the proposal prices."); return; }
+            if (!line) { setError("Pick the BOQ line the proposal prices, or choose a new variation line."); return; }
             if (!newQty && !newRate) { setError("Give a new quantity, a new rate, or both."); return; }
             propose.mutate({
               projectId: p.id, boqItemId: line.id,
@@ -195,13 +223,21 @@ export function BoqControlPanel({ data, invalidate }: { data: Detail; invalidate
               newQuantity: newQty ? Number(newQty) : null,
               newRate: newRate ? Number(newRate) : null,
               source: "Manual proposal in Build", proposedBy: "",
+              section: "", unit: "",
             });
           }}>
-            <p className="font-mono text-[10px] font-bold tracking-[0.14em] text-[var(--dim)]">PROPOSE A VARIATION</p>
+            <p className="text-xs font-semibold text-[var(--dim)]">Propose a variation</p>
+            {revisions.length > 0 && (
+              <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--dim)]">
+                A BOQ revision is frozen, so the bill is the approved budget: direct line edits are
+                refused. Propose the change here — approval applies it, then freeze a new revision.
+              </p>
+            )}
             <div className="mt-2 grid gap-2 sm:grid-cols-2">
               <Field label="BOQ line">
                 <select value={proposeLineId} onChange={(e) => setProposeLineId(e.target.value)} className={inputCls} aria-label="BOQ line for proposal">
                   <option value="">Pick a line…</option>
+                  <option value="new">New variation line (not in the BOQ yet)</option>
                   {data.boq.map((b) => (
                     <option key={b.id} value={b.id}>{b.description} ({b.quantity} {b.unit} × {money(p.currency, b.rate)})</option>
                   ))}
@@ -211,21 +247,37 @@ export function BoqControlPanel({ data, invalidate }: { data: Detail; invalidate
                 <input value={reason} onChange={(e) => setReason(e.target.value)} className={inputCls}
                   {...FIELDS.proposeBoqChange.reason} placeholder="Client instruction, ground conditions…" />
               </Field>
-              <Field label="New quantity (optional)">
+              {proposeLineId === "new" && (
+                <>
+                  <Field label="New line description">
+                    <input value={varTitle} onChange={(e) => setVarTitle(e.target.value)} className={inputCls}
+                      {...FIELDS.proposeBoqChange.title} placeholder="e.g. Additional soakaway and drainage run" />
+                  </Field>
+                  <Field label="Section">
+                    <input value={varSection} onChange={(e) => setVarSection(e.target.value)} className={inputCls}
+                      {...FIELDS.proposeBoqChange.section} />
+                  </Field>
+                  <Field label="Unit">
+                    <input value={varUnit} onChange={(e) => setVarUnit(e.target.value)} className={inputCls}
+                      {...FIELDS.proposeBoqChange.unit} placeholder="sum, m, m², nr…" />
+                  </Field>
+                </>
+              )}
+              <Field label={proposeLineId === "new" ? "Quantity" : "New quantity (optional)"}>
                 <input inputMode="decimal" step="any" value={newQty} onChange={(e) => setNewQty(e.target.value)} className={inputCls} {...FIELDS.proposeBoqChange.newQuantity} />
               </Field>
-              <Field label={`New rate ${p.currency} (optional)`}>
+              <Field label={proposeLineId === "new" ? `Rate ${p.currency}` : `New rate ${p.currency} (optional)`}>
                 <input inputMode="decimal" step="any" value={newRate} onChange={(e) => setNewRate(e.target.value)} className={inputCls} {...FIELDS.proposeBoqChange.newRate} />
               </Field>
             </div>
-            <button type="submit" disabled={propose.isPending || data.boq.length === 0} className={`${ghostBtn} mt-2`}>
+            <button type="submit" disabled={propose.isPending} className={`${ghostBtn} mt-2`}>
               Record proposal for approval
             </button>
           </form>
         </div>
 
         <div>
-          <h3 className="font-mono text-[11px] font-bold tracking-[0.16em] text-[var(--dim)]">
+          <h3 className="text-xs font-semibold text-[var(--dim)]">
             FROZEN BOQ REVISIONS · {revisions.length}
           </h3>
           <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); freeze.mutate(); }}>
@@ -262,7 +314,7 @@ export function BoqControlPanel({ data, invalidate }: { data: Detail; invalidate
               ))}
             </ul>
           )}
-          <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
+          <p className="mt-3 text-[13px] leading-relaxed text-[var(--dim)]">
             Rate build-ups (labour / material / equipment) are recorded per line in the BOQ editor
             and frozen into each revision, so a later rate argument can be settled from the record.
           </p>

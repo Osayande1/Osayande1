@@ -3,9 +3,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { AGENT_LIST, AgentAnswer, FirstTakeCard, useAskAgent } from "./Agents";
 import { divisionById } from "./data";
-import { AppIcon } from "./AppIcons";
 import { DeleteBtn, ErrorLine, FIELDS } from "./ui";
 import { AiTestSuite } from "./AiTests";
+import { DivisionHeader } from "./DivisionHeader";
+import { SkeletonRows } from "./DivisionChrome";
 
 export type ChatProject = { id: number; name: string; type: string };
 
@@ -76,39 +77,36 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
 
   return (
     <div className="mx-auto max-w-6xl px-3 pb-6 pt-3 sm:px-4">
-      <div className="app-ribbon mb-3 flex flex-wrap items-center gap-3 px-4 py-3">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-[#2fb6d9]/14 text-[#7fd4ec]">
-          <AppIcon name="intelligence" className="h-6 w-6" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="font-mono text-[9px] font-bold tracking-[0.22em] text-[#7fd4ec]">
-            01 / 07 · INTELLIGENCE CHAT
-          </p>
-          <h1 className="mt-0.5 text-xl font-bold leading-tight tracking-tight sm:text-2xl">
-            Talk to your project
-          </h1>
-          <p className="mt-0.5 text-xs leading-relaxed text-slate-400 sm:text-sm">
-            Ask anything, any time — even before a project exists. Say what you want to build
-            and get a straight answer first: programme, layout, plot, cost and time drivers.
-            Location, plot and budget only sharpen it later. Guidance, never certification.
-          </p>
-        </div>
+      <div className="mb-3">
+      <DivisionHeader divisionId="intelligence" title="Talk to your project"
+        tagline="Ask anything, any time — even before a project exists. Say what you want to build and get a straight answer first: programme, layout, plot, cost and time drivers. Location, plot and budget only sharpen it later. Guidance, never certification.">
         <label className="w-full sm:w-64">
           <span className="sr-only">Project context for this chat</span>
           <select aria-label="Project context for this chat"
             value={projectId ?? ""}
             onChange={(e) => pickProject(e.target.value ? Number(e.target.value) : null)}
-            className="min-h-11 w-full truncate rounded-md border border-white/15 bg-[#132235] px-3 text-sm font-semibold text-white outline-none focus:border-[#c19a5b]">
+            className="min-h-11 w-full break-words rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3 text-sm font-semibold text-[var(--text)] outline-none focus:border-[var(--accent)]">
             <option value="">General — whole workspace</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
           </select>
         </label>
+      </DivisionHeader>
       </div>
 
+      <button type="button"
+        onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }))}
+        className="mb-3 flex min-h-12 w-full items-center gap-3 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-4 text-left transition-colors hover:border-[var(--accent)]"
+        aria-label="Open command palette — search projects, BOQ lines, documents and actions">
+        <span className="min-w-0 flex-1 break-words text-sm text-[var(--dim)]">
+          Search projects, BOQ lines, documents, actions — or jump anywhere
+        </span>
+        <kbd className="shrink-0 rounded border border-[var(--border-strong)] bg-[var(--surface-3)] px-2 py-1 font-mono text-[11px] font-bold">Ctrl/⌘ K</kbd>
+      </button>
+
       <div className={`mb-3 rounded-md border px-4 py-3 text-sm leading-relaxed ${
-        project ? "border-[#2fb6d9]/35 bg-[#2fb6d9]/[0.06]" : "border-[#c19a5b]/45 bg-[#c19a5b]/[0.07]"}`}>
+        project ? "border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[var(--accent)]/[0.06]" : "border-[color-mix(in_srgb,var(--bronze)_45%,transparent)] bg-[var(--bronze)]/[0.07]"}`}>
         {project ? (
           <>
             <span className="font-bold">Context: {project.name}.</span>{" "}
@@ -117,7 +115,7 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
             findings and the impact trail — including which downstream reviews still wait on a
             named person — before answering.{" "}
             <button type="button" onClick={() => onOpenProjectTab(project.id, "intelligence")}
-              className="min-h-9 font-bold text-[#7fd4ec]">
+              className="min-h-9 font-bold text-[var(--accent-soft)]">
               Open briefs & standing warnings →
             </button>
           </>
@@ -127,11 +125,11 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
             Tell an agent what you want to build, in any country, and it will talk it through:
             what it involves, the decisions that matter, and the exact next step. When you're
             ready,{" "}
-            <button type="button" onClick={onDesignStudio} className="min-h-9 font-bold text-[#dcb87a]">
+            <button type="button" onClick={onDesignStudio} className="min-h-9 font-bold text-[var(--bronze-bright)]">
               describe it in Design Studio
             </button>{" "}
             for a conceptual plan pack, or{" "}
-            <button type="button" onClick={onCreateProject} className="min-h-9 font-bold text-[#dcb87a]">
+            <button type="button" onClick={onCreateProject} className="min-h-9 font-bold text-[var(--bronze-bright)]">
               create the project
             </button>{" "}
             with its real location so weather, feasibility and costs switch on.
@@ -145,24 +143,28 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
         )}
       </div>
 
-      <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,4fr)_minmax(0,8fr)]">
+      <div className="grid items-start gap-3 lg:grid-cols-[264px_minmax(0,1fr)]">
         <section className="app-panel" aria-label="Agents and conversations">
           <div className="app-panel-head px-4 py-3">
-            <h2 className="font-bold tracking-tight">Specialised agents</h2>
-            <p className="mt-0.5 text-xs leading-relaxed text-[var(--dim)]">
-              Eleven specialist workflows over one shared record. Each agent has its own
-              method and reads its own slice first — Cost reads BOQ and recorded prices,
-              Regulations reads standards and jurisdiction, Engineering reads checks, Site
-              reads site and weather. Ask the Coordinator and your question is classified by
-              discipline and routed to the right specialist.
+            <h2 className="font-bold tracking-tight">Agents — pick a lens</h2>
+            <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--dim)]">
+              Eleven specialists over one shared record. Ask the Coordinator and your
+              question is routed to the right one.
             </p>
+            <details className="explain">
+              <summary>What each agent reads first</summary>
+              <p className="pb-1 text-[13px] leading-relaxed text-[var(--dim)]">
+                Cost reads BOQ and recorded prices, Regulations reads standards and
+                jurisdiction, Engineering reads checks, Site reads site and weather.
+              </p>
+            </details>
           </div>
           <div className="px-3 py-3">
             <label className="block lg:hidden">
               <span className="sr-only">Choose an agent</span>
               <select aria-label="Choose an agent" value={agentId}
                 onChange={(e) => pickAgent(e.target.value)}
-                className="min-h-11 w-full rounded-md border border-white/15 bg-[#132235] px-3 text-sm font-semibold text-white outline-none focus:border-[#c19a5b]">
+                className="min-h-11 w-full rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3 text-sm font-semibold text-[var(--text)] outline-none focus:border-[var(--accent)]">
                 {AGENT_LIST.map((a) => (
                   <option key={a.id} value={a.id}>{a.name}</option>
                 ))}
@@ -174,22 +176,22 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
                 const on = a.id === agentId;
                 return (
                   <li key={a.id}>
-                    <button type="button" aria-pressed={on} onClick={() => pickAgent(a.id)}
-                      className={`w-full rounded-md border px-3.5 py-2.5 text-left ${
-                        on ? "border-[#c19a5b] bg-[#c19a5b]/[0.1]" : "border-white/10 hover:border-[#2fb6d9]/60"}`}>
-                      <span className={`font-mono text-[9px] font-bold tracking-[0.14em] ${on ? "text-[#dcb87a]" : "text-[#7fd4ec]"}`}>
-                        {a.code} {divisionById(a.division).name.toUpperCase()}
-                        {count ? ` · ${count} CONVERSATION${count === 1 ? "" : "S"}` : ""}
+                    <button type="button" aria-pressed={on} onClick={() => pickAgent(a.id)} title={a.remit}
+                      className={`flex min-h-10 w-full items-center gap-2 rounded-md px-3 text-left text-[13px] transition-colors ${
+                        on ? "bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] font-bold shadow-[inset_2px_0_0_var(--accent)]"
+                           : "font-medium text-[var(--dim)] hover:bg-[var(--surface-3)] hover:text-[var(--text)]"}`}>
+                      <span className="text-xs font-semibold text-[var(--accent-soft)]">{a.code}</span>
+                      <span className="min-w-0 flex-1 break-words">{a.name}</span>
+                      <span className="shrink-0 font-mono text-[11px] text-[var(--dim)]">
+                        {divisionById(a.division).name.toUpperCase()}{count ? ` · ${count}` : ""}
                       </span>
-                      <span className="block text-sm font-bold leading-snug">{a.name}</span>
-                      {on && <span className="mt-0.5 block text-xs leading-relaxed text-slate-400">{a.remit}</span>}
                     </button>
                   </li>
                 );
               })}
             </ul>
 
-            <h3 className="mt-4 font-mono text-[10px] font-bold tracking-[0.16em] text-[var(--dim)]">
+            <h3 className="mt-4 text-xs font-semibold text-[var(--dim)]">
               CONVERSATIONS WITH THE {agent.name.toUpperCase()}
             </h3>
             <div className="mt-2 space-y-1.5">
@@ -197,22 +199,22 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
                 aria-pressed={conversationId === null}
                 className={`min-h-11 w-full rounded-md px-3.5 text-left text-sm font-bold ${
                   conversationId === null
-                    ? "bg-[#c19a5b] text-[#221806]"
-                    : "border border-dashed border-[#2fb6d9]/60 text-[#7fd4ec]"}`}>
+                    ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                    : "border border-dashed border-[color-mix(in_srgb,var(--accent)_60%,transparent)] text-[var(--accent-soft)]"}`}>
                 + New conversation
               </button>
-              {intelligence.isPending && <p className="text-sm text-[var(--dim)]">Reading conversations…</p>}
+              {intelligence.isPending && <SkeletonRows rows={3} label="Reading conversations" />}
               {intelligence.isError && (
-                <p role="alert" className="text-sm text-red-300">Conversations couldn't be loaded. Reload to try again.</p>
+                <p role="alert" className="text-sm text-[var(--danger-soft)]">Conversations couldn't be loaded. Reload to try again.</p>
               )}
               {mine.map((c) => (
                 <div key={c.id}
                   className={`flex items-start gap-1 rounded-md border px-3 py-2 ${
-                    active?.id === c.id ? "border-[#c19a5b] bg-[#c19a5b]/[0.07]" : "border-white/10"}`}>
+                    active?.id === c.id ? "border-[var(--bronze)] bg-[var(--bronze)]/[0.07]" : "border-[var(--border)]"}`}>
                   <button type="button" onClick={() => setConversationId(c.id)}
                     className="min-w-0 flex-1 text-left">
-                    <span className="block truncate text-sm font-semibold">{c.title}</span>
-                    <span className="font-mono text-[10px] text-[var(--dim)]">
+                    <span className="block break-words text-sm font-semibold">{c.title}</span>
+                    <span className="font-mono text-[11px] text-[var(--dim)]">
                       {c.messageTotal} MESSAGES · {c.createdAt.slice(0, 10)}
                       {c.messages.some((m) => m.reviewStatus === "needs_professional") ? " · REVIEW FLAGGED" : ""}
                     </span>
@@ -223,7 +225,7 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
               ))}
               {intelligence.data?.hasMoreConversations && (
                 <button type="button" onClick={() => setConversationLimit((n) => n + 20)}
-                  className="min-h-11 w-full rounded-md border border-dashed border-[#2fb6d9]/60 px-3.5 text-sm font-bold text-[#7fd4ec]">
+                  className="min-h-11 w-full rounded-md border border-dashed border-[color-mix(in_srgb,var(--accent)_60%,transparent)] px-3.5 text-sm font-bold text-[var(--accent-soft)]">
                   Load older conversations ({intelligence.data.totalConversations} total)
                 </button>
               )}
@@ -240,10 +242,10 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
 
         <section className="app-panel flex min-h-[60dvh] flex-col" aria-label={`Chat with the ${agent.name}`}>
           <div className="app-panel-head px-4 py-3">
-            <h2 className="truncate font-bold tracking-tight">
+            <h2 className="break-words font-bold tracking-tight">
               {active ? active.title : agent.name}
             </h2>
-            <p className="mt-0.5 text-xs leading-relaxed text-[var(--dim)]">
+            <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--dim)]">
               {agent.remit} Answers are stored with their sources, confidence, uncertainty and
               your review decision.
             </p>
@@ -258,18 +260,27 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {agent.asks.map((q) => (
                     <button key={q} type="button" disabled={ask.isPending} onClick={() => submit(q)}
-                      className="min-h-10 rounded-full border border-dashed border-[#2fb6d9]/60 px-3.5 text-left text-xs font-medium text-[#7fd4ec] hover:bg-[#2fb6d9]/10">
+                      className="min-h-10 rounded-full border border-dashed border-[color-mix(in_srgb,var(--accent)_60%,transparent)] px-3.5 text-left text-xs font-medium text-[var(--accent-soft)] hover:bg-[color-mix(in_srgb,var(--accent)_10%,transparent)]">
                       {q}
                     </button>
                   ))}
                 </div>
-                <div className="mt-5 rounded-md border border-[#c19a5b]/45 bg-[#c19a5b]/[0.07] px-4 py-3 text-sm leading-relaxed">
+                <div className="mt-5 rounded-md border border-[color-mix(in_srgb,var(--bronze)_45%,transparent)] bg-[var(--bronze)]/[0.07] px-4 py-3 text-sm leading-relaxed">
                   <span className="font-bold">How it answers.</span> Answer first, detail right
                   after — no project, plot or budget needed before asking. Typical ranges are
                   labelled typical, assumptions are stated, and nothing is invented: no fake
                   prices, codes or citations. Safety-critical answers arrive flagged for a
                   qualified professional, because AI guidance is never certified engineering,
                   compliance or safety approval.
+                  <details className="explain">
+                    <summary>Why answers arrive in stages</summary>
+                    <p className="pb-1 text-sm leading-relaxed text-[var(--dim)]">
+                      A short answer first, then the full answer with findings, then more
+                      detail. That is staged delivery, not live token streaming: this
+                      runtime answers in whole calls, so the short answer is saved first
+                      and the full answer replaces it in place.
+                    </p>
+                  </details>
                 </div>
               </div>
             )}
@@ -285,14 +296,14 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
                     [active.id]: { messages: [...r.messages, ...loaded], hasOlder: r.hasOlderMessages },
                   }));
                 }}
-                className="mb-4 min-h-10 rounded-md border border-dashed border-[#2fb6d9]/60 px-3.5 text-xs font-bold text-[#7fd4ec]">
+                className="mb-4 min-h-10 rounded-md border border-dashed border-[color-mix(in_srgb,var(--accent)_60%,transparent)] px-3.5 text-xs font-bold text-[var(--accent-soft)]">
                 Load earlier messages ({active.messageTotal} in this conversation)
               </button>
             )}
             <div className="space-y-5">
               {[...(active ? olderMessages[active.id]?.messages ?? [] : []), ...(active?.messages ?? [])].map((m) => m.role === "user" ? (
-                <div key={m.id} className="ml-auto max-w-[88%] rounded-lg bg-[#132a44] px-4 py-3 text-white">
-                  <p className="font-mono text-[9px] tracking-[0.16em] text-[#dcb87a]">
+                <div key={m.id} className="ml-auto max-w-[88%] rounded-lg bg-[var(--surface-3)] px-4 py-3 text-[var(--text)]">
+                  <p className="text-xs font-semibold text-[var(--bronze-bright)]">
                     YOU · {m.createdAt.slice(0, 10)}
                   </p>
                   <p className="mt-1 whitespace-pre-wrap leading-relaxed">{m.body}</p>
@@ -314,7 +325,7 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
             </div>
           </div>
 
-          <form className="border-t border-white/10 px-4 py-3 pb-safe"
+          <form className="border-t border-[var(--border)] px-4 py-3 pb-safe"
             onSubmit={(e) => { e.preventDefault(); submit(message); }}>
             <label className="block">
               <span className="sr-only">Your question for the {agent.name}</span>
@@ -325,24 +336,22 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
                 placeholder={project
                   ? `Ask about ${project.name}…  (Enter to send, Shift+Enter for a new line)`
                   : "e.g. I want to build a seven bedroom, two parlour bungalow…"}
-                className="w-full rounded-md border border-[#31506f] bg-[#0b1624] px-3.5 py-3 text-base text-[var(--text)] outline-none placeholder:text-slate-500 focus:border-[#2fb6d9]"
+                className="w-full rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-3 text-base text-[var(--text)] outline-none placeholder:text-[var(--dim)] focus:border-[var(--accent)]"
                 {...FIELDS.askAgent.message} />
             </label>
             <ErrorLine error={error} />
             <div className="mt-2.5 flex flex-wrap items-center gap-2">
               <button type="submit" disabled={ask.isPending}
-                className="min-h-11 rounded-md bg-[#c19a5b] px-5 text-sm font-bold text-[#221806] hover:bg-[#dcb87a] disabled:opacity-60">
+                className="min-h-11 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)] disabled:opacity-60">
                 {ask.isPending ? "Working…" : active ? "Follow up" : "Ask the agent"}
               </button>
               {active && (
                 <button type="button" onClick={() => setConversationId(null)}
-                  className="min-h-11 rounded-md border border-white/15 px-4 text-sm font-semibold text-slate-200 hover:border-[#2fb6d9]">
+                  className="min-h-11 rounded-md border border-[var(--border)] px-4 text-sm font-semibold text-[var(--text)] hover:border-[var(--accent)]">
                   New conversation
                 </button>
               )}
-              <span className="ml-auto font-mono text-[10px] text-[var(--dim)]">
-                GUIDANCE · NOT CERTIFICATION
-              </span>
+              <span className="ml-auto font-mono text-[11px] text-[var(--dim)]">Guidance · not certification</span>
             </div>
           </form>
         </section>

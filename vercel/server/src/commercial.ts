@@ -234,10 +234,15 @@ export const ECONOMIC_INDICATORS = [
   "Material availability", "Regional construction demand",
 ];
 
+/**
+ * Regional pricing strategy — NOT a published price list. No regional
+ * prices exist yet: billing stays in NGN at the launch catalogue above
+ * and no currency conversion is invented (Phase 6 honesty rule).
+ */
 export const REGIONS = [
-  { name: "Nigeria", currency: "NGN", note: "Launch market — proposed prices above are Nigerian launch prices." },
-  { name: "Ghana & other African markets", currency: "GHS + local", note: "Regional prices set per market by purchasing power and local payment providers." },
-  { name: "United Kingdom & Europe", currency: "GBP / EUR", note: "Priced for the professional software market, with local taxation and payment arrangements." },
-  { name: "United States & Canada", currency: "USD / CAD", note: "May support higher professional prices based on software markets and requirements." },
-  { name: "Other international markets", currency: "Local", note: "Regional pricing introduced as ARCHSPHERE expands; agreed amounts never change with short-term FX moves." },
+  { name: "Nigeria", currency: "NGN", note: "Launch market — the catalogue prices above are the Nigerian launch prices, billed in NGN." },
+  { name: "Ghana & other African markets", currency: "Not yet published", note: "No regional price list is published yet. Billing stays NGN; a local price will be set per market before it is ever charged." },
+  { name: "United Kingdom & Europe", currency: "Not yet published", note: "No regional price list is published yet. Billing stays NGN until GBP/EUR prices are published with local tax and payment arrangements." },
+  { name: "United States & Canada", currency: "Not yet published", note: "No regional price list is published yet. Billing stays NGN until USD/CAD prices are published." },
+  { name: "Other international markets", currency: "Not yet published", note: "Regional pricing arrives market by market as ARCHSPHERE expands. Until a price is published for a market, billing stays NGN and agreed amounts never move with short-term FX." },
 ];

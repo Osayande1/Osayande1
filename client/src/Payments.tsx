@@ -68,7 +68,7 @@ export function ProviderStatusBanner({ providers, isOwner }: { providers: Provid
   const connected = providers.filter((p) => p.connected);
   if (connected.length) {
     return (
-      <p role="status" className="rounded-md border border-emerald-400/40 bg-emerald-500/10 px-4 py-3 text-sm leading-relaxed text-emerald-100">
+      <p role="status" className="rounded-md border border-[color-mix(in_srgb,var(--success)_40%,transparent)] bg-[color-mix(in_srgb,var(--success)_10%,transparent)] px-4 py-3 text-sm leading-relaxed text-[var(--success)]">
         <strong>Provider key saved — checkout enabled, not yet verified:</strong>{" "}
         {connected.map((p) => `${p.name} (${p.mode} mode, ${p.currencies.join(", ")})`).join(" · ")}.
         Pay an invoice below by checkout — the exact amount is shown first, and the plan activates
@@ -80,7 +80,7 @@ export function ProviderStatusBanner({ providers, isOwner }: { providers: Provid
     );
   }
   return (
-    <p role="status" className="rounded-md border border-[#c19a5b]/60 bg-[#c19a5b]/10 px-4 py-3 text-sm leading-relaxed text-[#f7e3c0]">
+    <p role="status" className="rounded-md border border-[color-mix(in_srgb,var(--bronze)_60%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_10%,transparent)] px-4 py-3 text-sm leading-relaxed text-[var(--bronze-bright)]">
       <strong>NOT CONNECTED — no payment provider is connected yet.</strong> Paystack is not
       connected until you paste your own pk_test_… or pk_live_… publishable key below and save
       it; the Connect button does nothing without that key. Choosing a paid plan issues an invoice
@@ -136,10 +136,10 @@ export function ConnectProviderPanel() {
         {(providers.data?.providers ?? []).map((p) => (
           <button key={p.provider} type="button" aria-pressed={provider === p.provider}
             onClick={() => { setProvider(p.provider as "paystack" | "flutterwave"); setCurrencies(p.currencies.join(", ") || "NGN"); setBusinessName(p.businessName || "ARCHSPHERE"); setEnabled(p.publicKeyMasked ? p.enabled : true); setConfirmDisconnect(false); setError(""); }}
-            className={`rounded-md border px-3.5 py-3 text-left ${provider === p.provider ? "border-[#dcb87a] bg-[#c19a5b]/10" : "border-white/12 bg-white/[0.025]"}`}>
+            className={`rounded-md border px-3.5 py-3 text-left ${provider === p.provider ? "border-[var(--bronze-bright)] bg-[color-mix(in_srgb,var(--bronze)_10%,transparent)]" : "border-[var(--border)] bg-[var(--surface-3)]"}`}>
             <span className="flex items-center justify-between gap-2">
               <span className="font-bold">{p.name}</span>
-              <span className={`rounded-full border px-2.5 py-1 font-mono text-[11px] font-extrabold tracking-wide ${p.connected ? "border-emerald-400/50 text-emerald-300" : "border-[#f2c14e]/60 bg-[#f2c14e]/10 text-[#f2c14e]"}`}>
+              <span className={`rounded-full border px-2.5 py-1 font-mono text-[11px] font-extrabold tracking-wide ${p.connected ? "border-[color-mix(in_srgb,var(--success)_50%,transparent)] text-[var(--success)]" : "border-[color-mix(in_srgb,var(--warning-text)_60%,transparent)] bg-[color-mix(in_srgb,var(--warning-text)_10%,transparent)] text-[var(--warning-text)]"}`}>
                 {p.connected
                   ? `● KEY SAVED · CHECKOUT ON · ${p.mode.toUpperCase()}${p.mode === "test" ? " · NO REAL MONEY" : ""} · NOT YET VERIFIED`
                   : p.publicKeyMasked
@@ -147,7 +147,7 @@ export function ConnectProviderPanel() {
                     : "○ NOT CONNECTED"}
               </span>
             </span>
-            <span className="mt-1 block text-xs leading-relaxed text-slate-400">
+            <span className="mt-1 block text-[13px] leading-relaxed text-[var(--dim)]">
               {p.publicKeyMasked
                 ? `${p.businessName || "ARCHSPHERE"} · ${p.currencies.join(", ")} · key ${p.publicKeyMasked}${p.connected ? "" : " · checkout is off until you enable it below"}`
                 : `Supports ${p.supportedCurrencies.join(", ")}. Connect with your ${p.publicKeyHint} publishable key.`}
@@ -158,7 +158,7 @@ export function ConnectProviderPanel() {
       {providers.isError && <ErrorLine error={errMsg(providers.error, "Provider status couldn't load.")} />}
 
       {current && (
-        <ol className="mt-4 list-decimal space-y-1.5 pl-5 text-sm leading-relaxed text-slate-300">
+        <ol className="mt-4 list-decimal space-y-1.5 pl-5 text-sm leading-relaxed text-[var(--dim)]">
           {current.connectSteps.map((step) => <li key={step}>{step}</li>)}
         </ol>
       )}
@@ -199,14 +199,14 @@ export function ConnectProviderPanel() {
             {current?.publicKeyMasked && (
               <button type="button" disabled={disconnect.isPending}
                 onClick={() => { if (confirmDisconnect) disconnect.mutate(); else setConfirmDisconnect(true); }}
-                className="min-h-11 rounded-md border border-red-400/50 px-4 text-sm font-bold text-red-200 disabled:opacity-50">
+                className="min-h-11 rounded-md border border-[color-mix(in_srgb,var(--danger)_50%,transparent)] px-4 text-sm font-bold text-[var(--danger-soft)] disabled:opacity-50">
                 {disconnect.isPending ? "Disconnecting…"
                   : confirmDisconnect ? `Tap again to disconnect ${current.name} & delete its key`
                   : `Disconnect ${current.name}`}
               </button>
             )}
           </div>
-          <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
+          <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--dim)]">
             {current?.connected
               ? `${current.name} key is SAVED and checkout is on (${current.mode} mode), but it is not verified until a real checkout payment is confirmed by ${current.name} server-to-server. Pasting a new publishable key replaces the saved one.`
               : `${current?.name ?? "This provider"} is NOT CONNECTED. Nothing is connected, and no checkout can run, until a real publishable key (${provider === "paystack" ? "pk_test_… or pk_live_…" : "FLWPUBK_TEST-… or FLWPUBK-…"}) from your own provider account is pasted above and saved.`}{" "}
@@ -215,8 +215,22 @@ export function ConnectProviderPanel() {
           </p>
         </div>
       </form>
-      {message && <p role="status" className="mt-2 text-sm text-emerald-300">{message}</p>}
+      {message && <p role="status" className="mt-2 text-sm text-[var(--success)]">{message}</p>}
       <ErrorLine error={error} />
+      <div className="mt-4 rounded-md border border-[var(--border)] px-3 py-2">
+        <p className="text-sm font-bold">To go live — what you must provide (nothing else will do it)</p>
+        <ol className="mt-1.5 list-decimal space-y-1 pl-5 text-sm leading-relaxed text-[var(--dim)]">
+          <li><strong className="text-[var(--text)]">Your own Paystack account</strong> (primary for NGN) or Flutterwave account, created and business-verified by you in the provider's own dashboard. ARCHSPHERE cannot create it for you and has no provider account of its own.</li>
+          <li><strong className="text-[var(--text)]">Your publishable key only</strong> — Paystack pk_test_… to test, pk_live_… for real money; Flutterwave FLWPUBK_TEST-… / FLWPUBK-…. Paste it in the box above. That is the only key ARCHSPHERE ever stores.</li>
+          <li><strong className="text-[var(--text)]">A test payment first.</strong> In test mode, pay a test invoice with the provider's published test card (Paystack: 4084084084084081, CVV 408, any future expiry). The plan activates only after the provider confirms the exact amount, currency and reference server-to-server. Only then switch to the live publishable key.</li>
+          <li><strong className="text-[var(--text)]">Your secret key, once, for verification only.</strong> When a customer pays, the founder pastes the secret key (sk_… / FLWSECK…) into the verify box for that one payment. It is used once, server-to-server, and never stored, logged or shown.</li>
+        </ol>
+        <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
+          Never send any key in chat, email or a screenshot — paste the publishable key only in the box
+          above, inside this app. Until you do, billing stays invoice-first: a paid plan issues an
+          invoice showing the exact amount, and you confirm payment yourself.
+        </p>
+      </div>
     </Panel>
   );
 }
@@ -245,7 +259,7 @@ export function PayInvoiceButtons({ invoiceId, amount, currency, providers, onDo
   if (!usable.length && !gatedLive.length) return null;
   if (!usable.length)
     return (
-      <span role="status" className="text-xs leading-relaxed text-[#f2c14e]">
+      <span role="status" className="text-[13px] leading-relaxed text-[var(--warning-text)]">
         {gatedLive.map((p) => p.name).join(" / ")} is in live mode but no test checkout has been
         verified yet, so this invoice is not payable online. It stays invoice-first until the
         test-checkout checklist in Billing passes.
@@ -313,15 +327,15 @@ export function PayInvoiceButtons({ invoiceId, amount, currency, providers, onDo
     <span className="flex flex-wrap items-center gap-1.5">
       <input value={email} onChange={(e) => setEmail(e.target.value)} type="email"
         aria-label="Payer email for provider receipt" placeholder="Payer email (receipt)"
-        className="min-h-10 w-48 rounded-md border border-[#31506f] bg-[#0b1624] px-3 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-[#2fb6d9]"
+        className="min-h-10 w-48 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--text)] outline-none placeholder:text-[var(--dim)] focus:border-[var(--accent)]"
         {...FIELDS.startCheckout.email} />
       {usable.map((p) => (
         <button key={p.provider} type="button" disabled={!!busy} onClick={() => void pay(p)}
-          className="min-h-10 rounded-md bg-[#2fb6d9] px-3.5 text-xs font-bold text-[#03202b] disabled:opacity-50">
+          className="min-h-10 rounded-md bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--on-accent)] disabled:opacity-50">
           {busy === p.provider ? `Opening ${p.name}…` : `Pay ${currency} ${amount.toLocaleString()} with ${p.name}${p.mode === "test" ? " (test)" : ""}`}
         </button>
       ))}
-      {error && <span role="alert" className="w-full text-xs text-red-300">{error}</span>}
+      {error && <span role="alert" className="w-full text-xs text-[var(--danger-soft)]">{error}</span>}
     </span>
   );
 }
@@ -366,15 +380,15 @@ export function PaymentAttemptsPanel({ attempts, founder }: { attempts: PaymentA
       ) : (
         <ul className="mt-3 space-y-2">
           {attempts.map((a) => (
-            <li key={a.id} className="rounded-md border border-white/10 bg-white/[0.025] px-3.5 py-3">
+            <li key={a.id} className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3.5 py-3">
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 <span className="font-bold">{a.providerName} · {a.currency} {a.amount.toLocaleString()}</span>
-                <span className={`font-mono text-[10px] font-bold tracking-wide ${a.status === "verified" ? "text-emerald-300" : a.status === "failed" ? "text-red-300" : "text-[#dcb87a]"}`}>
+                <span className={`font-mono text-[11px] font-bold tracking-wide ${a.status === "verified" ? "text-[var(--success)]" : a.status === "failed" ? "text-[var(--danger-soft)]" : "text-[var(--bronze-bright)]"}`}>
                   {(ATTEMPT_LABEL[a.status] ?? a.status).toUpperCase()}
                 </span>
-                <span className="ml-auto font-mono text-[11px] text-slate-400">{fmtDate(a.createdAt.slice(0, 10))}</span>
+                <span className="ml-auto font-mono text-[11px] text-[var(--dim)]">{fmtDate(a.createdAt.slice(0, 10))}</span>
               </div>
-              <p className="mt-0.5 break-all text-xs leading-relaxed text-slate-400">
+              <p className="mt-0.5 break-all text-[13px] leading-relaxed text-[var(--dim)]">
                 Invoice {a.invoiceNumber || a.invoiceId}{a.organisation ? ` · ${a.organisation}` : ""} · reference {a.reference}
                 {a.providerTransactionId ? ` · provider transaction ${a.providerTransactionId}` : ""}
                 {a.channel ? ` · ${a.channel}` : ""}{a.email ? ` · ${a.email}` : ""}
@@ -393,7 +407,7 @@ export function PaymentAttemptsPanel({ attempts, founder }: { attempts: PaymentA
                     aria-label={`${a.providerName} secret key for one verification`}
                     placeholder={`${a.providerName} secret key — used once, never stored`}
                     onChange={(e) => setSecrets({ ...secrets, [a.reference]: e.target.value })}
-                    className="min-h-10 min-w-64 flex-1 rounded-md border border-[#31506f] bg-[#0b1624] px-3 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-[#2fb6d9]"
+                    className="min-h-10 min-w-64 flex-1 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm text-[var(--text)] outline-none placeholder:text-[var(--dim)] focus:border-[var(--accent)]"
                     {...FIELDS.verifyPaymentAttempt.secretKey} />
                   <button type="submit" disabled={verify.isPending} className={ghostBtn}>
                     {verify.isPending ? "Verifying with provider…" : `Verify with ${a.providerName} & activate`}
@@ -404,9 +418,9 @@ export function PaymentAttemptsPanel({ attempts, founder }: { attempts: PaymentA
           ))}
         </ul>
       )}
-      {message && <p role="status" className="mt-2 text-sm text-emerald-300">{message}</p>}
+      {message && <p role="status" className="mt-2 text-sm text-[var(--success)]">{message}</p>}
       <ErrorLine error={error} />
-      <p className="mt-2 text-xs leading-relaxed text-slate-500">
+      <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
         Paystack charges NGN in kobo and Flutterwave in major units; verification compares the
         provider-confirmed amount against the invoice before anything activates.
       </p>
@@ -419,7 +433,7 @@ export function FounderPaymentAttempts() {
     queryKey: ["payment-attempts"],
     queryFn: () => api.listPaymentAttempts({}),
   });
-  if (attempts.isPending) return <p className="text-sm text-slate-400">Reading provider payments…</p>;
+  if (attempts.isPending) return <p className="text-sm text-[var(--dim)]">Reading provider payments…</p>;
   if (attempts.isError)
     return <ErrorLine error={errMsg(attempts.error, "Provider payments couldn't load.")} />;
   return <PaymentAttemptsPanel attempts={attempts.data.attempts} founder />;

@@ -138,12 +138,12 @@ export function MaterialQuantity({ data, invalidate, goTab }: {
 
   const statusOf = (m: Material) => {
     const orders = data.procurement.filter((o) => m.match.test(o.item));
-    if (orders.some((o) => o.status === "installed" || o.status === "delivered")) return ["On site", "bg-emerald-500/20 text-emerald-300"] as const;
-    if (orders.some((o) => o.status === "ordered" || o.status === "in_transit")) return ["Ordered", "bg-[#2fb6d9]/20 text-[#7fd4ec]"] as const;
-    if (orders.length) return ["Quoted", "bg-[#c19a5b]/20 text-[#dcb87a]"] as const;
+    if (orders.some((o) => o.status === "installed" || o.status === "delivered")) return ["On site", "bg-[color-mix(in_srgb,var(--success)_20%,transparent)] text-[var(--success)]"] as const;
+    if (orders.some((o) => o.status === "ordered" || o.status === "in_transit")) return ["Ordered", "bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] text-[var(--accent-soft)]"] as const;
+    if (orders.length) return ["Quoted", "bg-[color-mix(in_srgb,var(--bronze)_20%,transparent)] text-[var(--bronze-bright)]"] as const;
     if (data.boq.some((b) => b.source === "Material model" && b.description.toLowerCase().startsWith(m.name.toLowerCase())))
-      return ["In the BOQ", "bg-white/12 text-slate-200"] as const;
-    return ["Not priced", "bg-white/6 text-slate-400"] as const;
+      return ["In the BOQ", "bg-[var(--surface-3)] text-[var(--text)]"] as const;
+    return ["Not priced", "bg-[var(--surface-3)] text-[var(--dim)]"] as const;
   };
 
   const rateOf = (m: Material) => Number(rates[m.key] ?? 0) || 0;
@@ -177,7 +177,7 @@ export function MaterialQuantity({ data, invalidate, goTab }: {
     ? Math.round(materials.reduce((s, m) => s + m.confidence, 0) / materials.length) : 0;
 
   return (
-    <DarkPanel id="material-quantity" kicker="MATERIAL QUANTITY · MEASURED, NEVER TYPED"
+    <DarkPanel id="material-quantity" kicker="Material quantity · measured, never typed"
       title="What the building is made of"
       sub="Quantities measured from the Studio model through assumptions you can inspect. Pick a material and the building shows where it goes; price the lines you trust and sync them into the BOQ."
       action={(
@@ -191,8 +191,8 @@ export function MaterialQuantity({ data, invalidate, goTab }: {
         </div>
       )}>
       {showAssumptions && (
-        <div className="mb-4 rounded-lg border border-white/10 bg-[#141e2c] px-4 py-4">
-          <p className="text-sm leading-relaxed text-slate-400">
+        <div className="mb-4 rounded-lg border border-[var(--border)] bg-[var(--surface-3)] px-4 py-4">
+          <p className="text-sm leading-relaxed text-[var(--dim)]">
             These six numbers are the whole distance between a floor plan and a material list.
             They're starting points for a quantity surveyor to argue with, not ARCHSPHERE pretending
             to know your structure — change one and every quantity, chart and confidence moves.
@@ -209,7 +209,7 @@ export function MaterialQuantity({ data, invalidate, goTab }: {
           </div>
         </div>
       )}
-      {message && <p className="mb-3 rounded-lg bg-[#2fb6d9]/10 px-4 py-2.5 text-sm leading-relaxed text-[#aee6f5]">{message}</p>}
+      {message && <p className="mb-3 rounded-lg bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] px-4 py-2.5 text-sm leading-relaxed text-[var(--accent-soft)]">{message}</p>}
       <ErrorLine error={error} />
 
       {materials.length === 0 ? (
@@ -225,7 +225,7 @@ export function MaterialQuantity({ data, invalidate, goTab }: {
           <div className="min-w-0 overflow-x-auto">
             <table className="w-full min-w-[420px] border-collapse text-sm">
               <thead>
-                <tr className="text-left font-mono text-[10px] uppercase tracking-[0.12em] text-slate-400">
+                <tr className="text-left text-xs font-semibold text-[var(--dim)]">
                   <th className="py-2 pr-2">Material</th><th className="py-2 pr-2 text-right">Total</th>
                   <th className="py-2 pr-2">Status</th><th className="py-2 text-right">AI conf.</th>
                 </tr>
@@ -236,28 +236,28 @@ export function MaterialQuantity({ data, invalidate, goTab }: {
                   const active = picked === m.key;
                   return (
                     <tr key={m.key} onClick={() => setPicked(active ? null : m.key)}
-                      className={`cursor-pointer border-t border-white/6 ${active ? "bg-[#c19a5b]/12" : "hover:bg-white/[0.03]"}`}>
+                      className={`cursor-pointer border-t border-[var(--border)] ${active ? "bg-[color-mix(in_srgb,var(--bronze)_12%,transparent)]" : "hover:bg-[var(--surface-3)]"}`}>
                       <td className="py-2.5 pr-2">
                         <span className="flex items-center gap-2 font-semibold">
                           <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: m.color }} aria-hidden />
                           {m.name}
                         </span>
                         {rateOf(m) > 0 && (
-                          <span className="ml-[18px] block font-mono text-[10px] text-slate-500">
+                          <span className="ml-[18px] block font-mono text-[11px] text-[var(--dim)]">
                             {money(p.currency, m.quantity * rateOf(m)).toUpperCase()}
                           </span>
                         )}
                       </td>
-                      <td className="py-2.5 pr-2 text-right font-mono text-[13px] text-[#aee6f5]">
-                        {m.quantity.toLocaleString()} <span className="text-slate-500">{m.unit}</span>
+                      <td className="py-2.5 pr-2 text-right font-mono text-[13px] text-[var(--accent-soft)]">
+                        {m.quantity.toLocaleString()} <span className="text-[var(--dim)]">{m.unit}</span>
                       </td>
                       <td className="py-2.5 pr-2">
-                        <span className={`whitespace-nowrap rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${cls}`}>
+                        <span className={`whitespace-nowrap rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${cls}`}>
                           {status.toUpperCase()}
                         </span>
                       </td>
                       <td className="py-2.5 text-right">
-                        <span className={`font-mono text-[13px] font-bold ${m.confidence >= 80 ? "text-emerald-300" : m.confidence >= 65 ? "text-[#f2c14e]" : "text-red-300"}`}>
+                        <span className={`font-mono text-[13px] font-bold ${m.confidence >= 80 ? "text-[var(--success)]" : m.confidence >= 65 ? "text-[var(--warning-text)]" : "text-[var(--danger-soft)]"}`}>
                           {m.confidence}%
                         </span>
                       </td>
@@ -268,13 +268,13 @@ export function MaterialQuantity({ data, invalidate, goTab }: {
             </table>
 
             {selected ? (
-              <div className="mt-3 rounded-lg border border-white/10 bg-[#141e2c] px-4 py-3.5">
-                <p className="font-mono text-[10px] font-bold tracking-[0.16em]" style={{ color: selected.color }}>
+              <div className="mt-3 rounded-lg border border-[var(--border)] bg-[var(--surface-3)] px-4 py-3.5">
+                <p className="text-xs font-semibold" style={{ color: selected.color }}>
                   {selected.name.toUpperCase()} · {selected.quantity.toLocaleString()} {selected.unit.toUpperCase()}
                 </p>
-                <p className="mt-1.5 text-sm leading-relaxed text-slate-300">{selected.basis}</p>
-                <p className="mt-1.5 text-sm leading-relaxed text-slate-400">
-                  <span className="font-semibold text-slate-200">Why {selected.confidence}%:</span> {selected.confidenceNote}
+                <p className="mt-1.5 text-sm leading-relaxed text-[var(--dim)]">{selected.basis}</p>
+                <p className="mt-1.5 text-sm leading-relaxed text-[var(--dim)]">
+                  <span className="font-semibold text-[var(--text)]">Why {selected.confidence}%:</span> {selected.confidenceNote}
                 </p>
                 <div className="mt-3 flex flex-wrap items-end gap-2">
                   <DarkField label={`Your rate · ${p.currency}/${selected.unit}`} className="min-w-44 flex-1">
@@ -283,18 +283,18 @@ export function MaterialQuantity({ data, invalidate, goTab }: {
                       placeholder="From a real quotation" className={darkInput} />
                   </DarkField>
                   {rateOf(selected) > 0 && (
-                    <p className="pb-2.5 font-mono text-sm font-bold text-[#dcb87a]">
+                    <p className="pb-2.5 font-mono text-sm font-bold text-[var(--bronze-bright)]">
                       = {money(p.currency, selected.quantity * rateOf(selected))}
                     </p>
                   )}
                 </div>
-                <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+                <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--dim)]">
                   ARCHSPHERE holds no market price database, so the rate is yours — from Connect
                   quotations or your last project. The quantity is the model's.
                 </p>
               </div>
             ) : (
-              <p className="mt-3 text-sm leading-relaxed text-slate-400">
+              <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
                 Pick a material to see its basis, why its confidence is what it is, and to price it.
                 {priced.length ? ` ${priced.length} of ${materials.length} priced, ${compactMoney(p.currency, materialCost)} in materials.` : ""}
               </p>
@@ -315,14 +315,14 @@ export function MaterialQuantity({ data, invalidate, goTab }: {
                 onClick: () => setPicked(picked === m.key ? null : m.key),
               }))} />
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              <div className="rounded-lg border border-white/10 px-4 py-3">
-                <MeterBar label="AI analysis status" pct={analysis} color="#2fb6d9"
+              <div className="rounded-lg border border-[var(--border)] px-4 py-3">
+                <MeterBar label="AI analysis status" pct={analysis} color="var(--accent)"
                   note={flags.length
                     ? `Average material confidence. ${flags.length} coordination finding${flags.length === 1 ? "" : "s"} still open against the model — fix them and this rises, because quantities from a clashing plan deserve less trust.`
                     : "Average material confidence, with a clean coordination run behind it."} />
               </div>
-              <div className="rounded-lg border border-white/10 px-4 py-3">
-                <MeterBar label="Project progress" pct={progress} color="#c19a5b"
+              <div className="rounded-lg border border-[var(--border)] px-4 py-3">
+                <MeterBar label="Project progress" pct={progress} color="var(--bronze)"
                   note={data.schedule.length
                     ? `Mean of ${data.schedule.length} programme phases. The 4D view in Build shows which rooms each phase is building.`
                     : "No programme yet — phases in Build will drive this."} />
@@ -332,7 +332,7 @@ export function MaterialQuantity({ data, invalidate, goTab }: {
 
           <div className="min-w-0 space-y-5">
             <div>
-              <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-slate-400">
+              <p className="text-xs font-semibold text-[var(--dim)]">
                 {priced.length >= 2 ? "COST BY MATERIAL" : "QUANTITY BY MATERIAL"}
               </p>
               <div className="mt-2.5">
@@ -347,25 +347,25 @@ export function MaterialQuantity({ data, invalidate, goTab }: {
                 )}
               </div>
               {priced.length < 2 && (
-                <p className="mt-1.5 text-xs text-slate-500">Units differ, so read the numbers, not the bar lengths. Price two lines and this becomes a cost chart.</p>
+                <p className="mt-1.5 text-xs text-[var(--dim)]">Units differ, so read the numbers, not the bar lengths. Price two lines and this becomes a cost chart.</p>
               )}
             </div>
             <div>
-              <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-slate-400">COMMITTED COST OVER TIME</p>
+              <p className="text-xs font-semibold text-[var(--dim)]">Committed cost over time</p>
               <div className="mt-2">
                 <LineChart points={costLine} format={(n) => compactMoney(p.currency, n)}
                   label="Cumulative procurement value by needed-by date" />
               </div>
             </div>
             <div>
-              <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-slate-400">COST SPLIT</p>
+              <p className="text-xs font-semibold text-[var(--dim)]">Cost split</p>
               <div className="mt-2.5">
                 {priced.length ? (
                   <Donut center={compactMoney(p.currency, materialCost).replace(`${p.currency} `, "")}
                     label="Material cost split"
                     slices={priced.map((m) => ({ label: m.name, value: m.quantity * rateOf(m), color: m.color }))} />
                 ) : (
-                  <p className="text-sm leading-relaxed text-slate-400">Price a material and the split appears — from your rates, never invented ones.</p>
+                  <p className="text-sm leading-relaxed text-[var(--dim)]">Price a material and the split appears — from your rates, never invented ones.</p>
                 )}
               </div>
             </div>

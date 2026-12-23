@@ -25,7 +25,7 @@ export function LaunchRequests() {
     <section className="mt-10 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5" aria-label="Launch page requests">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="font-mono text-[11px] tracking-wide text-[var(--accent)]">LAUNCH PAGE</p>
+          <p className="font-mono text-[11px] tracking-wide text-[var(--accent)]">Launch page</p>
           <h2 className="mt-1 text-lg font-bold tracking-tight">
             Requests from the public page{fresh ? ` · ${fresh} new` : ""}
           </h2>
@@ -83,7 +83,7 @@ export function LaunchRequests() {
                     className="min-h-10 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 text-sm">
                     {STATUSES.map((s) => <option key={s} value={s}>{s[0]!.toUpperCase() + s.slice(1)}</option>)}
                   </select>
-                  <span className="max-w-44 truncate font-mono text-[11px] text-[var(--dim)]" title={r.email}>{r.email}</span>
+                  <span className="max-w-44 break-words font-mono text-[11px] text-[var(--dim)]" title={r.email}>{r.email}</span>
                 </div>
               </div>
             </li>

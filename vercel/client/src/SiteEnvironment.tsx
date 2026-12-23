@@ -71,10 +71,10 @@ export function SiteEnvironment({ data }: { data: Detail }) {
   const paths = useMemo(() => {
     if (latitude == null || !Number.isFinite(latitude)) return [];
     return [
-      { label: "21 June", day: 172, color: "#e8a13a" },
-      { label: "21 March / Sept", day: 80, color: "#2fb6d9" },
-      { label: "21 December", day: 355, color: "#8f7fe8" },
-      { label: "Chosen date", day: dayOf(date), color: "#ffffff" },
+      { label: "21 June", day: 172, color: "var(--amber)" },
+      { label: "21 March / Sept", day: 80, color: "var(--accent)" },
+      { label: "21 December", day: 355, color: "var(--dim)" },
+      { label: "Chosen date", day: dayOf(date), color: "var(--text)" },
     ].map((s) => ({
       ...s,
       points: Array.from({ length: 49 }, (_, i) => 5 + i * 0.29)
@@ -129,12 +129,12 @@ export function SiteEnvironment({ data }: { data: Detail }) {
           <Panel className="mt-6" title="Sun path and shadows"
             sub="Altitude through the day for the solstices, the equinox and your chosen date, with the asset shadow at the hour you pick. Drag the time and watch which neighbour, yard, facade or work area loses its sun.">
             <label className="mt-4 block">
-              <span className="text-xs font-semibold uppercase tracking-wide text-[var(--dim)]">
+              <span className="text-[13px] font-semibold text-[var(--dim)]">
                 Solar time — {String(Math.floor(hour)).padStart(2, "0")}:{hour % 1 ? "30" : "00"}
                 {p.timezone ? ` (solar time; clock time follows ${p.timezone}, longitude and daylight saving)` : " (solar time; clock time depends on timezone and longitude)"}
               </span>
               <input type="range" min="6" max="18.5" step="0.5" value={hour}
-                onChange={(e) => setHour(Number(e.target.value))} className="mt-2 w-full accent-[#e8a13a]" aria-label="Solar time" />
+                onChange={(e) => setHour(Number(e.target.value))} className="mt-2 w-full accent-[var(--amber)]" aria-label="Solar time" />
             </label>
             <div className="mt-4 grid gap-4 lg:grid-cols-2">
               <SunPath paths={paths} hour={hour} />
@@ -182,9 +182,9 @@ export function SiteEnvironment({ data }: { data: Detail }) {
                 about {Math.round(yieldLitres / 365).toLocaleString()} litres a day averaged out, though the monthly climate above shows how unevenly it falls.
               </p>
               <Bars format={(x) => `${Math.round(x).toLocaleString()} L`} rows={[
-                { label: "Garden and washing, a year", value: yieldLitres * 0.4, color: "#1d9e75", note: "If 40% goes to non-potable use" },
-                { label: "Tank for 21 dry days", value: yieldLitres / 365 * 21, color: "#2fb6d9", note: "Storage that bridges a dry spell, not a season" },
-                { label: "One 50mm storm scenario", value: roofArea * 50 * (Number(runoff) || 0), color: "#e8a13a", note: "Scenario only — design drainage from local intensity/duration data" },
+                { label: "Garden and washing, a year", value: yieldLitres * 0.4, color: "var(--success)", note: "If 40% goes to non-potable use" },
+                { label: "Tank for 21 dry days", value: yieldLitres / 365 * 21, color: "var(--accent)", note: "Storage that bridges a dry spell, not a season" },
+                { label: "One 50mm storm scenario", value: roofArea * 50 * (Number(runoff) || 0), color: "var(--amber)", note: "Scenario only — design drainage from local intensity/duration data" },
               ]} />
               <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
                 First-flush diversion, filtration, storage and discharge consent decide whether this
@@ -211,20 +211,20 @@ export function SiteEnvironment({ data }: { data: Detail }) {
             <p className="font-mono text-xs text-[var(--dim)]">1 IN {slope > 0 ? Math.round(100 / slope) : "—"}</p>
           </div>
           <svg viewBox="0 0 520 150" className="mt-3 w-full" role="img" aria-label={`Site section at ${slope.toFixed(1)} percent fall`}>
-            <rect width="520" height="150" fill="#10161f" rx="10" />
+            <rect width="520" height="150" fill="var(--surface-3)" rx="10" />
             {(() => {
               const drop = Math.min(90, Math.abs(Number(fallDrop) || 0) * 26);
               const down = (Number(fallDrop) || 0) >= 0;
               const y1 = down ? 46 : 46 + drop, y2 = down ? 46 + drop : 46;
               return <>
-                <polygon points={`30,${y1} 490,${y2} 490,150 30,150`} fill="#3a3126" />
-                <line x1="30" y1={y1} x2="490" y2={y2} stroke="#c19a5b" strokeWidth="3" />
-                <line x1="30" y1={y1} x2="490" y2={y1} stroke="#5b6a7d" strokeDasharray="5 5" />
-                <rect x="200" y={Math.min(y1, y2) - 34} width="130" height="34" fill="#1c232e" stroke="#dcb87a" />
-                <text x="265" y={Math.min(y1, y2) - 14} fontSize="11" fill="#dcb87a" textAnchor="middle">ASSET PLATFORM</text>
-                <text x="34" y={y1 - 8} fontSize="11" fill="#93a5ba">FRONT ±0.00</text>
-                <text x="486" y={y2 - 8} fontSize="11" fill="#93a5ba" textAnchor="end">REAR {(Number(fallDrop) || 0) >= 0 ? "−" : "+"}{Math.abs(Number(fallDrop) || 0).toFixed(2)}</text>
-                <text x="265" y="140" fontSize="11" fill="#93a5ba" textAnchor="middle">{fallDistance} m · water runs {down ? "to the rear" : "to the road"}</text>
+                <polygon points={`30,${y1} 490,${y2} 490,150 30,150`} fill="color-mix(in srgb, var(--bronze) 32%, var(--surface))" />
+                <line x1="30" y1={y1} x2="490" y2={y2} stroke="var(--bronze)" strokeWidth="3" />
+                <line x1="30" y1={y1} x2="490" y2={y1} stroke="var(--dim)" strokeDasharray="5 5" />
+                <rect x="200" y={Math.min(y1, y2) - 34} width="130" height="34" fill="var(--surface-3)" stroke="var(--bronze-bright)" />
+                <text x="265" y={Math.min(y1, y2) - 14} fontSize="11" fill="var(--bronze-bright)" textAnchor="middle">Asset platform</text>
+                <text x="34" y={y1 - 8} fontSize="11" fill="var(--dim)">FRONT ±0.00</text>
+                <text x="486" y={y2 - 8} fontSize="11" fill="var(--dim)" textAnchor="end">REAR {(Number(fallDrop) || 0) >= 0 ? "−" : "+"}{Math.abs(Number(fallDrop) || 0).toFixed(2)}</text>
+                <text x="265" y="140" fontSize="11" fill="var(--dim)" textAnchor="middle">{fallDistance} m · water runs {down ? "to the rear" : "to the road"}</text>
               </>;
             })()}
           </svg>
@@ -253,30 +253,30 @@ function SunPath({ paths, hour }: {
   return (
     <figure>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full rounded-xl" role="img" aria-label="Sun altitude through the day across the seasons">
-        <rect width={W} height={H} fill="#10161f" />
+        <rect width={W} height={H} fill="var(--surface-3)" />
         {[0, 30, 60, 90].map((a) => (
           <g key={a}>
-            <line x1="40" y1={Y(a)} x2={W - 30} y2={Y(a)} stroke="#ffffff18" />
-            <text x="34" y={Y(a) + 4} fontSize="10" fill="#93a5ba" textAnchor="end">{a}°</text>
+            <line x1="40" y1={Y(a)} x2={W - 30} y2={Y(a)} stroke="color-mix(in srgb, var(--text) 9%, transparent)" />
+            <text x="34" y={Y(a) + 4} fontSize="10" fill="var(--dim)" textAnchor="end">{a}°</text>
           </g>
         ))}
         {[6, 9, 12, 15, 18].map((h) => (
-          <text key={h} x={X(h)} y={base + 20} fontSize="10" fill="#93a5ba" textAnchor="middle">{h}:00</text>
+          <text key={h} x={X(h)} y={base + 20} fontSize="10" fill="var(--dim)" textAnchor="middle">{h}:00</text>
         ))}
-        <line x1={X(hour)} y1="26" x2={X(hour)} y2={base} stroke="#e8a13a" strokeDasharray="4 4" />
+        <line x1={X(hour)} y1="26" x2={X(hour)} y2={base} stroke="var(--amber)" strokeDasharray="4 4" />
         {paths.map((s) => (
           <polyline key={s.label} fill="none" stroke={s.color} strokeWidth={s.label === "Chosen date" ? 3 : 1.8}
             points={s.points.map((pt) => `${X(pt.h).toFixed(1)},${Y(pt.altitude).toFixed(1)}`).join(" ")} />
         ))}
         {paths.filter((s) => s.label === "Chosen date").map((s) => {
           const pt = s.points.reduce((m, x) => Math.abs(x.h - hour) < Math.abs(m.h - hour) ? x : m, s.points[0] ?? { h: hour, altitude: 0, azimuth: 0 });
-          return pt.altitude > 0 ? <circle key="sun" cx={X(pt.h)} cy={Y(pt.altitude)} r="9" fill="#f4d9a0" /> : null;
+          return pt.altitude > 0 ? <circle key="sun" cx={X(pt.h)} cy={Y(pt.altitude)} r="9" fill="var(--bronze-bright)" /> : null;
         })}
       </svg>
-      <figcaption className="mt-2 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[10px] text-[var(--dim)]">
+      <figcaption className="mt-2 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-[var(--dim)]">
         {paths.map((s) => (
           <span key={s.label} className="flex items-center gap-1.5">
-            <span className="h-2 w-4 rounded" style={{ background: s.color === "#ffffff" ? "#93a5ba" : s.color }} />
+            <span className="h-2 w-4 rounded" style={{ background: s.color === "var(--text)" ? "var(--dim)" : s.color }} />
             {s.label.toUpperCase()}
           </span>
         ))}
@@ -312,34 +312,34 @@ function ShadowPlan({ data, sun, shadow, height }: {
     <figure>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full rounded-xl" role="img"
         aria-label={shadow ? `The building throws a ${shadow.toFixed(1)} metre shadow to the ${compass((sun.azimuth + 180) % 360)}` : "No shadow, the sun is down"}>
-        <rect width={W} height={H} fill="#10161f" />
-        <rect x={X(0)} y={Y(plotL)} width={plotW * scale} height={plotL * scale} fill="#22301f" stroke="#5b6a7d" />
+        <rect width={W} height={H} fill="var(--surface-3)" />
+        <rect x={X(0)} y={Y(plotL)} width={plotW * scale} height={plotL * scale} fill="color-mix(in srgb, var(--success) 20%, var(--surface))" stroke="var(--dim)" />
         {shadow != null && shadow > 0 && (
-          <polygon points={ordered.map(([x, y]) => `${X(x).toFixed(1)},${Y(y).toFixed(1)}`).join(" ")} fill="#00000088" />
+          <polygon points={ordered.map(([x, y]) => `${X(x).toFixed(1)},${Y(y).toFixed(1)}`).join(" ")} fill="rgba(0,0,0,0.53)" />
         )}
         <rect x={X(box.x0)} y={Y(box.y1)} width={(box.x1 - box.x0) * scale} height={(box.y1 - box.y0) * scale}
-          fill="#c19a5b" stroke="#dcb87a" strokeWidth="1.6" />
-        <text x={X((box.x0 + box.x1) / 2)} y={Y((box.y0 + box.y1) / 2) + 4} fontSize="11" fontWeight="700" fill="#221806" textAnchor="middle">
+          fill="var(--bronze)" stroke="var(--bronze-bright)" strokeWidth="1.6" />
+        <text x={X((box.x0 + box.x1) / 2)} y={Y((box.y0 + box.y1) / 2) + 4} fontSize="11" fontWeight="700" fill="var(--on-bronze)" textAnchor="middle">
           {height.toFixed(1)} m
         </text>
         <g transform={`translate(${W - 46} 44)`}>
-          <circle r="20" fill="none" stroke="#93a5ba" />
-          <polygon points="0,-17 5,5 0,0 -5,5" fill="#dcb87a" />
-          <text y="-25" fontSize="11" fill="#dcb87a" textAnchor="middle">N</text>
+          <circle r="20" fill="none" stroke="var(--dim)" />
+          <polygon points="0,-17 5,5 0,0 -5,5" fill="var(--bronze-bright)" />
+          <text y="-25" fontSize="11" fill="var(--bronze-bright)" textAnchor="middle">N</text>
         </g>
         {sun.altitude > 0 && (() => {
           const a = rad(sun.azimuth);
           const sx = W / 2 + Math.sin(a) * 215, sy = H / 2 - Math.cos(a) * 128;
           return <>
-            <line x1={sx} y1={sy} x2={W / 2} y2={H / 2} stroke="#e8a13a" strokeDasharray="3 6" opacity="0.6" />
-            <circle cx={sx} cy={sy} r="13" fill="#f4d9a0" />
+            <line x1={sx} y1={sy} x2={W / 2} y2={H / 2} stroke="var(--amber)" strokeDasharray="3 6" opacity="0.6" />
+            <circle cx={sx} cy={sy} r="13" fill="var(--bronze-bright)" />
           </>;
         })()}
-        <text x="18" y={H - 14} fontSize="10.5" fill="#93a5ba">
+        <text x="18" y={H - 14} fontSize="10.5" fill="var(--dim)">
           PLACE/CORRIDOR {plotW} × {plotL} m{rooms.length ? "" : " · FOOTPRINT ASSUMED UNTIL MODELLED"}
         </text>
       </svg>
-      <figcaption className="mt-2 font-mono text-[10px] text-[var(--dim)]">
+      <figcaption className="mt-2 font-mono text-[11px] text-[var(--dim)]">
         {shadow ? `SHADOW ${shadow.toFixed(1)} m TO THE ${compass((sun.azimuth + 180) % 360).toUpperCase()}` : "SUN BELOW THE HORIZON"}
       </figcaption>
     </figure>

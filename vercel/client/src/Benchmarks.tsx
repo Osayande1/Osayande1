@@ -9,9 +9,9 @@ import { DarkPanel } from "./tools";
 
 type Verdict = "build" | "integrate" | "borrowed";
 const VERDICT: Record<Verdict, [string, string]> = {
-  build: ["WE BUILD IT", "bg-[#c19a5b]/20 text-[#dcb87a]"],
-  integrate: ["INTEGRATE · ROADMAP", "bg-[#2fb6d9]/15 text-[#7fd4ec]"],
-  borrowed: ["PATTERN BORROWED · WORKING", "bg-emerald-500/15 text-emerald-300"],
+  build: ["WE BUILD IT", "bg-[color-mix(in_srgb,var(--bronze)_20%,transparent)] text-[var(--bronze-bright)]"],
+  integrate: ["INTEGRATE · ROADMAP", "bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] text-[var(--accent-soft)]"],
+  borrowed: ["PATTERN BORROWED · WORKING", "bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]"],
 };
 
 const ROWS: { area: string; verdict: Verdict; who: string; why: string; today: string }[] = [
@@ -53,10 +53,10 @@ const ROWS: { area: string; verdict: Verdict; who: string; why: string; today: s
     today: "Roadmap. The Site canvas draws recorded facts and labels live layers as roadmap." },
   { area: "Visualisation", verdict: "integrate", who: "Chaos V-Ray / Corona / Enscape, Twinmotion, Epic Unreal",
     why: "Photoreal rendering is a mature, competitive craft. Our job is handing over a model with real materials in it.",
-    today: "Roadmap. Interactive 3D model and plan exports today." },
+    today: "Shaded in-app rendering with real sun and shadows, plus OBJ export for Blender Cycles. Path-traced photoreal itself is roadmap." },
   { area: "Structural & MEP analysis", verdict: "integrate", who: "Bentley, Trimble Tekla, Nemetschek SCIA / Allplan",
     why: "Analysis carries professional liability. Exchange through SAF and IFC, keep the coordination topics and approval records here.",
-    today: "Roadmap. Checks register, clash topics and named approvals work today." },
+    today: "Preliminary frame solver and 3D solid clash work today; SAF/IFC exchange is roadmap." },
   { area: "Infrastructure & heavy twins", verdict: "integrate", who: "Bentley Systems",
     why: "Roads, water and plant are Bentley's home ground. Buildings are ours; the boundary should be an interface, not a war.",
     today: "Roadmap, and deliberately late." },
@@ -80,12 +80,12 @@ const COMPANIES: [string, string, string][] = [
 export function IntegrationsAndBenchmarks() {
   return (
     <div className="space-y-6">
-      <div className="rounded-xl bg-[#0c1a2e] px-6 py-7 text-white">
-        <p className="font-mono text-[10px] tracking-[0.2em] text-[#dcb87a]">THE HEADLINE, AFTER STUDYING ALL OF THEM</p>
+      <div className="rounded-xl bg-[var(--ink)] px-6 py-7 text-[var(--text)]">
+        <p className="text-xs font-semibold text-[var(--bronze-bright)]">The headline, after studying all of them</p>
         <p className="mt-2.5 text-2xl font-bold leading-tight tracking-tight sm:text-3xl">
           One connected project record. One model. One bill.
         </p>
-        <p className="mt-3 max-w-3xl leading-relaxed text-slate-300">
+        <p className="mt-3 max-w-3xl leading-relaxed text-[var(--dim)]">
           Autodesk, Bentley and Nemetschek are formidable — and each sells the workflow back to you
           as separate products with separate licences, separate files and separate truths. The
           architect's model, the surveyor's BOQ and the contractor's RFI log disagree because
@@ -101,32 +101,32 @@ export function IntegrationsAndBenchmarks() {
             ["Integrate", "Engines and data with decades behind them, through IFC4, BCF, SAF and DXF."],
             ["Never fake", "No invented GIS, prices, customers or connections. Roadmap means roadmap."],
           ] as [string, string][]).map(([k, v]) => (
-            <div key={k} className="rounded-lg border border-white/12 px-4 py-3.5">
-              <p className="font-bold text-[#dcb87a]">{k}</p>
-              <p className="mt-1 text-sm leading-relaxed text-slate-300">{v}</p>
+            <div key={k} className="rounded-lg border border-[var(--border)] px-4 py-3.5">
+              <p className="font-bold text-[var(--bronze-bright)]">{k}</p>
+              <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">{v}</p>
             </div>
           ))}
         </div>
       </div>
 
-      <DarkPanel kicker="INTEGRATE VS BUILD · DECIDED AREA BY AREA"
+      <DarkPanel kicker="Integrate vs build · decided area by area"
         title="What we build, what we connect, what we borrowed"
         sub="Borrowed means the pattern is working in the app today, rebuilt on our own record. Integrate means a roadmap connection through open standards — never a logo on a slide.">
-        <ul className="divide-y divide-white/8">
+        <ul className="divide-y divide-[var(--border)]">
           {ROWS.map((r) => {
             const [label, cls] = VERDICT[r.verdict];
             return (
               <li key={r.area} className="grid gap-2 py-4 lg:grid-cols-[minmax(0,4fr)_minmax(0,6fr)_minmax(0,4fr)]">
                 <div>
                   <p className="font-bold leading-snug">{r.area}</p>
-                  <span className={`mt-1.5 inline-block rounded-full px-2 py-0.5 font-mono text-[9px] font-bold tracking-wide ${cls}`}>
+                  <span className={`mt-1.5 inline-block rounded-full px-2 py-0.5 font-mono text-[11px] font-bold tracking-wide ${cls}`}>
                     {label}
                   </span>
-                  <p className="mt-1.5 font-mono text-[10px] leading-relaxed text-slate-500">{r.who.toUpperCase()}</p>
+                  <p className="mt-1.5 font-mono text-[11px] leading-relaxed text-[var(--dim)]">{r.who.toUpperCase()}</p>
                 </div>
-                <p className="text-sm leading-relaxed text-slate-300">{r.why}</p>
-                <p className="text-sm leading-relaxed text-slate-400">
-                  <span className="font-mono text-[10px] font-bold text-slate-500">TODAY · </span>{r.today}
+                <p className="text-sm leading-relaxed text-[var(--dim)]">{r.why}</p>
+                <p className="text-sm leading-relaxed text-[var(--dim)]">
+                  <span className="font-mono text-[11px] font-bold text-[var(--dim)]">Today ·</span>{r.today}
                 </p>
               </li>
             );
@@ -134,10 +134,8 @@ export function IntegrationsAndBenchmarks() {
         </ul>
       </DarkPanel>
 
-      <div className="rounded-xl border border-[#c19a5b]/60 bg-[#c19a5b]/8 px-6 py-5">
-        <p className="font-mono text-[10px] font-bold tracking-[0.18em] text-[#8a6a35] dark:text-[#dcb87a]">
-          PHASE-1 INTEROPERABILITY MILESTONE
-        </p>
+      <div className="rounded-xl border border-[color-mix(in_srgb,var(--bronze)_60%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_8%,transparent)] px-6 py-5">
+        <p className="text-xs font-semibold text-[var(--bronze)]">Phase-1 interoperability milestone</p>
         <p className="mt-1.5 text-xl font-bold tracking-tight">IFC4 + BCF exchange, before any native integration</p>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
           Read and write IFC4 so Revit, Archicad and ALLPLAN models federate as real elements in the
@@ -151,19 +149,19 @@ export function IntegrationsAndBenchmarks() {
         </p>
       </div>
 
-      <DarkPanel kicker="THE LANDSCAPE · SECTION 9 OF THE OVERVIEW, STUDIED"
+      <DarkPanel kicker="The landscape · section 9 of the overview, studied"
         title="Who does what, and what it means for us"
         sub="No competitor here is given a weakness without evidence — the overview's own rule. What follows is what each one is genuinely strong at, and where that leaves ARCHSPHERE room.">
         <ul className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
           {COMPANIES.map(([name, products, note]) => (
-            <li key={name} className="rounded-lg border border-white/10 px-4 py-3.5">
+            <li key={name} className="rounded-lg border border-[var(--border)] px-4 py-3.5">
               <p className="font-bold">{name}</p>
-              <p className="font-mono text-[10px] uppercase tracking-wide text-[#7fd4ec]">{products}</p>
-              <p className="mt-1.5 text-sm leading-relaxed text-slate-400">{note}</p>
+              <p className="text-xs font-semibold text-[var(--accent-soft)]">{products}</p>
+              <p className="mt-1.5 text-sm leading-relaxed text-[var(--dim)]">{note}</p>
             </li>
           ))}
         </ul>
-        <p className="mt-4 text-sm leading-relaxed text-slate-400">
+        <p className="mt-4 text-sm leading-relaxed text-[var(--dim)]">
           Pricing, packaging and revenue proportions remain decisions to validate through market
           research — free entry-level access, paid professional plans and larger organisation
           contracts are the shape under consideration, and ARCHSPHERE publishes no figures until

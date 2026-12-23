@@ -36,7 +36,7 @@ export function useOpsInvalidate(projectId: number, invalidate: () => void) {
 export function OpsHeading({ code, title, sub }: { code: string; title: string; sub: string }) {
   return (
     <div className="mt-12 border-t border-[var(--border)] pt-8">
-      <p className="font-mono text-xs tracking-[0.2em] text-[#8a6a35] dark:text-[#dcb87a]">{code}</p>
+      <p className="text-xs font-semibold text-[var(--bronze)]">{code}</p>
       <h3 className="mt-1.5 text-2xl font-bold tracking-tight">{title}</h3>
       <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">{sub}</p>
     </div>
@@ -44,13 +44,13 @@ export function OpsHeading({ code, title, sub }: { code: string; title: string; 
 }
 
 export const pill = (tone: "ok" | "warn" | "bad" | "dim" | "info") =>
-  `shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${
+  `shrink-0 rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${
     {
-      ok: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
-      warn: "bg-[#e8a13a]/15 text-[#8a5a06] dark:text-[#e8a13a]",
-      bad: "bg-red-500/12 text-red-700 dark:text-red-300",
-      dim: "bg-slate-500/12 text-slate-600 dark:text-slate-300",
-      info: "bg-[#2fb6d9]/15 text-[#0b5a73] dark:text-[#7fd4ec]",
+      ok: "bg-[color-mix(in_srgb,var(--success)_12%,transparent)] text-[var(--success)]",
+      warn: "bg-[color-mix(in_srgb,var(--amber)_15%,transparent)] text-[var(--warning-text)]",
+      bad: "bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] text-[var(--danger)]",
+      dim: "bg-[var(--surface-3)] text-[var(--dim)]",
+      info: "bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] text-[var(--accent-soft)]",
     }[tone]
   }`;
 
@@ -69,14 +69,14 @@ export function Bars({ rows, format }: {
       {rows.map((r) => (
         <li key={r.label} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-center gap-3 text-sm">
           <span className="min-w-0">
-            <span className="block truncate font-medium" title={r.label}>{r.label}</span>
+            <span className="block break-words font-medium" title={r.label}>{r.label}</span>
             {r.note && <span className="block text-xs text-[var(--dim)]">{r.note}</span>}
           </span>
           <span className="flex items-center gap-2">
             <span className="h-3 flex-1 overflow-hidden rounded bg-[var(--border)]" aria-hidden>
               <span className="block h-full rounded" style={{
                 width: `${Math.min(100, (Math.abs(r.value) / max) * 100)}%`,
-                background: r.color ?? "#c19a5b",
+                background: r.color ?? "var(--bronze)",
               }} />
             </span>
             <span className="w-28 shrink-0 text-right font-mono text-xs font-semibold">{format(r.value)}</span>

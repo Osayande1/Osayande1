@@ -69,8 +69,8 @@ export function ProjectCover({ project, className = "h-36", rounded = "" }: {
         <img src={cover.src} srcSet={cover.srcSet} sizes="(max-width: 640px) 100vw, (max-width: 1280px) 50vw, 1024px" alt={`Concept visual for ${project.name} — ${cover.label.toLowerCase()}, illustration not a photograph`}
           className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
       )}
-      <span className="absolute inset-0 bg-gradient-to-t from-[#060c14]/88 via-[#060c14]/18 to-transparent" aria-hidden />
-      <span className="absolute bottom-2 left-2.5 font-mono text-[8.5px] font-bold tracking-[0.16em] text-[#aee6f5]/90">
+      <span className="absolute inset-0 bg-gradient-to-t from-[var(--ink)]/[0.88] via-[var(--ink)]/[0.18] to-transparent" aria-hidden />
+      <span className="absolute bottom-2 left-2.5 font-mono text-[11px] font-bold tracking-[0.16em] text-[var(--text)]/90">
         {cover.label.toUpperCase()} · {schematic ? "TYPE SCHEMATIC" : "CONCEPT VISUAL"}
       </span>
     </span>

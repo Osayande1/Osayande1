@@ -19,8 +19,10 @@ import type { LibSQLDatabase } from "drizzle-orm/libsql";
 import { getDb } from "./vercel-db.js";
 import { vercelBlobs, type BlobClient } from "./vercel-blobs.js";
 import { vercelInference, type InferenceClient } from "./vercel-inference.js";
+import { hostHandlers, type PrivilegedContract } from "./vercel-privileged.js";
 
 export { z };
+export type { PrivilegedContract };
 export type { LibSQLDatabase };
 
 export const INFERENCE_SCHEMA_ERROR_BRAND =
@@ -57,6 +59,7 @@ export interface Viewer {
 
 export interface Ctx {
   readonly slug: string;
+  executePrivileged: <T>(contract: PrivilegedContract, args: unknown) => Promise<T>;
   readonly invocationId: string;
   readonly spaceDir: string;
   readonly db: SpaceDbAccessor;
@@ -87,6 +90,7 @@ export function defineAction<Req extends z.ZodType, Res extends z.ZodType>(spec:
   request: Req;
   response: Res;
   description?: string;
+  privileged?: readonly PrivilegedContract[];
   handler: (ctx: Ctx, args: z.infer<Req>) => Promise<z.infer<Res>>;
 }): ActionDefinition<Req, Res> {
   return {
@@ -94,6 +98,7 @@ export function defineAction<Req extends z.ZodType, Res extends z.ZodType>(spec:
     request: spec.request,
     response: spec.response,
     description: spec.description,
+    privileged: spec.privileged,
     handler: spec.handler,
   };
 }
@@ -122,6 +127,13 @@ export function createCtx(viewer?: Viewer): Ctx {
       status: async (taskId: string) => ({ taskId, status: "not_found" as const }),
     },
     inference: vercelInference,
+    executePrivileged: (async (contract: PrivilegedContract, args: unknown) => {
+      const fn = hostHandlers[contract.id];
+      if (!fn) throw new Error(`No privileged handler for ${contract.id} on this deployment.`);
+      const parsed = contract.request.parse(args);
+      const out = await fn(parsed);
+      return contract.response.parse(out);
+    }) as <T>(contract: PrivilegedContract, args: unknown) => Promise<T>,
     tool: {},
     emit: () => undefined,
     invalidateQueries: () => undefined,

@@ -5,6 +5,7 @@ import { divisionById } from "../data";
 import { coordinationFlags, type Detail } from "../analysis";
 import { AgentDirectory } from "../Agents";
 import { ErrorLine, FIELDS, HealthChip, Panel, errMsg, type Rag } from "../ui";
+import { SkeletonRows } from "../DivisionChrome";
 
 const BRIEFS = [
   { id: "project", name: "Project brief", what: "Where things stand and what matters at this stage" },
@@ -50,14 +51,23 @@ export function IntelligenceDivision({ data, invalidate, goTab }: {
   const flags = coordinationFlags(data);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
+      <button type="button"
+        onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }))}
+        className="flex min-h-12 w-full items-center gap-3 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-4 text-left transition-colors hover:border-[var(--accent)]"
+        aria-label="Open command palette — search projects, BOQ lines, documents and actions">
+        <span className="min-w-0 flex-1 break-words text-sm text-[var(--dim)]">
+          Search projects, BOQ lines, documents, actions — or jump anywhere
+        </span>
+        <kbd className="shrink-0 rounded border border-[var(--border-strong)] bg-[var(--surface-3)] px-2 py-1 font-mono text-[11px] font-bold">Ctrl/⌘ K</kbd>
+      </button>
       <AgentDirectory data={data} invalidate={invalidate} goTab={goTab} />
-      <div className="blueprint-grid rounded-xl p-5 text-white sm:p-6">
+      <div className="app-panel p-5 text-[var(--text)] sm:p-6">
         <div className="flex flex-wrap items-center gap-3">
           <h3 className="text-lg font-bold">Written briefs</h3>
           {data.health && <HealthChip rag={data.health.rag as Rag} score={data.health.score} />}
         </div>
-        <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-300">
+        <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
           It reads the whole workspace — site, model and its clashes, checks, BOQ by section,
           programme, procurement, team and dates — then writes from those facts alone. Missing
           information gets named, not invented.
@@ -65,9 +75,9 @@ export function IntelligenceDivision({ data, invalidate, goTab }: {
         <div className="mt-4 grid gap-2 sm:grid-cols-2" role="group" aria-label="Brief type">
           {BRIEFS.map((b) => (
             <button key={b.id} type="button" aria-pressed={briefType === b.id} onClick={() => setBriefType(b.id)}
-              className={`rounded-lg border px-4 py-3 text-left ${briefType === b.id ? "border-[#e8a13a] bg-[#e8a13a]/15" : "border-white/20 hover:bg-white/5"}`}>
-              <span className={`block text-sm font-bold ${briefType === b.id ? "text-[#e8a13a]" : "text-white"}`}>{b.name}</span>
-              <span className="mt-0.5 block text-xs leading-relaxed text-slate-400">{b.what}</span>
+              className={`rounded-lg border px-4 py-3 text-left ${briefType === b.id ? "border-[var(--amber)] bg-[color-mix(in_srgb,var(--amber)_15%,transparent)]" : "border-[var(--border)] hover:bg-[var(--surface-3)]"}`}>
+              <span className={`block text-sm font-bold ${briefType === b.id ? "text-[var(--amber)]" : "text-[var(--text)]"}`}>{b.name}</span>
+              <span className="mt-0.5 block text-[13px] leading-relaxed text-[var(--dim)]">{b.what}</span>
             </button>
           ))}
         </div>
@@ -76,13 +86,14 @@ export function IntelligenceDivision({ data, invalidate, goTab }: {
           <input aria-label="Optional focus for the brief" value={focus} onChange={(e) => setFocus(e.target.value)}
             {...FIELDS.generateBrief.focus}
             placeholder="Optional focus — e.g. getting approvals in Lagos, cutting 10% of cost"
-            className="min-h-12 flex-1 rounded-lg border border-white/25 bg-white/10 px-3 text-base text-white placeholder:text-slate-400 outline-none focus:border-[#2fb6d9]" />
+            className="min-h-12 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface-3)] px-3 text-base text-[var(--text)] placeholder:text-[var(--dim)] outline-none focus:border-[var(--accent)]" />
           <button type="submit" disabled={brief.isPending}
-            className="min-h-12 shrink-0 rounded-lg bg-[#2fb6d9] px-6 font-semibold text-[#06222e] disabled:opacity-60">
+            className="min-h-12 shrink-0 rounded-lg bg-[var(--accent)] px-6 font-semibold text-[var(--on-accent)] disabled:opacity-60">
             {brief.isPending ? "Intelligence is writing…" : `Write the ${BRIEFS.find((b) => b.id === briefType)?.name.toLowerCase()}`}
           </button>
         </form>
-        {error && <p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
+        {brief.isPending && <div className="mt-4"><SkeletonRows rows={5} label="Writing the brief from the project record" /></div>}
+        {error && <p role="alert" className="mt-3 text-sm text-[var(--danger-soft)]">{error}</p>}
       </div>
 
       {suggested.length > 0 && (
@@ -115,11 +126,11 @@ export function IntelligenceDivision({ data, invalidate, goTab }: {
             {known.map(([label, has, tab]) => (
               <li key={label}>
                 <button type="button" onClick={() => goTab(tab)} className="flex w-full items-center gap-3 py-2.5 text-left">
-                  <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${has ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : "border border-[var(--border)] text-[var(--dim)]"}`} aria-hidden>
+                  <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${has ? "bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]" : "border border-[var(--border)] text-[var(--dim)]"}`} aria-hidden>
                     {has ? "✓" : "—"}
                   </span>
                   <span className={`flex-1 font-medium ${has ? "" : "text-[var(--dim)]"}`}>{label}</span>
-                  {!has && <span className="font-mono text-[11px] font-bold text-[var(--accent)]">ADD →</span>}
+                  {!has && <span className="font-mono text-[11px] font-bold text-[var(--accent)]">Add →</span>}
                 </button>
               </li>
             ))}
@@ -140,19 +151,17 @@ export function IntelligenceDivision({ data, invalidate, goTab }: {
           )}
           {flags.length > 0 ? (
             <>
-              <p className="mt-4 font-mono text-[11px] uppercase tracking-wide text-[var(--dim)]">
+              <p className="mt-4 text-xs font-semibold text-[var(--dim)]">
                 {flags.length} coordination flag{flags.length === 1 ? "" : "s"}
               </p>
               <ul className="mt-2 space-y-1.5 text-sm">
                 {flags.slice(0, 5).map((f) => (
-                  <li key={f.key} className={f.severity === "high" ? "font-semibold text-red-600 dark:text-red-400" : "text-[var(--dim)]"}>
+                  <li key={f.key} className={f.severity === "high" ? "font-semibold text-[var(--danger)]" : "text-[var(--dim)]"}>
                     {f.title}
                   </li>
                 ))}
               </ul>
-              <button type="button" onClick={() => goTab("engineering")} className="mt-3 min-h-9 font-mono text-xs font-bold text-[var(--accent)]">
-                OPEN THE COORDINATION RUN →
-              </button>
+              <button type="button" onClick={() => goTab("engineering")} className="mt-3 min-h-9 font-mono text-xs font-bold text-[var(--accent)]">Open the coordination run →</button>
             </>
           ) : (
             <p className="mt-4 text-sm text-[var(--dim)]">No coordination flags in the current model.</p>

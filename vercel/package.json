@@ -10,7 +10,6 @@
   },
   "description": "ARCHSPHERE on Vercel — port of the Hatch TypeScript Space (see README.md).",
   "devDependencies": {
-    "@hatch/space-sdk": "file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz",
     "@tanstack/react-query": "5.100.10",
     "bun-plugin-tailwind": "0.0.15",
     "tailwindcss": "4.1.13",

@@ -14,11 +14,29 @@ resulting `client/dist/` to the GitHub repo. The Vercel build step
 Vercel connector — `server/src/actions.ts` and the three `client/dist/`
 files — from raw.githubusercontent.com, pinned to one commit SHA in
 that script; update the SHA there whenever the client is rebuilt or
-`actions.ts` changes. It then runs `setup-db.mjs --if-missing`, which
+`actions.ts` changes. `client/src/cover-images.ts` (483 KB) is a fifth
+such file, also fetched at build: the connector's upload takes file
+contents as one CLI argument capped at ~128 KB, so it can never be
+uploaded through the connector — do not put it back in the upload
+manifest expecting it to upload; the build fetch is the route.
+`@hatch/space-sdk` is deliberately NOT in this package.json: it is a
+devDependency of the Hatch Space only, pointing at a Hatch-local
+`file:` tarball that does not exist on Vercel's builders, and `npm
+install` there fails on it (even with `--omit=dev`, npm still resolves
+it). The Vercel build and runtime never import it — the client is
+prebuilt and fetched from GitHub, and the server uses `./vercel-shim`
+instead. Local client rebuilds (`bun ./scripts/build-client.mjs`)
+still need it in `node_modules/@hatch/space-sdk`; if it is missing,
+extract the tarball there directly without touching package.json:
+`mkdir -p node_modules/@hatch && tar xzf
+/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz -C
+node_modules/@hatch && mv node_modules/@hatch/package
+node_modules/@hatch/space-sdk`. Never re-add it to package.json or
+the next Vercel deploy breaks the same way. It then runs `setup-db.mjs --if-missing`, which
 creates the database in the Blob store only on the very first deploy
 and never wipes live data on redeploys. The server
-(`server/src/actions.ts`, 211 actions as of the Phases 1–6 sync,
-2026-12-23) is unchanged from the Hatch Space apart from its import of
+(`server/src/actions.ts`, 269 actions as of the Phases 1–8 sync,
+2026-12-23, migrations 0001–0036) is unchanged from the Hatch Space apart from its import of
 `./vercel-shim`, the explicit `.js` import extensions, and the
 founder-email owner rule; it runs on Vercel through `api/actions.ts`.
 The same import adaptation applies to `server/src/payments.ts` and
@@ -45,7 +63,7 @@ backs it up in the Blob store, applies only pending migrations, and
 uploads it back only when something changed. Never run `setup-db.mjs`
 without `--if-missing` against the live database — it replaces the
 whole file. The migrate logic was verified locally on 2026-12-23
-against a simulated 0014 database (0014 → 0020, marker row preserved,
+against a simulated 0014 database (0014 → 0036, marker row preserved,
 re-run a no-op) before first use.
 
 Two fixes made while deploying (2026-12-22) — keep them:

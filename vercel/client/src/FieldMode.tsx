@@ -39,9 +39,9 @@ export function FieldMode({ projects, currentProjectId, onSelectProject, onCreat
     return (
       <div className="mx-auto max-w-3xl px-3 pb-10 pt-3 sm:px-4">
         <section className="app-panel px-5 py-6">
-          <p className="font-mono text-[10px] tracking-[0.22em] text-[#7fd4ec]">FIELD MODE</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight">Site work needs a project first</h1>
-          <p className="mt-2 text-sm leading-relaxed text-slate-400">
+          <p className="text-xs font-semibold text-[var(--accent-soft)]">Field mode</p>
+          <h1 className="mt-1 page-title">Site work needs a project first</h1>
+          <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
             Photos, inspections, punch items and approvals all attach to a real project record.
             Create the first project and Field mode opens on it.
           </p>
@@ -57,20 +57,20 @@ export function FieldMode({ projects, currentProjectId, onSelectProject, onCreat
     <div className="mx-auto max-w-5xl px-3 pb-10 pt-3 sm:px-4">
       <header className="app-ribbon px-4 py-4">
         <div className="flex flex-wrap items-start gap-3">
-          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-[#2fb6d9]/40 bg-[#2fb6d9]/12 text-[#7fd4ec]">
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] text-[var(--accent-soft)]">
             <AppIcon name="build" className="h-6 w-6" />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="font-mono text-[9px] font-bold tracking-[0.22em] text-[#dcb87a]">FIELD MODE · ON SITE</p>
-            <h1 className="mt-0.5 text-2xl font-bold tracking-tight">Photos, inspections, tasks, approvals</h1>
-            <p className="mt-0.5 text-sm text-slate-400">
+            <p className="text-xs font-semibold text-[var(--bronze-bright)]">Field mode · on site</p>
+            <h1 className="mt-0.5 page-title">Photos, inspections, tasks, approvals</h1>
+            <p className="mt-0.5 text-sm text-[var(--dim)]">
               Everything here writes to the same record the office, the BOQ and the agents read.
               No signal? Records queue on this phone and sync when you're back.
             </p>
           </div>
         </div>
         <label className="mt-3 block">
-          <span className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500">Project</span>
+          <span className="text-xs font-semibold text-[var(--dim)]">Project</span>
           <select aria-label="Field mode project" value={projectId ?? ""}
             onChange={(e) => onSelectProject(Number(e.target.value))}
             className={`${inputCls} mt-1 min-h-12 text-base`}>
@@ -133,11 +133,11 @@ function FieldTasks({ projectId, today, tasks, invalidate }: {
                   onClick={() => toggle.mutate({ id: t.id, done: true })}
                   aria-label={`Mark done: ${t.title}`}
                   className={`flex min-h-14 w-full items-center gap-3 rounded-md border px-3.5 py-3 text-left ${
-                    overdue ? "border-red-400/50 bg-red-500/[0.06]" : "border-white/10 bg-white/[0.03] hover:border-emerald-400/60"}`}>
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border-2 border-slate-500 text-transparent" aria-hidden>✓</span>
+                    overdue ? "border-[color-mix(in_srgb,var(--danger)_50%,transparent)] bg-[color-mix(in_srgb,var(--danger)_6%,transparent)]" : "border-[var(--border)] bg-[var(--surface-3)] hover:border-[color-mix(in_srgb,var(--success)_60%,transparent)]"}`}>
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border-2 border-[var(--border-strong)] text-transparent" aria-hidden>✓</span>
                   <span className="min-w-0 flex-1">
                     <span className="block font-semibold leading-snug">{t.title}</span>
-                    <span className="block text-xs text-slate-500">
+                    <span className="block text-xs text-[var(--dim)]">
                       {divisionById(t.division).name}
                       {t.assignee ? ` · ${t.assignee}` : ""}
                       {t.dueDate ? ` · due ${fmtDate(t.dueDate)}${overdue ? " — overdue" : ""}` : ""}
@@ -149,7 +149,7 @@ function FieldTasks({ projectId, today, tasks, invalidate }: {
           })}
         </ul>
       )}
-      <p className="mt-3 text-xs text-slate-500">Project {String(projectId).padStart(3, "0")} · closing a task updates health, the attention feed and every agent immediately.</p>
+      <p className="mt-3 text-xs text-[var(--dim)]">Project {String(projectId).padStart(3, "0")} · closing a task updates health, the attention feed and every agent immediately.</p>
     </Panel>
   );
 }
@@ -161,7 +161,7 @@ function FieldApprovals({ projectId, invalidate }: { projectId: number; invalida
   return (
     <Panel title="Approvals waiting" sub="Decide here, with your name on it. The decision, who made it and when go on the permanent record.">
       {record.isPending ? (
-        <p className="mt-4 text-sm text-slate-400">Reading approvals…</p>
+        <p className="mt-4 text-sm text-[var(--dim)]">Reading approvals…</p>
       ) : pending.length === 0 ? (
         <Empty title="Nothing waiting on a decision">Approval requests from any division land here and in the record.</Empty>
       ) : (
@@ -201,17 +201,17 @@ function ApprovalDecision({ approval, refresh }: {
     decide.mutate(status);
   };
   return (
-    <li className="rounded-md border border-[#e8a13a]/40 bg-[#e8a13a]/[0.05] px-4 py-3.5">
+    <li className="rounded-md border border-[color-mix(in_srgb,var(--amber)_40%,transparent)] bg-[var(--amber)]/[0.05] px-4 py-3.5">
       <div className="flex flex-wrap items-center gap-2">
         <StatusChip status="pending" />
-        <span className="font-mono text-[10px] tracking-wide text-slate-500">
+        <span className="font-mono text-[11px] tracking-wide text-[var(--dim)]">
           {divisionById(approval.division).name.toUpperCase()}
           {approval.dueDate ? ` · DUE ${fmtDate(approval.dueDate).toUpperCase()}` : ""}
         </span>
       </div>
       <p className="mt-1.5 font-bold leading-snug">{approval.title}</p>
       {approval.requestedFrom && (
-        <p className="mt-0.5 text-xs text-slate-400">Waiting on {approval.requestedFrom}</p>
+        <p className="mt-0.5 text-xs text-[var(--dim)]">Waiting on {approval.requestedFrom}</p>
       )}
       <div className="mt-3 grid gap-2">
         <input value={decidedBy} onChange={(e) => setDecidedBy(e.target.value)}
@@ -223,7 +223,7 @@ function ApprovalDecision({ approval, refresh }: {
       </div>
       <div className="mt-2.5 grid grid-cols-3 gap-2">
         <button type="button" disabled={decide.isPending} onClick={() => submit("approved")}
-          className="min-h-12 rounded-md bg-emerald-500 px-2 text-sm font-bold text-[#052e22] disabled:opacity-60">
+          className="min-h-12 rounded-md bg-[var(--success)] px-2 text-sm font-bold text-[var(--on-accent)] disabled:opacity-60">
           Approve
         </button>
         <button type="button" disabled={decide.isPending} onClick={() => submit("changes_requested")}
@@ -231,7 +231,7 @@ function ApprovalDecision({ approval, refresh }: {
           Changes
         </button>
         <button type="button" disabled={decide.isPending} onClick={() => submit("rejected")}
-          className="min-h-12 rounded-md border border-red-400/50 px-2 text-sm font-bold text-red-300 disabled:opacity-60">
+          className="min-h-12 rounded-md border border-[color-mix(in_srgb,var(--danger)_50%,transparent)] px-2 text-sm font-bold text-[var(--danger-soft)] disabled:opacity-60">
           Reject
         </button>
       </div>
@@ -251,13 +251,13 @@ function PendingReviews({ projectId, onOpen }: { projectId: number; onOpen: () =
       sub="Recent changes flagged these areas. They stay flagged until a named person approves them in the impact trail — nothing was silently updated.">
       <ul className="mt-4 space-y-2">
         {pending.slice(0, 6).map((item) => (
-          <li key={item.id} className="flex flex-wrap items-center gap-2.5 rounded-md border border-white/10 bg-white/[0.03] px-3.5 py-3">
+          <li key={item.id} className="flex flex-wrap items-center gap-2.5 rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3.5 py-3">
             <StatusChip status={item.state} />
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-bold leading-tight">{item.area}</span>
-              <span className="block truncate text-xs text-slate-500">{item.eventTitle}</span>
+              <span className="block break-words text-xs text-[var(--dim)]">{item.eventTitle}</span>
             </span>
-            <span className="text-xs font-semibold text-[#e8a13a]">
+            <span className="text-xs font-semibold text-[var(--amber)]">
               Needs {item.suggestedOwner || item.requiredRole || "a named reviewer"}
             </span>
           </li>

@@ -23,28 +23,36 @@ type Place = ApiResponse<typeof api, "searchPlaces">["candidates"][number];
 
 const inputCls =
   "mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-base text-[var(--text)] outline-none focus:border-[var(--accent)]";
-const labelCls = "block text-xs font-semibold uppercase tracking-wide text-[var(--dim)]";
-const helpCls = "mt-1 text-xs leading-relaxed text-[var(--dim)]";
+const labelCls = "block text-[13px] font-semibold text-[var(--dim)]";
+const helpCls = "mt-1 text-[13px] leading-relaxed text-[var(--dim)]";
 
 export function ProjectForm({
   existing,
+  initialType,
+  prefs,
   onDone,
   onCancel,
 }: {
   existing?: Project;
+  /** Structure type tapped in the Home/Projects gallery. */
+  initialType?: string;
+  /** Settings defaults: region country, preferred currency, units. */
+  prefs?: { regionCountry: string; displayCurrency: string; units: "metric" | "imperial" };
   onDone: (id: number) => void;
   onCancel: () => void;
 }) {
   const existingCountry = countryByCode(existing?.countryCode) ?? countryByName(existing?.country);
+  const prefsCountry = !existing && prefs?.regionCountry
+    ? countryByName(prefs.regionCountry) : undefined;
   const [name, setName] = useState(existing?.name ?? "");
-  const [type, setType] = useState(existing?.type ?? "Residential — single home");
+  const [type, setType] = useState(existing?.type ?? initialType ?? "Residential — single home");
   const [customType, setCustomType] = useState(
     existing && !PROJECT_TYPE_OPTIONS.some((x) => x.value === existing.type) ? existing.type : "",
   );
   const [location, setLocation] = useState(existing?.location ?? "");
-  const [countryCode, setCountryCode] = useState(existingCountry?.code ?? (existing?.country ? "CUSTOM" : ""));
+  const [countryCode, setCountryCode] = useState(existingCountry?.code ?? prefsCountry?.code ?? (existing?.country ? "CUSTOM" : ""));
   const [customCountry, setCustomCountry] = useState(existingCountry ? "" : existing?.country ?? "");
-  const [currency, setCurrency] = useState(existing?.currency ?? "USD");
+  const [currency, setCurrency] = useState(existing?.currency ?? prefsCountry?.currency ?? prefs?.displayCurrency ?? "USD");
   const [client, setClient] = useState(existing?.client ?? "");
   const [budget, setBudget] = useState(existing?.budget != null ? String(existing.budget) : "");
   const [plotArea, setPlotArea] = useState(existing?.plotArea != null ? String(existing.plotArea) : "");
@@ -60,7 +68,7 @@ export function ProjectForm({
   const [timezone, setTimezone] = useState(existing?.timezone ?? "");
   const [regulatoryContext, setRegulatoryContext] = useState(existing?.regulatoryContext ?? "");
   const [approvalContext, setApprovalContext] = useState(existing?.approvalContext ?? "");
-  const [unitSystem, setUnitSystem] = useState<"metric" | "imperial">(existing?.unitSystem ?? "metric");
+  const [unitSystem, setUnitSystem] = useState<"metric" | "imperial">(existing?.unitSystem ?? prefs?.units ?? "metric");
   const [coverKind, setCoverKind] = useState(existing?.coverKind ?? "");
   const [profile, setProfile] = useState<Record<string, string>>(() => {
     const parsed = parseProfileData(existing?.profileData);
@@ -202,12 +210,16 @@ export function ProjectForm({
         save.mutate();
       }}
     >
-      <div className="rounded-lg border border-[#2fb6d9]/35 bg-[#2fb6d9]/[0.06] px-4 py-3">
-        <p className="text-sm font-bold">Any country. Any project type.</p>
+      <div className="rounded-lg border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[var(--accent)]/[0.06] px-4 py-3">
+        <p className="text-sm font-bold">Any country. Any project type. This form is the only step.</p>
         <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-          Houses, apartments, offices, skyscrapers, bridges, roads, hospitals, schools, hotels,
-          industrial and infrastructure — each project carries its own country, jurisdiction,
-          currency, units, coordinates, climate, regulations context and approval route.
+          Name, country, place and type{initialType && !existing ? ` — ${initialType} is already filled in from the example type you tapped` : ""} —
+          and the project is created. Its structure (3D model, material quantities,
+          schedule Gantt, BIM explorer, documents &amp; site) is then created
+          automatically from its real record and opens straight away. You do not
+          build the structure yourself. Each project also carries its own
+          jurisdiction, currency, units, coordinates, climate, regulations
+          context and approval route.
         </p>
       </div>
 
@@ -266,16 +278,22 @@ export function ProjectForm({
           </div>
         )}
 
-        <div className="sm:col-span-2 rounded-lg border border-[var(--border)] bg-white/[0.02] p-4">
+        <div className="sm:col-span-2 rounded-lg border border-[var(--border)] bg-[var(--surface-3)] p-4">
           <p className="text-sm font-bold">Location, coordinates &amp; live weather — required</p>
           <p className={helpCls}>
-            Every project carries its real location. Search for the project place and pick the correct
-            result: country, city/place, coordinates and timezone are recorded, and live Open-Meteo
-            weather, forecast, seasons and typical climate load for that exact place in the Command
-            Centre and Site, with a plain-language verdict on whether the weather is favourable for
-            building there. If the exact site is not listed, pick the nearest place and correct the
-            coordinates manually — never let the app guess.
+            Search for the project place and pick the correct result. If the exact site is
+            not listed, pick the nearest place and correct the coordinates manually — never
+            let the app guess.
           </p>
+          <details className="explain">
+            <summary>Why the exact place matters</summary>
+            <p className="pb-1 text-sm leading-relaxed text-[var(--dim)]">
+              Country, city/place, coordinates and timezone are recorded, and live
+              Open-Meteo weather, forecast, seasons and typical climate load for that exact
+              place in the Command Centre and Site, with a plain-language verdict on
+              whether the weather is favourable for building there.
+            </p>
+          </details>
           <div className="mt-3 flex flex-col gap-2 sm:flex-row">
             <div className="min-w-0 flex-1">
               <label htmlFor="pf-place-search" className={labelCls}>Search place</label>
@@ -292,24 +310,24 @@ export function ProjectForm({
               type="button"
               disabled={search.isPending || placeQuery.trim().length < 2}
               onClick={() => search.mutate()}
-              className="min-h-11 self-end rounded-lg bg-[#2fb6d9] px-5 text-sm font-bold text-[#03202b] disabled:opacity-50"
+              className="min-h-11 self-end rounded-lg bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
             >
               {search.isPending ? "Searching…" : "Search place"}
             </button>
           </div>
-          {placeError && <p role="alert" className="mt-2 text-sm text-amber-300">{placeError}</p>}
+          {placeError && <p role="alert" className="mt-2 text-sm text-[var(--warning-text)]">{placeError}</p>}
           {places.length > 0 && (
-            <ul className="mt-3 divide-y divide-white/10 rounded-lg border border-[var(--border)]">
+            <ul className="mt-3 divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
               {places.map((place) => (
                 <li key={`${place.latitude}-${place.longitude}-${place.name}`}>
-                  <button type="button" onClick={() => pickPlace(place)} className="flex w-full flex-wrap items-center gap-2 px-3 py-3 text-left hover:bg-white/[0.04]">
+                  <button type="button" onClick={() => pickPlace(place)} className="flex w-full flex-wrap items-center gap-2 px-3 py-3 text-left hover:bg-[var(--surface-3)]">
                     <span className="min-w-0 flex-1">
                       <span className="block font-bold">{place.name}</span>
                       <span className="block text-xs text-[var(--dim)]">
                         {[place.admin2, place.admin1, place.country].filter(Boolean).join(", ")} · {place.latitude.toFixed(4)}, {place.longitude.toFixed(4)} · {place.timezone}
                       </span>
                     </span>
-                    <span className="font-mono text-[10px] font-bold text-[#7fd4ec]">USE THIS PLACE</span>
+                    <span className="font-mono text-[11px] font-bold text-[var(--accent-soft)]">Use this place</span>
                   </button>
                 </li>
               ))}
@@ -341,7 +359,7 @@ export function ProjectForm({
           </div>
         </div>
 
-        <div className="sm:col-span-2 rounded-lg border border-[var(--border)] bg-white/[0.02] p-4">
+        <div className="sm:col-span-2 rounded-lg border border-[var(--border)] bg-[var(--surface-3)] p-4">
           <p className="text-sm font-bold">{effectiveType} profile</p>
           <p className={helpCls}>
             The measurable facts that make this project work as its own type — not as a renamed house.
@@ -466,10 +484,10 @@ export function ProjectForm({
         </div>
       </div>
 
-      {error && <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">{error}</p>}
+      {error && <p role="alert" className="mt-3 text-sm text-[var(--danger)]">{error}</p>}
       <div className="mt-5 flex flex-wrap gap-2">
         <button type="submit" disabled={save.isPending} className="min-h-12 rounded-lg bg-[var(--accent)] px-6 font-semibold text-[var(--on-accent)] disabled:opacity-60">
-          {save.isPending ? "Saving…" : existing ? "Save changes" : "Create project & open workspace"}
+          {save.isPending ? "Creating…" : existing ? "Save changes" : "Create project & open its structure"}
         </button>
         <button type="button" onClick={onCancel} className="min-h-12 rounded-lg border border-[var(--border)] px-5 font-semibold">
           Cancel

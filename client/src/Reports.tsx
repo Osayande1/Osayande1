@@ -42,19 +42,19 @@ export function ReportsPanel({ data }: { data: Detail }) {
       <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {REPORTS.map((r) => (
           <button key={r.kind} type="button" disabled={!ready}
-            className="rounded-md border border-white/12 bg-white/[0.025] px-4 py-3 text-left hover:border-[#c19a5b]/70 disabled:opacity-50"
+            className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-4 py-3 text-left hover:border-[color-mix(in_srgb,var(--bronze)_70%,transparent)] disabled:opacity-50"
             onClick={() => {
               downloadReport(r.kind, data, connected.data!, ops.data!);
               setMsg(`${r.label} downloaded — generated ${fmtDate(data.today)} from the live project record.`);
             }}>
             <span className="block text-sm font-bold">{r.label} (PDF)</span>
-            <span className="mt-0.5 block text-xs leading-relaxed text-slate-400">{r.what}</span>
+            <span className="mt-0.5 block text-[13px] leading-relaxed text-[var(--dim)]">{r.what}</span>
           </button>
         ))}
       </div>
-      {!ready && <p className="mt-2 text-xs text-slate-500" role="status">Reading the full project record before reports can be generated…</p>}
-      {msg && <p className="mt-2 text-sm text-emerald-300" role="status">{msg}</p>}
-      <p className="mt-2 text-xs leading-relaxed text-slate-500">
+      {!ready && <p className="mt-2 text-xs text-[var(--dim)]" role="status">Reading the full project record before reports can be generated…</p>}
+      {msg && <p className="mt-2 text-sm text-[var(--success)]" role="status">{msg}</p>}
+      <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
         Engineering content in these reports is preliminary and uncertified unless a named professional
         approval is recorded against it. Conceptual drawings keep their concept status wherever they are cited.
       </p>

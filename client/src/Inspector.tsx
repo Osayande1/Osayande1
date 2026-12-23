@@ -50,58 +50,58 @@ export function Inspector({ data, invalidate, goTab, onClose }: {
     <div className="fixed inset-0 z-40" role="dialog" aria-modal="true" aria-label="Contextual inspector">
       <button type="button" aria-label="Dismiss inspector" onClick={onClose} className="absolute inset-0 bg-black/55" />
       {/* Full-width sheet on phone; side drawer only once there's room. */}
-      <aside className="absolute inset-y-0 right-0 flex w-full max-w-none flex-col border-l border-white/10 bg-[#141a23] pt-safe text-slate-100 shadow-2xl sm:w-[92vw] sm:max-w-md">
-        <div className="flex items-start gap-3 border-b border-white/10 px-4 py-4 sm:px-5">
+      <aside className="absolute inset-y-0 right-0 flex w-full max-w-none flex-col border-l border-[var(--border)] bg-[var(--surface-3)] pt-safe text-[var(--text)] shadow-2xl sm:w-[92vw] sm:max-w-md">
+        <div className="flex items-start gap-3 border-b border-[var(--border)] px-4 py-4 sm:px-5">
           <div className="min-w-0 flex-1">
-            <p className="font-mono text-[10px] tracking-[0.18em] text-[#dcb87a]">CONTEXTUAL INSPECTOR</p>
+            <p className="text-xs font-semibold text-[var(--bronze-bright)]">Contextual inspector</p>
             <h2 className="mt-0.5 break-words text-lg font-bold leading-tight tracking-tight">{selected ? selected.name : "Nothing to inspect yet"}</h2>
-            <p className="text-xs text-slate-400">{p.name} · properties, sources and findings</p>
+            <p className="text-xs text-[var(--dim)]">{p.name} · properties, sources and findings</p>
           </div>
           <button type="button" onClick={onClose} aria-label="Close inspector"
-            className="flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-white/15 text-lg">✕</button>
+            className="flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-[var(--border)] text-lg">✕</button>
         </div>
 
         {elements.length === 0 ? (
-          <div className="px-5 py-6 text-sm leading-relaxed text-slate-300">
+          <div className="px-5 py-6 text-sm leading-relaxed text-[var(--dim)]">
             <p>The inspector reads real elements, and this project doesn't hold any yet.</p>
-            <p className="mt-2 text-slate-400">
+            <p className="mt-2 text-[var(--dim)]">
               Record the site, draw rooms in Studio, or add a BOQ line — each one becomes selectable
               here, with its sources and the checks that touch it.
             </p>
             <button type="button" onClick={() => { goTab("site"); onClose(); }}
-              className="mt-4 min-h-11 rounded-lg bg-[#c19a5b] px-4 text-sm font-bold text-[#221806]">
+              className="mt-4 min-h-11 rounded-lg bg-[var(--bronze)] px-4 text-sm font-bold text-[var(--on-bronze)]">
               Start with the site
             </button>
           </div>
         ) : (
           <>
-            <div className="border-b border-white/10 px-4 py-3 sm:px-5">
+            <div className="border-b border-[var(--border)] px-4 py-3 sm:px-5">
               <input aria-label="Find an element to inspect" value={query} onChange={(e) => setQuery(e.target.value)}
                 placeholder="Find an element — room, plot, BOQ line, asset, file…"
-                className="min-h-11 w-full rounded-lg border border-white/15 bg-white/[0.06] px-3 text-sm text-white placeholder:text-slate-400 outline-none focus:border-[#c19a5b]" />
+                className="min-h-11 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-3)] px-3 text-sm text-[var(--text)] placeholder:text-[var(--dim)] outline-none focus:border-[var(--bronze)]" />
               <div className="mt-2.5 flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
                 {visible.map((e) => (
                   <button key={e.key} type="button" aria-pressed={selected?.key === e.key}
                     onClick={() => setSelectedKey(e.key)}
                     className={`min-h-9 rounded-full px-3 text-xs font-semibold ${
-                      selected?.key === e.key ? "bg-[#c19a5b] text-[#221806]" : "border border-white/15 text-slate-300 hover:border-[#c19a5b]"
+                      selected?.key === e.key ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "border border-[var(--border)] text-[var(--dim)] hover:border-[var(--bronze)]"
                     }`}>
-                    <span className="font-mono text-[9px] uppercase opacity-70">{e.group} · </span>{e.name}
-                    {e.findings.some((f) => f.severity === "high") && <span className="ml-1.5 text-red-400" aria-label="has a high-severity finding">●</span>}
+                    <span className="text-xs font-semibold opacity-70">{e.group} · </span>{e.name}
+                    {e.findings.some((f) => f.severity === "high") && <span className="ml-1.5 text-[var(--danger)]" aria-label="has a high-severity finding">●</span>}
                   </button>
                 ))}
-                {visible.length === 0 && <p className="text-sm text-slate-400">No element matches “{query}”.</p>}
+                {visible.length === 0 && <p className="text-sm text-[var(--dim)]">No element matches “{query}”.</p>}
               </div>
             </div>
 
             {selected && (
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain break-words px-4 py-4 pb-safe sm:px-5">
                 <Section title="Properties">
-                  <dl className="divide-y divide-white/8 text-sm">
+                  <dl className="divide-y divide-[var(--border)] text-sm">
                     {selected.properties.map(([k, v]) => (
                       <div key={k} className="flex justify-between gap-4 py-2">
-                        <dt className="shrink-0 text-slate-400">{k}</dt>
-                        <dd className="text-right font-mono text-[13px] text-[#aee6f5]">{v}</dd>
+                        <dt className="shrink-0 text-[var(--dim)]">{k}</dt>
+                        <dd className="text-right font-mono text-[13px] text-[var(--accent-soft)]">{v}</dd>
                       </div>
                     ))}
                   </dl>
@@ -109,24 +109,30 @@ export function Inspector({ data, invalidate, goTab, onClose }: {
 
                 <Section title="AI & coordination findings">
                   {selected.findings.length === 0 ? (
-                    <p className="text-sm leading-relaxed text-slate-400">
+                    <p className="text-sm leading-relaxed text-[var(--dim)]">
                       The coordination run has nothing against this element. That means no clash,
                       breach or missing input was detected — not that a professional has approved it.
                     </p>
                   ) : (
                     <ul className="space-y-2">
                       {selected.findings.map((f) => (
-                        <li key={f.title} className="rounded-lg border border-white/10 bg-white/[0.04] px-3.5 py-3">
+                        <li key={f.title} className="rounded-lg border border-[var(--border)] bg-[var(--surface-3)] px-3.5 py-3">
                           <div className="flex items-center gap-2">
                             <SeverityChip severity={f.severity} />
                             <span className="text-sm font-bold">{f.title}</span>
                           </div>
-                          <p className="mt-1 text-sm leading-relaxed text-slate-300">{f.detail}</p>
-                          <button type="button" disabled={makeTask.isPending || tasked.has(f.title)}
-                            onClick={() => makeTask.mutate({ title: f.title, tab: selected.tab })}
-                            className="mt-2 min-h-9 rounded-lg border border-[#c19a5b] px-3 text-xs font-bold text-[#dcb87a] disabled:opacity-50">
-                            {tasked.has(f.title) ? "✓ Task created" : "Create task from this finding"}
-                          </button>
+                          <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">{f.detail}</p>
+                          {(!data.access.shared || data.access.accessLevel !== "viewer") && (
+                            tasked.has(f.title) ? (
+                              <p className="mt-2 text-xs font-bold text-[var(--success)]">✓ Task created</p>
+                            ) : (
+                              <button type="button" disabled={makeTask.isPending}
+                                onClick={() => makeTask.mutate({ title: f.title, tab: selected.tab })}
+                                className="mt-2 min-h-9 rounded-lg border border-[var(--bronze)] px-3 text-xs font-bold text-[var(--bronze-bright)] disabled:opacity-50">
+                                Create task from this finding
+                              </button>
+                            )
+                          )}
                         </li>
                       ))}
                     </ul>
@@ -135,33 +141,33 @@ export function Inspector({ data, invalidate, goTab, onClose }: {
 
                 <Section title="If this changes, check">
                   {selected.relationships.length === 0 ? (
-                    <p className="text-sm text-slate-400">No recorded relationships yet.</p>
+                    <p className="text-sm text-[var(--dim)]">No recorded relationships yet.</p>
                   ) : (
-                    <ul className="space-y-1.5 text-sm leading-relaxed text-slate-300">
+                    <ul className="space-y-1.5 text-sm leading-relaxed text-[var(--dim)]">
                       {selected.relationships.map((r) => (
-                        <li key={r} className="flex gap-2"><span className="text-[#c19a5b]" aria-hidden>→</span>{r}</li>
+                        <li key={r} className="flex gap-2"><span className="text-[var(--bronze)]" aria-hidden>→</span>{r}</li>
                       ))}
                     </ul>
                   )}
-                  <p className="mt-2.5 text-xs leading-relaxed text-slate-500">
+                  <p className="mt-2.5 text-[13px] leading-relaxed text-[var(--dim)]">
                     ARCHSPHERE creates review items rather than silently changing approved drawings
                     or professional calculations.
                   </p>
                 </Section>
 
                 <Section title="Sources">
-                  <ul className="space-y-1.5 text-sm leading-relaxed text-slate-300">
+                  <ul className="space-y-1.5 text-sm leading-relaxed text-[var(--dim)]">
                     {selected.sources.map((s) => <li key={s}>• {s}</li>)}
                   </ul>
                 </Section>
 
                 <div className="mt-6 flex flex-wrap gap-2">
                   <button type="button" onClick={() => { goTab(selected.tab); onClose(); }}
-                    className="min-h-11 rounded-lg bg-[#c19a5b] px-4 text-sm font-bold text-[#221806]">
+                    className="min-h-11 rounded-lg bg-[var(--bronze)] px-4 text-sm font-bold text-[var(--on-bronze)]">
                     Open it where it lives
                   </button>
                   <button type="button" onClick={() => { goTab("intelligence"); onClose(); }}
-                    className="min-h-11 rounded-lg border border-white/20 px-4 text-sm font-semibold text-slate-100">
+                    className="min-h-11 rounded-lg border border-[var(--border)] px-4 text-sm font-semibold text-[var(--text)]">
                     Ask an agent
                   </button>
                 </div>
@@ -177,7 +183,7 @@ export function Inspector({ data, invalidate, goTab, onClose }: {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="mt-5 first:mt-0">
-      <h3 className="font-mono text-[10px] font-bold tracking-[0.18em] text-[#dcb87a]">{title.toUpperCase()}</h3>
+      <h3 className="text-xs font-semibold text-[var(--bronze-bright)]">{title.toUpperCase()}</h3>
       <div className="mt-2">{children}</div>
     </section>
   );

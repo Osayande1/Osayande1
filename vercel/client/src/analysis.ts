@@ -392,6 +392,30 @@ export function takeoff(data: Detail, wallHeight: number): TakeoffLine[] {
     quantity: Math.round(wallLength * wallHeight),
     basis: `${wallLength.toFixed(0)} m of wall × ${wallHeight} m high. Shared walls counted once; openings not deducted. Material/specification must be confirmed — this is not assumed blockwork.`,
   });
+  // Drawn walls are real drafted elements, so they get their own measured
+  // lines — the room-perimeter estimate above stays, and the two are
+  // labelled so nobody adds them together by mistake.
+  const drawn = data.walls ?? [];
+  if (drawn.length) {
+    let drawnLen = 0, drawnVol = 0;
+    for (const w of drawn) {
+      const len = Math.hypot(w.x2M - w.x1M, w.y2M - w.y1M);
+      drawnLen += len;
+      drawnVol += len * (w.thicknessMm / 1000) * w.heightM;
+    }
+    lines.push({
+      key: "walls-drawn", section: "Walls / primary structure",
+      description: `Drawn walls — ${drawn.length} wall${drawn.length === 1 ? "" : "s"} as drafted`, unit: "m²",
+      quantity: Math.round(drawnLen * wallHeight),
+      basis: `${drawnLen.toFixed(1)} m of drawn wall × ${wallHeight} m high. Measured from the walls you drafted in Studio — use this INSTEAD of the room-perimeter estimate above, not as well as it.`,
+    });
+    lines.push({
+      key: "walls-drawn-volume", section: "Walls / primary structure",
+      description: "Drawn walls — block / masonry volume", unit: "m³",
+      quantity: Math.round(drawnVol * 100) / 100,
+      basis: `Sum over drawn walls of length × recorded thickness × recorded height (${drawnVol.toFixed(2)} m³). Openings not deducted; confirm the wall material and role before pricing.`,
+    });
+  }
   lines.push({
     key: "plaster", section: "Finishes / protective systems",
     description: "Wall plaster / rendering, both faces", unit: "m²",

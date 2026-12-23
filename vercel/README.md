@@ -43,14 +43,14 @@ each is handled here:
    provides the same surface (action definitions, context, zod) on
    Vercel. `api/actions.ts` is a single serverless function that speaks
    the same `{ action, args }` → `{ data }` / `{ error }` wire format
-   the client already uses, so the client is unchanged. All 211 actions
+   the client already uses, so the client is unchanged. All 269 actions
    run through it, unmodified apart from the import lines, the
    `./intelligence` import, and one founder rule (below).
 2. **Database is a local SQLite file.** Vercel functions are stateless,
    so the SQLite file lives in a private Vercel Blob store
    (`archsphere/app.db`). The function downloads it to `/tmp` on each
    invocation and uploads it back after writes
-   (`server/src/vercel-db.ts`). Migrations 0001–0020 are applied once by
+   (`server/src/vercel-db.ts`). Migrations 0001–0030 are applied once by
    `scripts/setup-db.mjs` on the very first deploy; later migrations are
    applied to the live database, without wiping it, by
    `scripts/migrate-live.mjs` (see Deploying). Honest limit: two writes

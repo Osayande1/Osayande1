@@ -6,10 +6,17 @@
 // them from raw.githubusercontent.com, pinned to one commit SHA.
 //
 // Files fetched:
-//   server/src/actions.ts            (167 actions, ~486 KB)
+//   server/src/actions.ts            (250 actions)
 //   client/dist/index.html           (built client entry)
-//   client/dist/assets/index-*.js    (built client bundle, ~2.5 MB)
-//   client/dist/assets/index-*.css   (built client styles, ~109 KB)
+//   client/dist/assets/index-*.js    (built client bundle, ~4.1 MB)
+//   client/dist/assets/index-*.css   (built client styles, ~218 KB)
+//   client/src/cover-images.ts       (base64 covers, ~484 KB — also too
+//                                      large for the connector's ~128 KB
+//                                      per-argument cap; nothing in the
+//                                      Vercel build reads it, the built
+//                                      client already inlines the covers,
+//                                      but it is fetched so the deployed
+//                                      file set is complete)
 //
 // Everything else is uploaded with the deployment itself. If the GitHub
 // Login Connection is ever added to this Vercel project, the project can
@@ -21,15 +28,18 @@ import path from "node:path";
 
 const OWNER = "Osayande1";
 const REPO = "Osayande1";
-// Pinned commit: the port as pushed to main on 2026-12-22. Update this SHA
-// whenever the client is rebuilt or actions.ts changes, then redeploy.
-const COMMIT = process.env.ARCHSPHERE_GITHUB_COMMIT || "ad5096d180457bbcf56a87854d3b9c8e65ad0e78";
+// Pinned commit: the port as pushed to main. Update this SHA whenever
+// the client is rebuilt or actions.ts changes, then redeploy.
+// __NEW_PUSH_SHA__ — placeholder: set to the SHA of the GitHub push that
+// lands this 0025 sync (see the acceptance report for the exact command),
+const COMMIT = process.env.ARCHSPHERE_GITHUB_COMMIT || "__NEW_PUSH_SHA__";
 
 const FILES = [
   "server/src/actions.ts",
   "client/dist/index.html",
-  "client/dist/assets/index-nkbayvf8.js",
-  "client/dist/assets/index-7anwg5zk.css",
+  "client/dist/assets/index-r5jpgb36.js",
+  "client/dist/assets/index-7ywyb72f.css",
+  "client/src/cover-images.ts",
 ];
 
 async function fetchFile(rel) {

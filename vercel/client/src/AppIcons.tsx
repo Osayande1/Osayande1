@@ -66,11 +66,11 @@ export function divisionIcon(id: string): AppIconName {
 export function BrandMark({ className = "h-10 w-10" }: { className?: string }) {
   return (
     <span className={`relative inline-flex shrink-0 items-center justify-center ${className}`} aria-hidden>
-      <span className="absolute inset-0 rounded-full border border-[#2fb6d9]/90 shadow-[0_0_18px_rgba(47,182,217,0.35)]" />
-      <span className="absolute inset-[15%] rounded-full border border-[#2fb6d9]/35" />
-      <span className="absolute inset-x-0 top-1/2 h-px bg-[#2fb6d9]/55" />
-      <span className="absolute inset-y-0 left-1/2 w-px bg-[#2fb6d9]/35" />
-      <span className="h-[34%] w-[34%] rotate-45 border border-[#dcb87a] bg-[#c19a5b]/25 shadow-[0_0_14px_rgba(193,154,91,0.45)]" />
+      <span className="absolute inset-0 rounded-full border border-[color-mix(in_srgb,var(--accent)_90%,transparent)] shadow-[0_0_18px_color-mix(in_srgb,var(--accent)_35%,transparent)]" />
+      <span className="absolute inset-[15%] rounded-full border border-[color-mix(in_srgb,var(--accent)_35%,transparent)]" />
+      <span className="absolute inset-x-0 top-1/2 h-px bg-[color-mix(in_srgb,var(--accent)_55%,transparent)]" />
+      <span className="absolute inset-y-0 left-1/2 w-px bg-[color-mix(in_srgb,var(--accent)_35%,transparent)]" />
+      <span className="h-[34%] w-[34%] rotate-45 border border-[var(--bronze-bright)] bg-[color-mix(in_srgb,var(--bronze)_25%,transparent)] shadow-[0_0_14px_color-mix(in_srgb,var(--bronze)_45%,transparent)]" />
     </span>
   );
 }

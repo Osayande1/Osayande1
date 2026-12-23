@@ -33,27 +33,29 @@
   src: url("./assets/fonts/plex-mono-600.woff2") format("woff2");
 }
 
-/* The workspace is a dark professional application even when the phone or
-   desktop around it is in light mode. The public launch page still follows
-   the visitor's system setting. */
+/* Inside the workspace, `dark:` means "the dark theme is active": the
+   variant applies only under an explicit data-theme="dark", never from
+   the phone's system setting — light is the default and a system-dark
+   phone must not repaint a light app. New code must use tokens, not
+   `dark:` fixes. */
 @custom-variant dark {
-  @media (prefers-color-scheme: dark) {
-    & {
-      @slot;
-    }
-  }
-  &:where(.archsphere-app, .archsphere-app *) {
+  &:where(.archsphere-app[data-theme="dark"], .archsphere-app[data-theme="dark"] *,
+          .archsphere-theme[data-theme="dark"], .archsphere-theme[data-theme="dark"] *) {
     @slot;
   }
 }
 
 @theme {
+  /* Phase 6 type scale: body copy is 15–16px everywhere. `text-sm` is
+     the workhorse body size (15/22), `text-base` the reading size
+     (16/25); `text-xs` (12px) is the floor, for meta and chips only —
+     nothing actionable sits below it. */
   --text-xs: 12px;
-  --text-xs--line-height: 16px;
-  --text-sm: 14px;
-  --text-sm--line-height: 20px;
+  --text-xs--line-height: 17px;
+  --text-sm: 15px;
+  --text-sm--line-height: 22px;
   --text-base: 16px;
-  --text-base--line-height: 24px;
+  --text-base--line-height: 25px;
   --text-lg: 18px;
   --text-lg--line-height: 28px;
   --text-xl: 20px;
@@ -70,41 +72,51 @@
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
 }
 
+/* ------------------------------------------------------------------ */
+/* Colour identity (Phase 1 tokens)                                    */
+/* Deep graphite / warm architectural white, deep teal as the single   */
+/* primary-action colour, bronze for brand moments only. No navy, no   */
+/* bright cyan. Light (#faf8f4) is the default everywhere; dark is an  */
+/* explicit Settings choice, a complete token flip on the same         */
+/* surfaces. See DESIGN_SYSTEM.md §2.                                  */
+/* ------------------------------------------------------------------ */
+
+/* Root tokens are the LIGHT set. Nothing here follows the system
+   setting: dark arrives only through data-theme="dark" on the app
+   frame, set from the user's saved Settings choice. */
 :root {
-  color-scheme: light dark;
-  --bg: #f4f6f9;
+  color-scheme: light;
+  --bg: #faf8f4;
   --surface: #ffffff;
-  --text: #10202f;
-  --dim: #5b6a7d;
-  --border: #d8dee7;
-  --accent: #0e7ea3;
+  --surface-2: #f4f1ea;
+  --surface-3: #ece8df;
+  --text: #17191d;
+  --dim: #5b6066;
+  --faint: #8a8f94;
+  --border: #e3ddd2;
+  --border-strong: #c9c2b4;
+  --accent: #14606e;
   --on-accent: #ffffff;
-  --ink: #0c1a2e;
-  --ink-2: #12263f;
-  --cyan: #2fb6d9;
-  --amber: #e8a13a;
-  --graphite: #151a21;
-  --graphite-2: #1c232e;
-  --bronze: #c19a5b;
-  --bronze-bright: #dcb87a;
-  --radius: 10px;
+  --accent-soft: #0f4c57;
+  --bronze: #8a6d3f;
+  --bronze-bright: #b08d57;
+  --amber: #b45309;
+  --ink: #ece8df;
+  --ink-2: #e3ddd2;
+  --graphite: #23272d;
+  --graphite-2: #33373d;
+  --success: #047857;
+  --success-soft: #047857;
+  --danger: #b91c1c;
+  --danger-soft: #b91c1c;
+  --warning-text: #92400e;
+  --on-bronze: #ffffff;
+  --radius: 8px;
   --space-surface: var(--surface);
-  --space-surface-alt: var(--surface);
+  --space-surface-alt: var(--surface-2);
   --space-muted: var(--dim);
   --space-border: var(--border);
   --space-accent: var(--accent);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0a141f;
-    --surface: #111f2f;
-    --text: #e8eef5;
-    --dim: #93a5ba;
-    --border: #22374d;
-    --accent: #2fb6d9;
-    --on-accent: #06222e;
-  }
 }
 
 @layer base {
@@ -117,189 +129,357 @@
      `clip` (not `hidden`) avoids creating a scroll container, so sticky
      headers keep working. */
   html, body { overflow-x: clip; max-width: 100%; }
+  /* A hard drag at the top must not pull-to-refresh the app into a
+     repaint (the founder's "drag too much and it changes to black").
+     The saved theme would survive a refresh anyway; this stops the
+     accidental gesture itself. Inner scrollers keep their own
+     overscroll-contain. */
+  html, body { overscroll-behavior-y: none; }
+  /* First paint and any area outside the app frame: light by default,
+     graphite only when the saved choice resolved dark (App sets
+     data-theme on <html> before/with first render). */
+  html { background: #faf8f4; }
+  html[data-theme="dark"] { background: #17191d; }
   img, svg, video, canvas { max-width: 100%; }
 }
 
+/* A deliberately dark section (landing header/footer, product preview):
+   the dark token set on any page, whatever the system setting. */
+.on-dark, .blueprint-grid {
+  --bg: #17191d; --surface: #1e2126; --surface-2: #23272d; --surface-3: #26292f;
+  --text: #f2efe9; --dim: #9aa0a6; --faint: #6f747a; --border: #33373d; --border-strong: #4a4f55;
+  --accent: #14606e; --on-accent: #ffffff; --accent-soft: #2a7d8c;
+  --bronze: #b08d57; --bronze-bright: #c09a68; --amber: #d99a2b;
+  --ink: #17191d; --ink-2: #1e2126; --graphite: #17191d; --graphite-2: #23272d;
+  --success: #3aa981; --success-soft: #3aa981; --danger: #d64545; --danger-soft: #d64545;
+  --warning-text: #e0a63c; --on-bronze: #ffffff;
+  color: var(--text);
+}
+/* Retired navy blueprint fill: the class now carries only the dark
+   token set on a plain graphite surface — no grid behind content.
+   Drafting grids live on the Studio canvas (.bg-drafting) only. */
 .blueprint-grid {
-  background-color: var(--ink);
-  background-image:
-    linear-gradient(rgba(47, 182, 217, 0.07) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(47, 182, 217, 0.07) 1px, transparent 1px),
-    linear-gradient(rgba(47, 182, 217, 0.14) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(47, 182, 217, 0.14) 1px, transparent 1px);
-  background-size: 28px 28px, 28px 28px, 140px 140px, 140px 140px;
+  background: var(--ink);
 }
 
 /* ------------------------------------------------------------------ */
 /* ARCHSPHERE application frame                                        */
-/* Dense graphite/navy professional software: model viewport, project  */
-/* tree, properties, ribbon tools and a permanent status bar.          */
+/* Flat stepped surfaces and hairline borders. Plain canvas in both    */
+/* themes — no gradient, no glow, no grid behind scrolling content.    */
+/* Drafting grids belong on the Studio canvas, contours on the Site    */
+/* map header (see the background utilities below).                    */
 /* ------------------------------------------------------------------ */
 
-.archsphere-app {
+.archsphere-app[data-theme="dark"], .archsphere-theme[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #060c14;
-  --surface: #0d1622;
-  --surface-2: #111e2e;
-  --surface-3: #16263a;
-  --text: #e9f0f7;
-  --dim: #91a6bc;
-  --faint: #647b93;
-  --border: #22364d;
-  --border-strong: #31506f;
-  --accent: #2fb6d9;
-  --on-accent: #03202b;
+  font-size: 15px;
+  line-height: 1.55;
+  --bg: #17191d;
+  --surface: #1e2126;
+  --surface-2: #23272d;
+  --surface-3: #26292f;
+  --text: #f2efe9;
+  --dim: #9aa0a6;
+  --faint: #6f747a;
+  --border: #33373d;
+  --border-strong: #4a4f55;
+  --accent: #14606e;
+  --on-accent: #ffffff;
+  --accent-soft: #2a7d8c;
+  --bronze: #b08d57;
+  --bronze-bright: #c09a68;
+  --amber: #d99a2b;
+  --ink: #17191d;
+  --ink-2: #1e2126;
+  --graphite: #17191d;
+  --graphite-2: #23272d;
+  --success: #3aa981;
+  --success-soft: #3aa981;
+  --danger: #d64545;
+  --danger-soft: #d64545;
+  --warning-text: #e0a63c;
+  --on-bronze: #ffffff;
   --radius: 8px;
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface-2);
   --space-muted: var(--dim);
   --space-border: var(--border);
   --space-accent: var(--accent);
-  background:
-    radial-gradient(900px 520px at 72% -10%, rgba(47, 182, 217, 0.13), transparent 62%),
-    radial-gradient(700px 460px at -10% 105%, rgba(193, 154, 91, 0.08), transparent 58%),
-    linear-gradient(180deg, #08111d 0%, #060c14 52%, #050a11 100%);
+  background: var(--bg);
+}
+
+/* Light theme — the default, with or without data-theme: the same
+   surfaces, warm architectural white. Shell, rail, browser, command
+   bar, status bar and tab bar all read these tokens, so the whole
+   frame flips together. */
+.archsphere-app, .archsphere-theme,
+.archsphere-app[data-theme="light"], .archsphere-theme[data-theme="light"] {
+  color-scheme: light;
+  --bg: #faf8f4;
+  --surface: #ffffff;
+  --surface-2: #f4f1ea;
+  --surface-3: #ece8df;
+  --text: #17191d;
+  --dim: #5b6066;
+  --faint: #8a8f94;
+  --border: #e3ddd2;
+  --border-strong: #c9c2b4;
+  --accent: #14606e;
+  --on-accent: #ffffff;
+  --accent-soft: #0f4c57;
+  --bronze: #8a6d3f;
+  --bronze-bright: #b08d57;
+  --amber: #b45309;
+  --ink: #ece8df;
+  --ink-2: #e3ddd2;
+  --graphite: #23272d;
+  --graphite-2: #33373d;
+  --success: #047857;
+  --success-soft: #047857;
+  --danger: #b91c1c;
+  --danger-soft: #b91c1c;
+  --warning-text: #92400e;
+  --on-bronze: #ffffff;
+  --radius: 8px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+  background: var(--bg);
 }
 
 .archsphere-app .app-scroll {
-  background-image:
-    linear-gradient(rgba(47, 182, 217, 0.025) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(47, 182, 217, 0.025) 1px, transparent 1px);
-  background-size: 32px 32px;
-  scrollbar-color: #2b435e #08111d;
+  background: var(--bg);
+  scrollbar-color: var(--border-strong) var(--bg);
   scrollbar-width: thin;
 }
 .archsphere-app .app-scroll::-webkit-scrollbar,
 .archsphere-app .app-thin-scroll::-webkit-scrollbar { width: 9px; height: 9px; }
 .archsphere-app .app-scroll::-webkit-scrollbar-thumb,
 .archsphere-app .app-thin-scroll::-webkit-scrollbar-thumb {
-  background: #263d55;
-  border: 2px solid #08111d;
+  background: var(--border-strong);
+  border: 2px solid var(--bg);
   border-radius: 999px;
 }
 .archsphere-app .app-scroll::-webkit-scrollbar-track,
-.archsphere-app .app-thin-scroll::-webkit-scrollbar-track { background: #08111d; }
+.archsphere-app .app-thin-scroll::-webkit-scrollbar-track { background: var(--bg); }
 
-.archsphere-app ::selection { background: rgba(47, 182, 217, 0.38); color: #ffffff; }
+.archsphere-app ::selection {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--text);
+}
 .archsphere-app :focus-visible {
-  outline: 2px solid rgba(47, 182, 217, 0.9);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 .archsphere-app button { -webkit-tap-highlight-color: transparent; }
 .archsphere-app button:not(:disabled) { cursor: pointer; }
 .archsphere-app button:disabled { cursor: not-allowed; }
 
-.archsphere-app [class~="max-w-6xl"] { max-width: 1680px; }
+/* Reading views (Command Centre, Billing, Market, Connect, Admin…)
+   cap at ~1280px so lines stay readable on wide monitors. Working
+   canvases — the project workspace with Studio, Build tables, Site —
+   opt out with .workspace-wide and use the full shell width. */
+.archsphere-app [class~="max-w-6xl"] { max-width: 1280px; }
+.archsphere-app .workspace-wide { max-width: none; }
 .archsphere-app [class~="pb-20"] { padding-bottom: 2.25rem; }
 .archsphere-app [class~="rounded-xl"] { border-radius: 8px; }
 .archsphere-app [class~="rounded-2xl"] { border-radius: 10px; }
-.archsphere-app [class~="bg-red-50"] { background-color: rgba(127, 29, 29, 0.28); }
-.archsphere-app [class~="border-red-300"] { border-color: rgba(248, 113, 113, 0.45); }
-.archsphere-app [class~="text-red-600"] { color: #fca5a5; }
-.archsphere-app [class~="text-emerald-700"] { color: #6ee7b7; }
-.archsphere-app [class~="text-slate-600"] { color: #a8bdd2; }
-.archsphere-app [class~="text-[#8a5a06]"] { color: #f2c14e; }
-.archsphere-app [class~="text-[#9a6208]"] { color: #f2c14e; }
-.archsphere-app [class~="text-[#8a6a35]"] { color: #dcb87a; }
-.archsphere-app [class~="text-[#0b5a73]"] { color: #7fd4ec; }
 
-.archsphere-app input:not([type="checkbox"], [type="radio"], [type="file"]),
-.archsphere-app select,
-.archsphere-app textarea {
-  color-scheme: dark;
-}
 .archsphere-app input::placeholder,
-.archsphere-app textarea::placeholder { color: #647b93; }
-.archsphere-app select option { background: #101c2b; color: #e9f0f7; }
+.archsphere-app textarea::placeholder { color: var(--faint); }
+.archsphere-app select option { background: var(--surface); color: var(--text); }
 
 .archsphere-app table { font-variant-numeric: tabular-nums; }
 .archsphere-app th {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  text-transform: none;
 }
-.archsphere-app td { font-size: 13px; }
+.archsphere-app td { font-size: 14px; }
 
+/* ------------------------------------------------------------------ */
+/* Phase 6 typography                                                  */
+/* Strong page titles (24px phone, 30px desktop), sentence-case        */
+/* labels, mono reserved for codes and figures. Long explanations      */
+/* live in expandable .explain panels, not walls of text.              */
+/* ------------------------------------------------------------------ */
+
+.page-title {
+  font-size: 24px;
+  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+@media (min-width: 640px) {
+  .page-title { font-size: 30px; }
+}
+.section-title {
+  font-size: 18px;
+  line-height: 1.25;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+/* Sentence-case label above a title or group. Short section labels
+   only — never a paragraph in disguise. */
+.section-label {
+  font-size: 12.5px;
+  line-height: 1.35;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--dim);
+}
+/* Codes and figures: project numbers, division codes, dates, money. */
+.code-label {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+}
+.help-text {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--dim);
+}
+
+/* Expandable explanation: one calm line, detail on demand. */
+.explain > summary {
+  display: flex;
+  min-height: 2.75rem;
+  cursor: pointer;
+  list-style: none;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent-soft);
+}
+.explain > summary::-webkit-details-marker { display: none; }
+.explain > summary::after {
+  content: "›";
+  font-size: 16px;
+  line-height: 1;
+  transition: transform 140ms ease;
+}
+.explain[open] > summary::after { transform: rotate(90deg); }
+.explain > summary:hover { color: var(--text); }
+
+/* Flat stepped panel: one surface, one hairline. No tick, no wash. */
 .app-panel {
   position: relative;
   overflow: hidden;
-  border: 1px solid rgba(70, 105, 140, 0.42);
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0) 42%),
-    linear-gradient(180deg, #101c2b 0%, #0c1623 100%);
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.035);
-}
-.app-panel::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto auto 0;
-  width: 42px;
-  height: 2px;
-  background: linear-gradient(90deg, #2fb6d9, rgba(47, 182, 217, 0));
-  pointer-events: none;
+  background: var(--surface);
 }
 .app-panel-head {
-  border-bottom: 1px solid rgba(70, 105, 140, 0.34);
-  background: linear-gradient(90deg, rgba(47, 182, 217, 0.07), rgba(193, 154, 91, 0.035) 58%, transparent);
+  border-bottom: 1px solid var(--border);
 }
 
+/* The model surface: plain tonal ground, neutral hairline. */
 .model-viewport {
   position: relative;
   overflow: hidden;
-  border: 1px solid rgba(47, 182, 217, 0.34);
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background:
-    radial-gradient(620px 340px at 50% 38%, rgba(47, 182, 217, 0.18), transparent 66%),
-    linear-gradient(rgba(47, 182, 217, 0.055) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(47, 182, 217, 0.055) 1px, transparent 1px),
-    linear-gradient(180deg, #0a1728 0%, #07111e 58%, #050b13 100%);
-  background-size: auto, 28px 28px, 28px 28px, auto;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.025), inset 0 -46px 70px rgba(0, 0, 0, 0.34), 0 18px 44px rgba(0, 0, 0, 0.3);
+  background: var(--surface-2);
 }
 .model-viewport svg {
-  filter: drop-shadow(0 0 7px rgba(47, 182, 217, 0.28));
   touch-action: pan-y;
-}
-.model-viewport::after {
-  content: "";
-  position: absolute;
-  inset: auto 8% 7% 8%;
-  height: 34px;
-  border-radius: 50%;
-  background: radial-gradient(ellipse at center, rgba(47, 182, 217, 0.24), transparent 68%);
-  filter: blur(8px);
-  pointer-events: none;
 }
 
 .app-ribbon {
-  border: 1px solid rgba(70, 105, 140, 0.42);
+  border: 1px solid var(--border);
   border-radius: 8px;
-  background: linear-gradient(180deg, #132235, #0c1726);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 10px 26px rgba(0, 0, 0, 0.22);
+  background: var(--surface-2);
 }
 .app-tool {
   display: inline-flex;
   min-height: 2.5rem;
   align-items: center;
   gap: 0.45rem;
-  border: 1px solid rgba(96, 128, 160, 0.34);
+  border: 1px solid var(--border);
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.035);
+  background: var(--surface);
   padding: 0.45rem 0.7rem;
-  color: #dbe7f2;
+  color: var(--text);
   font-size: 12px;
   font-weight: 700;
   line-height: 1.1;
   transition: border-color 140ms ease, background 140ms ease, color 140ms ease, transform 140ms ease;
 }
-.app-tool:hover { border-color: rgba(47, 182, 217, 0.72); background: rgba(47, 182, 217, 0.1); color: #ffffff; }
+.app-tool:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  color: var(--text);
+}
 .app-tool:active { transform: translateY(1px); }
+/* Pressed tools read teal; bronze is reserved for brand moments. */
 .app-tool[aria-pressed="true"] {
-  border-color: rgba(220, 184, 122, 0.82);
-  background: rgba(193, 154, 91, 0.16);
-  color: #f7e3c0;
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  color: var(--accent-soft);
+}
+
+/* ------------------------------------------------------------------ */
+/* Architectural background utilities                                  */
+/* Theme-aware token mixes. Selective use only: drafting grid on the   */
+/* Studio canvas, contours on the Site map header, blueprint on a      */
+/* division header — never behind scrolling content, tables or forms.  */
+/* ------------------------------------------------------------------ */
+
+.bg-blueprint, .archsphere-app .bg-blueprint {
+  background-color: var(--surface);
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--accent) 7%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--accent) 7%, transparent) 1px, transparent 1px),
+    linear-gradient(color-mix(in srgb, var(--accent) 14%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--accent) 14%, transparent) 1px, transparent 1px);
+  background-size: 28px 28px, 28px 28px, 140px 140px, 140px 140px;
+}
+
+.bg-drafting, .archsphere-app .bg-drafting {
+  background-color: var(--surface);
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--accent) 6%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--accent) 6%, transparent) 1px, transparent 1px),
+    linear-gradient(color-mix(in srgb, var(--accent) 13%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--accent) 13%, transparent) 1px, transparent 1px),
+    linear-gradient(color-mix(in srgb, var(--accent) 18%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--accent) 18%, transparent) 1px, transparent 1px);
+  background-size: 24px 24px, 24px 24px, 120px 120px, 120px 120px, 100% 2px, 2px 100%;
+  background-position: 0 0, 0 0, 0 0, 0 0, 0 50%, 50% 0;
+  background-repeat: repeat, repeat, repeat, repeat, no-repeat, no-repeat;
+}
+
+.bg-contour, .archsphere-app .bg-contour {
+  background-color: var(--surface);
+  background-image:
+    repeating-radial-gradient(ellipse 90% 70% at 30% 40%, transparent 0 34px, color-mix(in srgb, var(--accent) 8%, transparent) 34px 35px, transparent 35px 68px),
+    repeating-radial-gradient(ellipse 80% 90% at 72% 68%, transparent 0 38px, color-mix(in srgb, var(--accent) 6%, transparent) 38px 39px, transparent 39px 76px);
+}
+
+/* Build keeps the blueprint at the lowest opacity so cost tables stay
+   scannable; Twin contours sit at very low opacity on the asset header
+   only. */
+.bg-blueprint-faint, .archsphere-app .bg-blueprint-faint {
+  background-color: var(--surface);
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--accent) 2.5%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--accent) 2.5%, transparent) 1px, transparent 1px),
+    linear-gradient(color-mix(in srgb, var(--accent) 5%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--accent) 5%, transparent) 1px, transparent 1px);
+  background-size: 32px 32px, 32px 32px, 160px 160px, 160px 160px;
+}
+
+.bg-contour-faint, .archsphere-app .bg-contour-faint {
+  background-color: var(--surface);
+  background-image:
+    repeating-radial-gradient(ellipse 90% 70% at 30% 40%, transparent 0 34px, color-mix(in srgb, var(--accent) 3.5%, transparent) 34px 35px, transparent 35px 68px),
+    repeating-radial-gradient(ellipse 80% 90% at 72% 68%, transparent 0 38px, color-mix(in srgb, var(--accent) 2.5%, transparent) 38px 39px, transparent 39px 76px);
 }
 
 .app-splash {
@@ -310,7 +490,7 @@
   transform-origin: center;
 }
 .app-live-dot {
-  box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.55);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 55%, transparent);
   animation: app-live-pulse 2.2s ease-out infinite;
 }
 @keyframes app-splash-in {
@@ -319,9 +499,9 @@
 }
 @keyframes app-splash-spin { to { transform: rotate(360deg); } }
 @keyframes app-live-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.5); }
-  70% { box-shadow: 0 0 0 7px rgba(52, 211, 153, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 50%, transparent); }
+  70% { box-shadow: 0 0 0 7px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -20,6 +20,7 @@ export const ELEMENT_PRESETS: ElementPreset[] = [
   { type: "Window", discipline: "Architecture", widthM: 1.2, depthM: 0.15, heightM: 1.5, hint: "1200 × 1500" },
   { type: "Stair flight", discipline: "Architecture", widthM: 1.0, depthM: 3.6, heightM: 3.0, hint: "1 m wide flight" },
   { type: "Corridor marker", discipline: "Architecture", widthM: 1.2, depthM: 4.0, heightM: 0, hint: "circulation zone" },
+  { type: "Note", discipline: "Architecture", widthM: 0.4, depthM: 0.4, heightM: 0, hint: "annotation — edit its specification text" },
   { type: "WC", discipline: "Plumbing", widthM: 0.45, depthM: 0.7, heightM: 0.8, hint: "close-coupled" },
   { type: "Basin", discipline: "Plumbing", widthM: 0.55, depthM: 0.45, heightM: 0.85, hint: "pedestal/vanity" },
   { type: "Bath", discipline: "Plumbing", widthM: 1.7, depthM: 0.75, heightM: 0.6, hint: "1700 × 750" },
@@ -35,15 +36,15 @@ export const ELEMENT_PRESETS: ElementPreset[] = [
 ];
 
 export const elementFill = (e: Element): string => {
-  if (e.elementType === "Door") return "#dcb87a";
-  if (e.elementType === "Window") return "#7fd4ec";
+  if (e.elementType === "Door") return "var(--bronze-bright)";
+  if (e.elementType === "Window") return "var(--accent-soft)";
   switch (e.discipline) {
-    case "Structure": return "#e87a5d";
-    case "Electrical": return "#f2c14e";
-    case "Mechanical": return "#3ec6b8";
-    case "Plumbing": return "#5b8def";
-    case "Fire": return "#ff5d5d";
-    default: return "#b8c7d9";
+    case "Structure": return "var(--bronze)";
+    case "Electrical": return "var(--warning-text)";
+    case "Mechanical": return "var(--success)";
+    case "Plumbing": return "var(--accent)";
+    case "Fire": return "var(--danger)";
+    default: return "var(--dim)";
   }
 };
 
@@ -117,12 +118,12 @@ export function PlanElementsPanel({ data, floor, elements, selectedId, onSelect,
       {elements.length > 0 && (
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
           <div>
-            <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-[var(--dim)]">ELEMENT SCHEDULE · ALL LEVELS</p>
+            <p className="text-xs font-semibold text-[var(--dim)]">Element schedule · all levels</p>
             <ul className="mt-2 divide-y divide-[var(--border)] text-sm">
               {[...byType.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([type, list]) => (
                 <li key={type} className="flex items-center gap-2 py-1.5">
                   <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: elementFill(list[0]!) }} aria-hidden />
-                  <span className="min-w-0 flex-1 truncate">{type}</span>
+                  <span className="min-w-0 flex-1 break-words">{type}</span>
                   <span className="font-mono text-xs text-[var(--dim)]">
                     {list[0]?.widthM ? `${Math.round((list[0].widthM) * 1000)}×${Math.round((list[0].depthM ?? 0) * 1000)} mm` : "size not recorded"}
                   </span>
@@ -131,14 +132,14 @@ export function PlanElementsPanel({ data, floor, elements, selectedId, onSelect,
               ))}
             </ul>
             {unplaced.length > 0 && (
-              <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
+              <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
                 {unplaced.length} element{unplaced.length === 1 ? "" : "s"} in the register {unplaced.length === 1 ? "has" : "have"} no
                 plan position yet (from BIM Explorer or imports) — they still count in schedules and coordination.
               </p>
             )}
           </div>
           <div>
-            <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-[var(--dim)]">
+            <p className="text-xs font-semibold text-[var(--dim)]">
               ON THIS FLOOR · {floorElements.length}
             </p>
             {floorElements.length === 0 ? (
@@ -150,7 +151,7 @@ export function PlanElementsPanel({ data, floor, elements, selectedId, onSelect,
                     <button type="button" onClick={() => onSelect(e.id)} aria-pressed={selectedId === e.id}
                       className={`flex min-h-9 w-full items-center gap-2 py-1 text-left ${selectedId === e.id ? "font-bold" : ""}`}>
                       <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: elementFill(e) }} aria-hidden />
-                      <span className="min-w-0 flex-1 truncate">{e.name}</span>
+                      <span className="min-w-0 flex-1 break-words">{e.name}</span>
                       <span className="font-mono text-xs text-[var(--dim)]">{e.discipline}</span>
                     </button>
                   </li>
@@ -251,7 +252,7 @@ function ElementEditor({ element, rooms, saving, onSave, onDuplicate, onDelete }
         <button type="submit" disabled={saving} className={primaryBtn}>Save element</button>
         <button type="button" onClick={onDuplicate} className={ghostBtn}>Duplicate</button>
         <button type="button" onClick={onDelete}
-          className="min-h-11 rounded-lg border border-red-300 px-4 text-sm font-semibold text-red-600 dark:border-red-900 dark:text-red-400">
+          className="min-h-11 rounded-lg border border-[color-mix(in_srgb,var(--danger)_45%,transparent)] px-4 text-sm font-semibold text-[var(--danger)]">
           Delete element
         </button>
       </div>
@@ -265,6 +266,17 @@ export function PlanSnapshotsPanel({ data, invalidate }: { data: Detail; invalid
   const refresh = useToolsInvalidate(p.id, invalidate);
   const [name, setName] = useState("");
   const [confirmId, setConfirmId] = useState<number | null>(null);
+  const [compareA, setCompareA] = useState("");
+  const [compareB, setCompareB] = useState("current");
+  const [comparison, setComparison] = useState<Awaited<ReturnType<typeof api.compareModelRevisions>> | null>(null);
+  const compare = useMutation({
+    mutationFn: () => api.compareModelRevisions({
+      projectId: p.id, snapshotAId: Number(compareA),
+      snapshotBId: compareB === "current" ? null : Number(compareB),
+    }),
+    onSuccess: (r) => { setComparison(r); setError(""); },
+    onError: (e) => setError(errMsg(e, "Couldn't compare those model revisions.")),
+  });
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const snapshots = tools.data?.planSnapshots ?? [];
@@ -310,8 +322,51 @@ export function PlanSnapshotsPanel({ data, invalidate }: { data: Detail; invalid
           {save.isPending ? "Saving…" : "Save current plan"}
         </button>
       </form>
-      {message && <p className="mt-2 text-sm font-medium text-emerald-700 dark:text-emerald-300" role="status">{message}</p>}
+      {message && <p className="mt-2 text-sm font-medium text-[var(--success)]" role="status">{message}</p>}
       <ErrorLine error={error} />
+      {snapshots.length > 0 && (
+        <div className="mt-4 rounded-xl border border-[var(--border)] px-4 py-3">
+          <p className="text-xs font-semibold text-[var(--dim)]">Compare model revisions</p>
+          <div className="mt-2 flex flex-wrap items-end gap-2">
+            <Field label="From snapshot" className="min-w-44 flex-1">
+              <select aria-label="Compare from snapshot" value={compareA} onChange={(e) => setCompareA(e.target.value)} className={inputCls}>
+                <option value="">Choose a snapshot…</option>
+                {snapshots.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </Field>
+            <Field label="To" className="min-w-44 flex-1">
+              <select aria-label="Compare to" value={compareB} onChange={(e) => setCompareB(e.target.value)} className={inputCls}>
+                <option value="current">Current live plan</option>
+                {snapshots.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </Field>
+            <button type="button" disabled={!compareA || compare.isPending} onClick={() => compare.mutate()} className={ghostBtn}>
+              {compare.isPending ? "Comparing…" : "Compare"}
+            </button>
+          </div>
+          {comparison && (
+            <div className="mt-3 text-sm leading-relaxed" role="status">
+              <p className="font-bold">{comparison.aLabel} → {comparison.bLabel}</p>
+              <p className="text-[var(--dim)]">
+                Spaces {comparison.aRooms} → {comparison.bRooms} · elements {comparison.aElements} → {comparison.bElements} ·
+                modelled area {comparison.aArea.toFixed(1)} → {comparison.bArea.toFixed(1)} m²
+                ({comparison.bArea - comparison.aArea >= 0 ? "+" : ""}{(comparison.bArea - comparison.aArea).toFixed(1)} m²)
+              </p>
+              {([
+                ["Spaces added", comparison.addedRooms], ["Spaces removed", comparison.removedRooms],
+                ["Spaces moved / resized", comparison.changedRooms],
+                ["Elements added", comparison.addedElements], ["Elements removed", comparison.removedElements],
+              ] as [string, string[]][]).map(([label, list]) => list.length ? (
+                <p key={label} className="mt-1"><span className="font-semibold">{label}:</span> <span className="text-[var(--dim)]">{list.join("; ")}</span></p>
+              ) : null)}
+              {!comparison.addedRooms.length && !comparison.removedRooms.length && !comparison.changedRooms.length &&
+                !comparison.addedElements.length && !comparison.removedElements.length && (
+                <p className="mt-1 text-[var(--dim)]">No differences — the two model revisions match space for space and element for element.</p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       {snapshots.length === 0 ? (
         <p className="mt-3 text-sm text-[var(--dim)]">No snapshots yet. Save one before rearranging the plan and you can always come back.</p>
       ) : (
@@ -320,14 +375,14 @@ export function PlanSnapshotsPanel({ data, invalidate }: { data: Detail; invalid
             <li key={s.id} className="py-2.5">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-semibold">{s.name}</span>
+                  <span className="block break-words font-semibold">{s.name}</span>
                   <span className="block text-xs text-[var(--dim)]">
                     {s.roomCount} spaces · {s.elementCount} elements · {s.createdBy} · {new Date(s.createdAt).toLocaleDateString()}
                   </span>
                 </span>
                 {confirmId === s.id ? (
                   <>
-                    <span className="text-xs font-semibold text-red-600 dark:text-red-400">Replace the current plan?</span>
+                    <span className="text-xs font-semibold text-[var(--danger)]">Replace the current plan?</span>
                     <button type="button" disabled={restore.isPending} onClick={() => restore.mutate(s.id)}
                       className="min-h-10 rounded-lg bg-red-600 px-3.5 text-xs font-bold text-white disabled:opacity-50">
                       {restore.isPending ? "Restoring…" : "Yes, restore"}
@@ -339,7 +394,7 @@ export function PlanSnapshotsPanel({ data, invalidate }: { data: Detail; invalid
                     <button type="button" onClick={() => setConfirmId(s.id)} className={ghostBtn}>Restore</button>
                     <button type="button" disabled={remove.isPending} onClick={() => remove.mutate(s.id)}
                       aria-label={`Delete snapshot ${s.name}`}
-                      className="min-h-10 rounded-lg border border-red-300 px-3 text-xs font-semibold text-red-600 dark:border-red-900 dark:text-red-400">
+                      className="min-h-10 rounded-lg border border-[color-mix(in_srgb,var(--danger)_45%,transparent)] px-3 text-xs font-semibold text-[var(--danger)]">
                       Delete
                     </button>
                   </>
