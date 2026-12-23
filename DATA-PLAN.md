@@ -863,3 +863,42 @@ he should try sign-in first; if it says the email/password don't
 match, sign up again with the same email — no projects existed yet,
 so nothing else was lost. Long-term, move the live database to
 hosted libsql/Turso; the ETag fix makes the Blob file safe, not fast.
+
+## Example type gallery imagery (23 Dec 2026, founder instruction)
+
+Founder sent reference screenshots (`workspace/user/files/1002113947_11_ngpu.jpg`,
+`workspace/user/files/1002113948_12_kg1f.jpg`) of the earlier grouped cards and
+asked for images "like this but let it match with the name of the Example, like
+home, hotel, skyscraper, and so on" — dusk, warm lights in the windows, dark
+sky, light blueprint wireframe overlay, concept visual. The screenshots were
+used as style references only; no other company's branding or layout was copied
+(the images in them were ARCHSPHERE's own earlier generated covers).
+
+- Ten new concept illustrations generated with `media.image_gen` on
+  2026-12-23, styled from the existing owned covers
+  (`cover-residential-1024.webp`, `cover-commercial-1024.webp`), one distinct
+  image per example type, each depicting the thing its label names:
+  `client/src/assets/example-{house,apartment,office,skyscraper,bridge,road,hospital,school,hotel,industrial}-{640,1024}.webp`.
+  House = single modern house; Apartments = balconied apartment block;
+  Office = glass office building with lobby; Skyscraper = tall glass tower;
+  Bridge = cable-stayed bridge with pylons and spans over a river;
+  Road = multi-lane highway; Hospital = hospital with red cross, ambulance
+  and helipad; School = campus with clock tower and sports field;
+  Hotel = hotel with porte-cochere and pool; Industrial = warehouse/factory
+  with loading docks, trucks and silos. No image is reused for two types.
+- Three grouped concept illustrations in the same style:
+  `group-homes-apartments` (houses + apartment block),
+  `group-towers-commercial` (commercial tower cluster), and
+  `group-bridges-roads` (cable-stayed bridge carrying a road into an
+  interchange) — replacing the construction-site image that previously
+  stood for Bridges, roads & infrastructure. The construction cover now
+  only represents projects actually in construction.
+- Wiring: `StructureGallery` (Home and Projects) and the Projects
+  picked-example banner show the type image with the unchanged
+  "EXAMPLE TYPE · <label>" chip plus "CONCEPT VISUAL"; tap-to-start
+  behaviour unchanged. `covers.tsx` grouped covers use the grouped
+  images (residential/commercial/bridge) and the road image for road,
+  so a bridge project's cover is a bridge, not a schematic or a site.
+- All imagery is generated concept illustration, owned bytes under
+  `client/src/assets/`, labelled CONCEPT VISUAL wherever shown; it
+  depicts no real project, customer or place.

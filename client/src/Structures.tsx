@@ -1,17 +1,42 @@
 import { useId } from "react";
 import { projectFamily } from "./global";
+import house640 from "./assets/example-house-640.webp";
+import house1024 from "./assets/example-house-1024.webp";
+import apartment640 from "./assets/example-apartment-640.webp";
+import apartment1024 from "./assets/example-apartment-1024.webp";
+import office640 from "./assets/example-office-640.webp";
+import office1024 from "./assets/example-office-1024.webp";
+import skyscraper640 from "./assets/example-skyscraper-640.webp";
+import skyscraper1024 from "./assets/example-skyscraper-1024.webp";
+import bridge640 from "./assets/example-bridge-640.webp";
+import bridge1024 from "./assets/example-bridge-1024.webp";
+import road640 from "./assets/example-road-640.webp";
+import road1024 from "./assets/example-road-1024.webp";
+import hospital640 from "./assets/example-hospital-640.webp";
+import hospital1024 from "./assets/example-hospital-1024.webp";
+import school640 from "./assets/example-school-640.webp";
+import school1024 from "./assets/example-school-1024.webp";
+import hotel640 from "./assets/example-hotel-640.webp";
+import hotel1024 from "./assets/example-hotel-1024.webp";
+import industrial640 from "./assets/example-industrial-640.webp";
+import industrial1024 from "./assets/example-industrial-1024.webp";
 
 /**
- * The structure gallery: large, complete, properly framed 3D models of
- * the project types ARCHSPHERE builds — house, apartments, office,
- * skyscraper, bridge, road, hospital, school, hotel, industrial.
+ * The structure gallery: the project types ARCHSPHERE builds — house,
+ * apartments, office, skyscraper, bridge, road, hospital, school,
+ * hotel, industrial.
  *
  * These are EXAMPLE / CONCEPTUAL type showcases, labelled as such
  * wherever they appear. They are not client projects, carry no
  * invented customers, prices or data, and tapping one starts a real
- * new project of that type. Each model is drawn as shaded isometric
- * geometry (the same visual language as the live project model), so
- * it stays crisp at phone and desktop sizes in both themes.
+ * new project of that type. Each card carries its own concept visual
+ * in the founder's chosen style — dusk, warm light in the windows,
+ * dark sky, a light blueprint wireframe overlay — and the picture is
+ * always the thing its label names: a house for House, a cable-stayed
+ * bridge for Bridge, a hospital for Hospital, and so on. No image is
+ * reused for a different type. The isometric StructureModel below
+ * remains the placeholder for a real project with no modelled spaces
+ * yet; the gallery itself is picture-led.
  */
 
 export type StructureKind =
@@ -89,6 +114,71 @@ export const STRUCTURE_TYPES: StructureType[] = [
     chips: ["Clear height", "Docks & yard", "Power"],
   },
 ];
+
+/**
+ * One concept visual per example type, generated for ARCHSPHERE in the
+ * dusk / warm-window-light / blueprint-wireframe style (see
+ * DATA-PLAN.md). Every image depicts the type it is keyed to, and no
+ * image serves two types.
+ */
+export const EXAMPLE_TYPE_IMAGES: Record<StructureKind, { src: string; srcSet: string; alt: string }> = {
+  house: {
+    src: house1024, srcSet: `${house640} 640w, ${house1024} 1024w`,
+    alt: "Concept visual — a modern two-storey house at dusk, warm light in its windows, garden and driveway in front",
+  },
+  apartment: {
+    src: apartment1024, srcSet: `${apartment640} 640w, ${apartment1024} 1024w`,
+    alt: "Concept visual — a mid-rise apartment block at dusk, rows of balconies with warm light in the apartment windows",
+  },
+  office: {
+    src: office1024, srcSet: `${office640} 640w, ${office1024} 1024w`,
+    alt: "Concept visual — a glass office building at dusk, lit office floors above a bright lobby entrance and plaza",
+  },
+  skyscraper: {
+    src: skyscraper1024, srcSet: `${skyscraper640} 640w, ${skyscraper1024} 1024w`,
+    alt: "Concept visual — a tall glass skyscraper tower at dusk rising far above the city skyline, windows lit",
+  },
+  bridge: {
+    src: bridge1024, srcSet: `${bridge640} 640w, ${bridge1024} 1024w`,
+    alt: "Concept visual — a cable-stayed bridge with two pylons spanning a river at dusk, light trails on its deck",
+  },
+  road: {
+    src: road1024, srcSet: `${road640} 640w, ${road1024} 1024w`,
+    alt: "Concept visual — a multi-lane road sweeping towards a city skyline at dusk, street lights and car light trails",
+  },
+  hospital: {
+    src: hospital1024, srcSet: `${hospital640} 640w, ${hospital1024} 1024w`,
+    alt: "Concept visual — a hospital building at dusk with a red cross, covered emergency entrance, ambulance and rooftop helipad",
+  },
+  school: {
+    src: school1024, srcSet: `${school640} 640w, ${school1024} 1024w`,
+    alt: "Concept visual — a school campus at dusk, clock tower, glowing classroom windows, sports court and playing field",
+  },
+  hotel: {
+    src: hotel1024, srcSet: `${hotel640} 640w, ${hotel1024} 1024w`,
+    alt: "Concept visual — a luxury hotel at dusk, balconies and warm guest-room windows, covered entrance and pool terrace",
+  },
+  industrial: {
+    src: industrial1024, srcSet: `${industrial640} 640w, ${industrial1024} 1024w`,
+    alt: "Concept visual — an industrial warehouse and factory at dusk, sawtooth roof, loading docks with trucks, silos behind",
+  },
+};
+
+/** The picture for one example type. Decorative beside its label; the
+ * alt text still names what the picture shows. */
+export function ExampleTypeImage({ kind, className = "h-44 sm:h-48" }: {
+  kind: StructureKind; className?: string;
+}) {
+  const image = EXAMPLE_TYPE_IMAGES[kind];
+  return (
+    <span className={`relative block overflow-hidden bg-[#17191d] ${className}`}>
+      <img src={image.src} srcSet={image.srcSet}
+        sizes="(max-width: 640px) 100vw, (max-width: 1280px) 50vw, 430px"
+        alt={image.alt} loading="lazy"
+        className="absolute inset-0 h-full w-full object-cover" />
+    </span>
+  );
+}
 
 /** "Start a bridge project" / "Start an office project". */
 export function startProjectLabel(label: string): string {
@@ -492,10 +582,12 @@ export function StructureGallery({ onStart, heading, sub, cta, note }: {
               aria-label={ctaFor(t.label).replace(/ →$/, "")}
               className="block w-full text-left">
               <span className="relative block">
-                <StructureModel kind={t.kind} className="h-44 sm:h-48"
-                  label={`Concept 3D model — ${t.label} example type`} />
+                <ExampleTypeImage kind={t.kind} className="h-44 sm:h-48" />
                 <span className="absolute left-2.5 top-2.5 rounded bg-black/55 px-2 py-1 text-[11px] font-bold tracking-wide text-white">
                   EXAMPLE TYPE · {t.label.toUpperCase()}
+                </span>
+                <span className="absolute bottom-2.5 right-2.5 rounded bg-black/55 px-2 py-1 font-mono text-[10px] font-bold tracking-[0.14em] text-white/90">
+                  CONCEPT VISUAL
                 </span>
               </span>
             </button>
@@ -525,8 +617,8 @@ export function StructureGallery({ onStart, heading, sub, cta, note }: {
         ))}
       </ul>
       <p className="border-t border-[var(--border)] px-4 py-3 text-[13px] leading-relaxed text-[var(--dim)] sm:px-5">
-        These are example types, not projects and not real client work — conceptual
-        models that show what each type looks like in ARCHSPHERE, never
+        These are example types, not projects and not real client work — concept
+        visuals that show what each type looks like in ARCHSPHERE, never
         construction-ready designs. {note ?? "Tap one to start a real project of that type; its structure is then created automatically."}
       </p>
     </section>
