@@ -807,3 +807,59 @@ Sources consulted (official provider documentation, verbatim URLs):
 - https://developer.apple.com/documentation/signinwithapple/verifying-a-user
 - https://developer.apple.com/help/account/capabilities/create-a-sign-in-with-apple-private-key
 - https://developer.apple.com/documentation/signinwithapplerestapi
+
+## Live session-loss bug — diagnosis and fix (2026-12-23)
+
+Founder on https://archsphere-odj2.vercel.app (signed up as "Ogianalu
+Fatai", header OF): Home showed "Couldn't load the Command Centre",
+Intelligence chat refused with "Sign in to open your workspace", and
+the AI test suite "couldn't be loaded". All three are the same server
+refusal: the caller's session did not resolve, so identity was guest.
+
+Root cause is the Vercel port's whole-file Blob database
+(`server/src/vercel-db.ts` in the port, not in this Space):
+`syncDbFromBlob` compared `meta.uploadedAt` (a Date) against a stored
+string (never equal), then an mtime check that always kept the stale
+local copy — a warm function instance never saw another instance's
+writes. `flushDbToBlob` then uploaded unconditionally (last upload
+wins) and swallowed failures. Reproduced live 2026-12-23 ~22:45 UTC:
+fresh sign-up, then a parallel burst (getAccess/getDashboard/
+getAiTests/recordClientTiming) — some calls answered guest, then the
+account was permanently gone (sign-in: "don't match an account").
+Sequential calls worked, which is why deploy verification passed.
+`getDashboard` also wrote a platform-event timing row on every load,
+turning the hottest read into a write that raced everything else.
+
+Fix, in three places — ALL must ship together on the next sync/deploy:
+1. Port `server/src/vercel-db.ts`: ETag-based sync (download whenever
+   the Blob ETag differs; force-download discards a losing attempt),
+   conditional flush via Blob `ifMatch` (stale instance can never
+   overwrite a newer database), WAL checkpoint before upload, flush
+   failures throw instead of being logged and forgotten.
+2. Port `api/actions.ts`: on DbConflictError, re-sync and re-run the
+   action (max 8 attempts, jittered backoff); flush failure returns
+   503 rather than pretending the write saved.
+3. This Space: `getDashboard` removed from always-timed actions (no
+   write per Home load; slow runs and client timing samples remain);
+   client session-lost guard (guest verdict in a workspace view goes
+   to sign-in with a plain explanation, remembering the intended
+   view); Home and AI-test errors show the server's real message with
+   Retry/Sign-in actions; Shell never shows the founder's name or
+   initials for a guest.
+
+Deploy checklist for the parent agent: sync Space + port (the two
+port files above are edited in `~/workspace/archsphere-vercel-0036/`
+and mirrored in `~/workspace/archsphere-vercel/`), push GitHub,
+redeploy Vercel, then verify live with a parallel burst, not
+sequential calls: sign up a test account, fire getAccess +
+getDashboard + getAiTests + recordClientTiming in parallel, confirm
+all 200, ask Intelligence "I want to build an hotel of 70 rooms" and
+confirm an answer, re-check sign-in still works afterwards. Report
+test accounts for wiping (already on live DB:
+verify-0036-1798064904@archsphere.test, diag-1798065892@archsphere.test;
+diag2-1798065939@archsphere.test was erased by the bug itself).
+The founder's own account may likewise have been erased by the race:
+he should try sign-in first; if it says the email/password don't
+match, sign up again with the same email — no projects existed yet,
+so nothing else was lost. Long-term, move the live database to
+hosted libsql/Turso; the ETag fix makes the Blob file safe, not fast.

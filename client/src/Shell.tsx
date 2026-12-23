@@ -299,12 +299,14 @@ export function Shell({
                 onClick={() => setMenu(menu === "profile" ? "none" : "profile")}
                 className={`flex min-h-12 min-w-12 items-center justify-center gap-2 rounded-md border px-1.5 ${menu === "profile" ? "border-[var(--accent)]" : "border-[var(--border)]"}`}>
                 <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-[12px] font-bold text-[var(--accent-soft)]" aria-hidden>
-                  {initials(user?.name ?? "Fatai Ogianalu")}
+                  {/* Only the verified founder wears the founder's name.
+                      A guest must never look signed in (2026-12-23). */}
+                  {initials(user?.name ?? (isOwner ? "Fatai Ogianalu" : "Guest"))}
                 </span>
                 <span className="hidden text-left leading-tight xl:block">
-                  <span className="block max-w-36 break-words text-[13px] font-semibold">{user?.name ?? "Fatai Ogianalu"}</span>
+                  <span className="block max-w-36 break-words text-[13px] font-semibold">{user?.name ?? (isOwner ? "Fatai Ogianalu" : "Guest")}</span>
                   <span className="block text-[11px] text-[var(--dim)]">
-                    {user ? user.profession : "Founder · full access"}
+                    {user ? user.profession : isOwner ? "Founder · full access" : "Not signed in"}
                   </span>
                 </span>
               </button>
@@ -975,7 +977,7 @@ function Profile({ projects, user, isOwner, theme, themeChoice, onThemeChoice, o
   onNavigate: (t: string) => void; onLanding: () => void;
   onAuth: (mode: "signup" | "signin") => void; onSignOut: () => void;
 }) {
-  const name = user?.name ?? "Fatai Ogianalu";
+  const name = user?.name ?? (isOwner ? "Fatai Ogianalu" : "Guest");
   return (
     <div>
       <div className="flex items-center gap-3">
@@ -987,7 +989,9 @@ function Profile({ projects, user, isOwner, theme, themeChoice, onThemeChoice, o
           <p className="text-xs font-semibold text-[var(--dim)]">
             {user
               ? `${user.profession} · ${projects} project${projects === 1 ? "" : "s"}`
-              : `Founder · full access · ${projects} project${projects === 1 ? "" : "s"}`}
+              : isOwner
+                ? `Founder · full access · ${projects} project${projects === 1 ? "" : "s"}`
+                : "Not signed in"}
           </p>
           {user && <p className="break-words text-xs text-[var(--dim)]">{user.email}</p>}
         </div>
@@ -995,7 +999,9 @@ function Profile({ projects, user, isOwner, theme, themeChoice, onThemeChoice, o
       <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
         {user
           ? "This workspace is yours alone — separated on the server from the founder's workspace and from every other account. Your projects, directory and Intelligence conversations stay private to you."
-          : "You're in the founder workspace. Signed-up users each get their own clean workspace, separated on the server from yours — Administration shows the account register as people join."}
+          : isOwner
+            ? "You're in the founder workspace. Signed-up users each get their own clean workspace, separated on the server from yours — Administration shows the account register as people join."
+            : "You are not signed in, so no workspace is open. Sign in to reach your projects and Intelligence conversations."}
       </p>
       {/* Appearance: light is the default and stays until an explicit
           tap here or in Settings — the same saved choice either way. */}

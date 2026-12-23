@@ -3983,10 +3983,16 @@ function categoryForAction(name: string): PlatformCategory {
 }
 
 /** Actions whose successful duration is always recorded for the
- * performance view (dashboard, AI, weather). Everything else records
- * only failures and slow (>=2s) runs, to keep monitoring writes rare. */
+ * performance view (AI, weather). Everything else records only
+ * failures and slow (>=2s) runs, to keep monitoring writes rare.
+ * getDashboard is deliberately NOT here: it is the hottest read in
+ * the app, and writing a timing row on every Home load turned every
+ * read into a database write — on the live whole-file database that
+ * made parallel phone calls race and erase a fresh sign-up
+ * (2026-12-23). The client already records a dashboard-load timing
+ * sample, and slow dashboard runs still record via SLOW_MS. */
 const TIMED_ACTIONS = new Set([
-  "getDashboard", "askAgent", "generateAgentAnswer", "expandAgentAnswer",
+  "askAgent", "generateAgentAnswer", "expandAgentAnswer",
   "generateBrief", "getProjectWeather", "searchPlaces",
 ]);
 const SLOW_MS = 2000;
