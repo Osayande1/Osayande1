@@ -102,6 +102,7 @@ await put(backupPath, original, {
   access: "private",
   token: TOKEN,
   addRandomSuffix: false,
+  allowOverwrite: true,
   contentType: "application/x-sqlite3",
 });
 console.log(`backed up pre-migration database to Blob: ${backupPath}`);
@@ -111,6 +112,7 @@ const uploaded = await put(DB_PATHNAME, migrated, {
   access: "private",
   token: TOKEN,
   addRandomSuffix: false,
+  allowOverwrite: true,
   contentType: "application/x-sqlite3",
 });
 console.log(`uploaded migrated database to Blob: ${uploaded.pathname} (${migrated.length} bytes, ${after.length} migrations applied).`);
