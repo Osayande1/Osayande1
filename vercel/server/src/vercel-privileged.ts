@@ -32,10 +32,10 @@ import { z } from "zod";
 // handler logic run here, reading deployment secrets from process.env and
 // calling the providers directly (fetch + WebCrypto). No secret is ever
 // returned to action code, logged, or stored in the database.
-export type PrivilegedContract = {
+export type PrivilegedContract<Req extends z.ZodType = z.ZodType, Res extends z.ZodType = z.ZodType> = {
   id: string;
-  request: z.ZodType;
-  response: z.ZodType;
+  request: Req;
+  response: Res;
 };
 
 
@@ -524,7 +524,7 @@ async function exchangeOAuthCode(args: {
   };
 }
 
-export const hostHandlers: Record<string, (args: any) => Promise<unknown>> = {
+export const hostHandlers: Record<string, (args: any) => unknown | Promise<unknown>> = {
   hostEmailStatus: () => emailConfig(),
 
   hostSendEmail: async (email) => {

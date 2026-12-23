@@ -10,12 +10,11 @@ Build the client here with `bun ./scripts/build-client.mjs` (Bun +
 Tailwind, same configuration the Hatch SDK uses) and commit the
 resulting `client/dist/` to the GitHub repo. The Vercel build step
 (`node scripts/sync-from-github.mjs`, run from the `build` script in
-`package.json`) fetches the four files too large to upload through the
-Vercel connector — `server/src/actions.ts` and the three `client/dist/`
-files — from raw.githubusercontent.com, pinned to one commit SHA in
+`package.json`) fetches the six files too large to upload through the
+Vercel connector — `server/src/actions.ts`, `server/src/schema.ts` and the three `client/dist/`
+files, plus `client/src/cover-images.ts` — from raw.githubusercontent.com, pinned to one commit SHA in
 that script; update the SHA there whenever the client is rebuilt or
-`actions.ts` changes. `client/src/cover-images.ts` (483 KB) is a fifth
-such file, also fetched at build: the connector's upload takes file
+`actions.ts` or `schema.ts` changes. `client/src/cover-images.ts` (575 KB, incl. the command-centre image) is one of the six, also fetched at build: the connector's upload takes file
 contents as one CLI argument capped at ~128 KB, so it can never be
 uploaded through the connector — do not put it back in the upload
 manifest expecting it to upload; the build fetch is the route.

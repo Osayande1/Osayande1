@@ -59,7 +59,10 @@ export interface Viewer {
 
 export interface Ctx {
   readonly slug: string;
-  executePrivileged: <T>(contract: PrivilegedContract, args: unknown) => Promise<T>;
+  executePrivileged: <C extends PrivilegedContract>(
+    contract: C,
+    args: z.infer<C["request"]>,
+  ) => Promise<z.infer<C["response"]>>;
   readonly invocationId: string;
   readonly spaceDir: string;
   readonly db: SpaceDbAccessor;
@@ -81,6 +84,7 @@ export interface ActionDefinition<Req extends z.ZodType = z.ZodType, Res extends
   request: Req;
   response: Res;
   description?: string;
+  privileged?: readonly PrivilegedContract[];
   handler: (ctx: Ctx, args: z.infer<Req>) => Promise<z.infer<Res>>;
 }
 
@@ -133,7 +137,7 @@ export function createCtx(viewer?: Viewer): Ctx {
       const parsed = contract.request.parse(args);
       const out = await fn(parsed);
       return contract.response.parse(out);
-    }) as <T>(contract: PrivilegedContract, args: unknown) => Promise<T>,
+    }) as Ctx["executePrivileged"],
     tool: {},
     emit: () => undefined,
     invalidateQueries: () => undefined,
