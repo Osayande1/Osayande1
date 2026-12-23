@@ -30,9 +30,9 @@ const OWNER = "Osayande1";
 const REPO = "Osayande1";
 // Pinned commit: the port as pushed to main. Update this SHA whenever
 // the client is rebuilt or actions.ts changes, then redeploy.
-// __NEW_PUSH_SHA__ — placeholder: set to the SHA of the GitHub push that
+// 3d07aa476e51324a53e213bd16bcab378a00f0ce — placeholder: set to the SHA of the GitHub push that
 // lands this 0025 sync (see the acceptance report for the exact command),
-const COMMIT = process.env.ARCHSPHERE_GITHUB_COMMIT || "__NEW_PUSH_SHA__";
+const COMMIT = process.env.ARCHSPHERE_GITHUB_COMMIT || "3d07aa476e51324a53e213bd16bcab378a00f0ce";
 
 const FILES = [
   "server/src/actions.ts",
