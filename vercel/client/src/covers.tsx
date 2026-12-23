@@ -1,4 +1,18 @@
-import { groupHomes1024 as homes1024, groupTowers1024 as towers1024, groupBridges1024 as bridges1024, road1024 } from "./example-images";
+// VERCEL PORT ONLY: the grouped cover images live in ./example-images as
+// base64 data URIs (~0.7 MB of text). A static import would inline them
+// into the main client bundle and push it past the ~5 MB GitHub
+// snapshot-push request cap (HTTP 413), so the module is loaded with a
+// dynamic import; Bun emits it as a separate chunk
+// (assets/example-images-*.js) that the Vercel build fetches from GitHub
+// like the other dist files. Project covers show a dark placeholder until
+// the chunk arrives.
+import { useEffect, useState } from "react";
+type ExampleImagesModule = typeof import("./example-images");
+let exampleImagesLoad: Promise<ExampleImagesModule> | null = null;
+function loadExampleImages(): Promise<ExampleImagesModule> {
+  if (!exampleImagesLoad) exampleImagesLoad = import("./example-images");
+  return exampleImagesLoad;
+}
 import { coverConstruction as construction1024, heroBlueprint as hero1024, twin as twin1024 } from "./cover-images";
 import { projectFamily } from "./global";
 
@@ -19,21 +33,23 @@ import { projectFamily } from "./global";
 
 export type CoverKind = "residential" | "commercial" | "construction" | "concept" | "twin" | "bridge" | "road";
 
-const pair = (a: string, b: string) => `${b} 1024w`;
-const set = (a: string, b: string, c: string) => `${b} 1024w`;
-export const COVERS: Record<CoverKind, { src: string; srcSet: string; label: string }> = {
-  residential: { src: homes1024, srcSet: pair(homes1024, homes1024), label: "Homes & apartments" },
-  commercial: { src: towers1024, srcSet: pair(towers1024, towers1024), label: "Towers & commercial" },
-  construction: { src: construction1024, srcSet: set(construction1024, construction1024, construction1024), label: "Construction & digital twin" },
-  concept: { src: hero1024, srcSet: set(hero1024, hero1024, hero1024), label: "Concept model" },
-  twin: { src: twin1024, srcSet: set(twin1024, twin1024, twin1024), label: "Digital twin" },
-  bridge: { src: bridges1024, srcSet: pair(bridges1024, bridges1024), label: "Bridges, roads & infrastructure" },
-  road: { src: road1024, srcSet: pair(road1024, road1024), label: "Road / infrastructure" },
-};
+function coversFor(mod: ExampleImagesModule): Record<CoverKind, { src: string; srcSet: string; label: string }> {
+  const one = (src: string) => ({ src, srcSet: `${src} 1024w` });
+  return {
+    residential: { ...one(mod.groupHomes1024), label: "Homes & apartments" },
+    commercial: { ...one(mod.groupTowers1024), label: "Towers & commercial" },
+    construction: { ...one(construction1024), label: "Construction & digital twin" },
+    concept: { ...one(hero1024), label: "Concept model" },
+    twin: { ...one(twin1024), label: "Digital twin" },
+    bridge: { ...one(mod.groupBridges1024), label: "Bridges, roads & infrastructure" },
+    road: { ...one(mod.road1024), label: "Road / infrastructure" },
+  };
+}
 
 export function coverFor(p: {
   coverKind?: string; type: string; currentStage?: number; status?: string;
-}): { src: string; srcSet: string; label: string; kind: CoverKind } {
+}, mod: ExampleImagesModule): { src: string; srcSet: string; label: string; kind: CoverKind } {
+  const COVERS = coversFor(mod);
   const chosen = (Object.keys(COVERS) as CoverKind[]).find((k) => k === p.coverKind);
   if (chosen) return { ...COVERS[chosen], kind: chosen };
   const stage = p.currentStage ?? 0;
@@ -53,7 +69,16 @@ export function ProjectCover({ project, className = "h-36", rounded = "" }: {
   project: { coverKind?: string; type: string; currentStage?: number; status?: string; name: string; profileData?: string; floors?: number | null; location?: string; country?: string; jurisdiction?: string };
   className?: string; rounded?: string;
 }) {
-  const cover = coverFor(project);
+  const [mod, setMod] = useState<ExampleImagesModule | null>(null);
+  useEffect(() => {
+    let live = true;
+    loadExampleImages().then((m) => { if (live) setMod(m); });
+    return () => { live = false; };
+  }, []);
+  if (!mod) {
+    return <span className={`relative block overflow-hidden ${rounded} ${className}`} aria-hidden />;
+  }
+  const cover = coverFor(project, mod);
   return (
     <span className={`relative block overflow-hidden ${rounded} ${className}`}>
       <img src={cover.src} srcSet={cover.srcSet} sizes="(max-width: 640px) 100vw, (max-width: 1280px) 50vw, 1024px" alt={`Concept visual for ${project.name} — ${cover.label.toLowerCase()}, illustration not a photograph`}

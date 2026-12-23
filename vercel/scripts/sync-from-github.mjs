@@ -9,9 +9,6 @@
 //   server/src/actions.ts            (269 actions)
 //   server/src/schema.ts             (110 KB — over the connector's ~128 KB
 //                                      per-argument upload cap, like actions.ts)
-//   client/dist/index.html           (built client entry)
-//   client/dist/assets/index-*.js    (built client bundle, ~4.1 MB)
-//   client/dist/assets/index-*.css   (built client styles, ~218 KB)
 //   client/src/cover-images.ts       (base64 covers, ~484 KB — also too
 //                                      large for the connector's ~128 KB
 //                                      per-argument cap; nothing in the
@@ -19,6 +16,16 @@
 //                                      client already inlines the covers,
 //                                      but it is fetched so the deployed
 //                                      file set is complete)
+//   client/src/example-images.ts     (base64 example/group images, ~2 MB —
+//                                      same reason; the built client loads
+//                                      it as a separate chunk)
+//   client/dist/manifest.json        (lists every built client file)
+//   client/dist/*                    (every file the manifest lists: the
+//                                      entry, the CSS, and all code-split
+//                                      chunks — the client is code-split
+//                                      since the EXAMPLE images round, so
+//                                      chunk names are hashed and cannot
+//                                      be hardcoded here)
 //
 // Everything else is uploaded with the deployment itself. If the GitHub
 // Login Connection is ever added to this Vercel project, the project can
@@ -39,9 +46,6 @@ const COMMIT = process.env.ARCHSPHERE_GITHUB_COMMIT || "3657003e1fd58cdb6e628ddc
 const FILES = [
   "server/src/actions.ts",
   "server/src/schema.ts",
-  "client/dist/index.html",
-  "client/dist/assets/index-e7j6k1hk.js",
-  "client/dist/assets/index-yv4rn7v8.css",
   "client/src/cover-images.ts",
   "client/src/example-images.ts",
 ];
@@ -55,7 +59,15 @@ async function fetchFile(rel) {
   await fs.mkdir(path.dirname(dest), { recursive: true });
   await fs.writeFile(dest, buf);
   console.log(`fetched ${rel} (${buf.length} bytes)`);
+  return buf;
 }
 
 for (const rel of FILES) await fetchFile(rel);
-console.log("sync-from-github: done");
+// The built client: fetch the manifest first, then every file it lists.
+const manifestBuf = await fetchFile("client/dist/manifest.json");
+const manifest = JSON.parse(manifestBuf.toString("utf8"));
+if (!Array.isArray(manifest.files) || manifest.files.length === 0) {
+  throw new Error("dist manifest is empty or malformed; refusing a partial client");
+}
+for (const rel of manifest.files) await fetchFile(rel);
+console.log(`sync-from-github: done (${FILES.length} base files + ${manifest.files.length} dist files)`);

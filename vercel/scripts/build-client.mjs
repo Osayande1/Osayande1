@@ -40,6 +40,13 @@ const result = await Bun.build({
   entrypoints: [ENTRY],
   outdir: OUTDIR,
   minify: true,
+  // Code-split the lazily imported image module: ./example-images is
+  // ~2 MB of base64 text. Without splitting, Bun inlines it into the
+  // main bundle and pushes the bundle past the ~5 MB GitHub
+  // snapshot-push request cap (HTTP 413). With splitting it becomes a
+  // separate assets/example-images-*.js chunk, fetched at Vercel build
+  // time from GitHub like the other dist files.
+  splitting: true,
   define: {
     "process.env.NODE_ENV": JSON.stringify("production"),
     __HATCH_SPACE_PLATFORM_VERSION__: JSON.stringify(platformVersion ?? 0),
@@ -99,5 +106,24 @@ if (needsPdfjsAssets) {
   }
   if (rewrote !== 1) throw new Error(`expected exactly one pdf.js asset root rewrite, got ${rewrote}`);
   console.log(`pdf.js assets served from CDN: ${cdnBase}`);
+}
+// Dist manifest: with code splitting the client is many hashed chunks,
+// so the Vercel build cannot hardcode their names. List every dist file
+// (relative to the port root) so scripts/sync-from-github.mjs can fetch
+// them all from the pinned GitHub commit.
+{
+  const files = [];
+  async function walk(dir, rel) {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const r = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) await walk(join(dir, entry.name), r);
+      else if (entry.name !== "manifest.json") files.push(r);
+    }
+  }
+  await walk(OUTDIR, "client/dist");
+  files.sort();
+  const manifest = { files, generated: new Date().toISOString() };
+  await Bun.write(join(OUTDIR, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+  console.log(`dist manifest: ${files.length} files -> ${OUTDIR}/manifest.json`);
 }
 console.log(`client built: ${result.outputs.length} outputs -> ${OUTDIR}`);

@@ -1,5 +1,12 @@
-import { useId } from "react";
-import { house1024, apartment1024, office1024, skyscraper1024, bridge1024, road1024, hospital1024, school1024, hotel1024, industrial1024 } from "./example-images";
+import { useEffect, useId, useState } from "react";
+// VERCEL PORT ONLY: the example images are NOT statically imported here.
+// They live in ./example-images as base64 data URIs (~2 MB of text); a
+// static import would inline them into the main client bundle and push it
+// past the ~5 MB GitHub snapshot-push request cap (HTTP 413). Instead the
+// module is loaded with a dynamic import, so Bun emits it as a separate
+// chunk (assets/example-images-*.js) that the Vercel build fetches from
+// GitHub like the other dist files. The gallery shows a dark placeholder
+// block until the chunk arrives (same background as the loaded image).
 import { projectFamily } from "./global";
 
 /**
@@ -100,57 +107,48 @@ export const STRUCTURE_TYPES: StructureType[] = [
  * One concept visual per example type, generated for ARCHSPHERE in the
  * dusk / warm-window-light / blueprint-wireframe style (see
  * DATA-PLAN.md). Every image depicts the type it is keyed to, and no
- * image serves two types.
+ * image serves two types. VERCEL PORT ONLY: built from the lazily loaded
+ * ./example-images module (see the note at the top of this file).
  */
-export const EXAMPLE_TYPE_IMAGES: Record<StructureKind, { src: string; srcSet: string; alt: string }> = {
-  house: {
-    src: house1024, srcSet: `${house1024} 1024w`,
-    alt: "Concept visual — a modern two-storey house at dusk, warm light in its windows, garden and driveway in front",
-  },
-  apartment: {
-    src: apartment1024, srcSet: `${apartment1024} 1024w`,
-    alt: "Concept visual — a mid-rise apartment block at dusk, rows of balconies with warm light in the apartment windows",
-  },
-  office: {
-    src: office1024, srcSet: `${office1024} 1024w`,
-    alt: "Concept visual — a glass office building at dusk, lit office floors above a bright lobby entrance and plaza",
-  },
-  skyscraper: {
-    src: skyscraper1024, srcSet: `${skyscraper1024} 1024w`,
-    alt: "Concept visual — a tall glass skyscraper tower at dusk rising far above the city skyline, windows lit",
-  },
-  bridge: {
-    src: bridge1024, srcSet: `${bridge1024} 1024w`,
-    alt: "Concept visual — a cable-stayed bridge with two pylons spanning a river at dusk, light trails on its deck",
-  },
-  road: {
-    src: road1024, srcSet: `${road1024} 1024w`,
-    alt: "Concept visual — a multi-lane road sweeping towards a city skyline at dusk, street lights and car light trails",
-  },
-  hospital: {
-    src: hospital1024, srcSet: `${hospital1024} 1024w`,
-    alt: "Concept visual — a hospital building at dusk with a red cross, covered emergency entrance, ambulance and rooftop helipad",
-  },
-  school: {
-    src: school1024, srcSet: `${school1024} 1024w`,
-    alt: "Concept visual — a school campus at dusk, clock tower, glowing classroom windows, sports court and playing field",
-  },
-  hotel: {
-    src: hotel1024, srcSet: `${hotel1024} 1024w`,
-    alt: "Concept visual — a luxury hotel at dusk, balconies and warm guest-room windows, covered entrance and pool terrace",
-  },
-  industrial: {
-    src: industrial1024, srcSet: `${industrial1024} 1024w`,
-    alt: "Concept visual — an industrial warehouse and factory at dusk, sawtooth roof, loading docks with trucks, silos behind",
-  },
+type ExampleImagesModule = typeof import("./example-images");
+let exampleImagesLoad: Promise<ExampleImagesModule> | null = null;
+function loadExampleImages(): Promise<ExampleImagesModule> {
+  if (!exampleImagesLoad) exampleImagesLoad = import("./example-images");
+  return exampleImagesLoad;
+}
+function exampleTypeImage(kind: StructureKind, mod: ExampleImagesModule): { src: string; srcSet: string; alt: string } {
+  const src = mod[`${kind}1024` as keyof ExampleImagesModule] as string;
+  return { src, srcSet: `${src} 1024w`, alt: EXAMPLE_TYPE_ALTS[kind] };
+}
+const EXAMPLE_TYPE_ALTS: Record<StructureKind, string> = {
+  house: "Concept visual — a modern two-storey house at dusk, warm light in its windows, garden and driveway in front",
+  apartment: "Concept visual — a mid-rise apartment block at dusk, rows of balconies with warm light in the apartment windows",
+  office: "Concept visual — a glass office building at dusk, lit office floors above a bright lobby entrance and plaza",
+  skyscraper: "Concept visual — a tall glass skyscraper tower at dusk rising far above the city skyline, windows lit",
+  bridge: "Concept visual — a cable-stayed bridge with two pylons spanning a river at dusk, light trails on its deck",
+  road: "Concept visual — a multi-lane road sweeping towards a city skyline at dusk, street lights and car light trails",
+  hospital: "Concept visual — a hospital building at dusk with a red cross, covered emergency entrance, ambulance and rooftop helipad",
+  school: "Concept visual — a school campus at dusk, clock tower, glowing classroom windows, sports court and playing field",
+  hotel: "Concept visual — a luxury hotel at dusk, balconies and warm guest-room windows, covered entrance and pool terrace",
+  industrial: "Concept visual — an industrial warehouse and factory at dusk, sawtooth roof, loading docks with trucks, silos behind",
 };
 
 /** The picture for one example type. Decorative beside its label; the
- * alt text still names what the picture shows. */
+ * alt text still names what the picture shows. VERCEL PORT ONLY: the
+ * image module loads lazily (see the note at the top of this file). */
 export function ExampleTypeImage({ kind, className = "h-44 sm:h-48" }: {
   kind: StructureKind; className?: string;
 }) {
-  const image = EXAMPLE_TYPE_IMAGES[kind];
+  const [mod, setMod] = useState<ExampleImagesModule | null>(null);
+  useEffect(() => {
+    let live = true;
+    loadExampleImages().then((m) => { if (live) setMod(m); });
+    return () => { live = false; };
+  }, []);
+  if (!mod) {
+    return <span className={`relative block overflow-hidden bg-[#17191d] ${className}`} aria-hidden />;
+  }
+  const image = exampleTypeImage(kind, mod);
   return (
     <span className={`relative block overflow-hidden bg-[#17191d] ${className}`}>
       <img src={image.src} srcSet={image.srcSet}
