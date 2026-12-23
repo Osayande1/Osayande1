@@ -1,8 +1,12 @@
-import { defineAction as baseDefineAction, z, type ActionDefinition, type ActionsModule, type Ctx } from "@hatch/space-sdk";
-import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import { defineAction as baseDefineAction, z, type ActionDefinition, type ActionsModule, type Ctx, type PrivilegedContract } from "@hatch/space-sdk";
+import { hostContracts } from "@space/privileged";
+import { and, asc, desc, eq, inArray, isNull, lt } from "drizzle-orm";
 import * as schema from "./schema";
 import { FAMILY_LABELS, profileSummary, projectFamily } from "./projectTypes";
 import { getProjectWeather, searchPlaces, weatherContextSummary } from "./weather";
+import { fetchExternalGeoJsonLayer, fetchSiteGis, unavailableLayers, type GisExtra } from "./gis";
+import { runSolidClash } from "./geometry";
+import { analyseFrame, analyseLoadCombinations, type FrameInput, type LoadCase, type LoadCombination } from "./structural";
 import {
   ANNUAL_DISCOUNT_PCT, COMMISSION_RANGES, ECONOMIC_INDICATORS, ILLUSTRATIVE_REVENUE,
   LAUNCH_CURRENCY, MATERIALS, PLANS, REGIONS, materialCategoryFor, planAmount, planByKey,
@@ -12,11 +16,29 @@ import {
   type ProviderKey,
 } from "./payments";
 import {
+  FEED_FORMAT_DOC, US_DOT_BENCHMARK_FEED, fetchFeedBody, mappingFromFeed,
+  normalizeFeedMapping, parseFeedBody,
+  type FeedRow,
+} from "./supplierFeeds";
+import {
+  DISPLAY_CURRENCIES, RATE_BASE,
+  convertFromNgn, fetchLiveRates, isRateFresh, rateNote,
+} from "./rates";
+import {
   AI_TESTS, BUCKET_LABELS, CERTIFICATION_REFUSAL, EXPAND_FAILURE_NOTE,
   FAILURE_NOTICE_BODY, agentProfile, buildHistory, classifyRequest,
   evaluateAiTest, missingFor, moneyGuard, pageSlice, sliceFacts,
   type ContextFlags,
 } from "./intelligence";
+import {
+  generateBackupCodes, generateNumericCode, generateTotpSecret,
+  normaliseBackupCode, otpauthUrl, verifyTotp,
+} from "./mfa";
+import {
+  exchangeOAuthCode, getAuthProviderConfig, getEmailConfig,
+  oauthAuthorizationUrl, sendEmail, sendPasswordResetEmail,
+  sendVerificationEmail, emailDeliveryTestEmail,
+} from "./email";
 
 export const STAGE_NAMES = [
   "Land", "Site", "Feasibility", "Regulations", "Concept", "Design",
@@ -29,6 +51,16 @@ export const DIVISION_IDS = [
 ] as const;
 
 const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a real date.");
+
+/** Parse stored JSON, falling back when the row is corrupt or empty. */
+function safeJson<T>(json: string, fallback: T): T {
+  try {
+    const v: unknown = JSON.parse(json);
+    return (v ?? fallback) as T;
+  } catch {
+    return fallback;
+  }
+}
 
 export function todayStr(): string {
   return new Date().toISOString().slice(0, 10);
@@ -208,11 +240,19 @@ function shapeProject(p: Project) {
  * sign up and test exactly what a new user sees; signing out returns to the
  * founder workspace. Guests can only read the launch page, send an access
  * request, sign up and sign in.
+ *
+ * MFA (migration 0027): a session can also be "mfa_setup" — issued when
+ * the password checked out but the account must still enrol in MFA. It
+ * opens nothing except enrolment and sign-out; requireWorkspace refuses
+ * it until enrolment upgrades the session to "full". The founder's owner
+ * identity is verified by the runtime, not by a password, so MFA applies
+ * to password accounts; the founder's own account is an ordinary
+ * account and can be marked MFA-required from Administration.
  */
 type AppUser = typeof schema.appUsers.$inferSelect;
 type Identity =
   | { kind: "owner"; workspaceKey: "owner"; user: null }
-  | { kind: "user"; workspaceKey: string; user: AppUser; sessionTokenHash: string; sessionCreatedAt: Date }
+  | { kind: "user"; workspaceKey: string; user: AppUser; sessionTokenHash: string; sessionCreatedAt: Date; mfaSetupOnly: boolean }
   | { kind: "guest"; workspaceKey: null; user: null };
 
 const OWNER_IDENTITY: Identity = { kind: "owner", workspaceKey: "owner", user: null };
@@ -223,11 +263,39 @@ function identityOf(ctx: Ctx): Identity {
   return identities.get(ctx) ?? (ctx.viewer?.isOwner ? OWNER_IDENTITY : GUEST_IDENTITY);
 }
 
-/** Any signed-in identity (founder or account holder); guests are refused. */
+/** Any signed-in identity (founder or account holder); guests are refused.
+ * A limited "mfa_setup" session is refused too: it opens nothing until
+ * MFA enrolment completes, so a half-signed-in account never reaches
+ * workspace data. */
 function requireWorkspace(ctx: Ctx): Exclude<Identity, { kind: "guest" }> {
   const identity = identityOf(ctx);
   if (identity.kind === "guest") {
     throw new Error("Sign in to open your workspace — or create a free account from the launch page.");
+  }
+  if (identity.kind === "user" && identity.mfaSetupOnly) {
+    throw new Error("Finish setting up two-factor authentication first — your workspace opens once enrolment is complete.");
+  }
+  return identity;
+}
+
+/** A signed-in account holder (full or MFA-setup session). The MFA
+ * enrolment actions use this: they must run while the session is still
+ * limited, and the founder's owner identity has no password account to
+ * enrol. */
+function requireMfaCapable(ctx: Ctx): Extract<Identity, { kind: "user" }> {
+  const identity = identityOf(ctx);
+  if (identity.kind !== "user") {
+    throw new Error("Two-factor authentication belongs to a signed-in account. The founder's owner workspace is verified by the platform, not by a password, so there is no authenticator to set up there.");
+  }
+  return identity;
+}
+
+/** A signed-in account holder with a full session — for account actions
+ * that are not part of MFA enrolment (email verification, disable MFA). */
+function requireUser(ctx: Ctx): Extract<Identity, { kind: "user" }> {
+  const identity = requireWorkspace(ctx);
+  if (identity.kind !== "user") {
+    throw new Error("Sign in with your account to do that.");
   }
   return identity;
 }
@@ -244,6 +312,55 @@ function workspaceKeyOf(ctx: Ctx): string {
 }
 
 /* ------------------------------------------------------------------ */
+/* Account settings (migration 0033). One prefs shape travels with    */
+/* the user everywhere (sign-up, sign-in, MFA, getAccess) so the      */
+/* client formats dates, currency and units the way the account       */
+/* chose, and getDashboard enforces the notification toggles on the   */
+/* derived attention feed itself \u2014 a toggle off means those items     */
+/* never leave the server. The founder has no password account, so    */
+/* the founder's choices live on the device and the client applies    */
+/* the same category rule there.                                      */
+/* ------------------------------------------------------------------ */
+const prefsShape = z.object({
+  language: z.string(),
+  regionCountry: z.string(),
+  displayCurrency: z.string(),
+  units: z.enum(["metric", "imperial"]),
+  notif: z.object({
+    updates: z.boolean(), approvals: z.boolean(), decisions: z.boolean(),
+    mentions: z.boolean(), billing: z.boolean(),
+  }),
+});
+
+function prefsOf(user: AppUser) {
+  return {
+    language: user.language || "en-GB",
+    regionCountry: user.country || "",
+    displayCurrency: user.billingCurrency || "NGN",
+    units: user.units,
+    notif: {
+      updates: user.notifUpdates, approvals: user.notifApprovals,
+      decisions: user.notifDecisions, mentions: user.notifMentions,
+      billing: user.notifBilling,
+    },
+  };
+}
+
+/** Which Settings toggle governs one derived notification. Disjoint by
+ * design, so every toggle controls exactly its own set: billing first,
+ * then approvals, then decisions, then work assigned to you by name
+ * (mentions & assignments), then everything else (project updates).
+ * The client mirrors this rule for the founder's device-side choices. */
+function notificationCategory(kind: string, mine: boolean):
+  "updates" | "approvals" | "decisions" | "mentions" | "billing" {
+  if (kind === "Invoice due") return "billing";
+  if (kind === "Approval outstanding" || kind === "Submittal review due") return "approvals";
+  if (kind === "Downstream review pending") return "decisions";
+  if (mine) return "mentions";
+  return "updates";
+}
+
+/* ------------------------------------------------------------------ */
 /* Role permissions, enforced on the server (Phase 4).                 */
 /*                                                                     */
 /* The permission matrix in Administration is no longer a label:      */
@@ -251,15 +368,17 @@ function workspaceKeyOf(ctx: Ctx): string {
 /* capability table below (defaults plus the founder's stored         */
 /* overrides in role_permissions) before it runs.                      */
 /*                                                                     */
-/* Who holds which role today: the founder is Owner. A signed-up      */
-/* account that an organisation lists as an active internal member    */
-/* (matched by email) holds that member role — Viewer, Supplier,      */
-/* Architect / engineer and so on — and the matrix gates its writes.  */
-/* Any other account owns its own workspace and holds Owner there.    */
-/* Shared-project login for invited team members is still roadmap,    */
-/* so a team member's accessRole additionally gates approval naming:  */
-/* a viewer/contributor on the team cannot be recorded as the person  */
-/* who approved.                                                      */
+/* Who holds which role (Phase 7 — real shared-project login):           */
+/*  - the founder is Owner of the founder workspace;                      */
+/*  - an account is Owner of its own workspace and its own projects;      */
+/*  - on a project shared with them, an account holds the grant's         */
+/*    access level (viewer / contributor / approver / admin) and the      */
+/*    permission-matrix role recorded on the grant. Internal members      */
+/*    (paid seat, active, email-matched) reach their organisation's       */
+/*    projects the same way. External collaborators reach only the       */
+/*    specific project they were invited to — never the owner's other     */
+/*    projects, billing, directory or workspace. Every check below is    */
+/*    on the server; hiding a button is presentation, not the boundary.   */
 /* ------------------------------------------------------------------ */
 
 export const MATRIX_ROLES = [
@@ -313,30 +432,161 @@ const CAPABILITY_LABELS: Record<string, string> = {
   delete_project: "delete a project",
 };
 
-const roleCache = new WeakMap<object, Promise<string>>();
+export type AccessLevel = "viewer" | "contributor" | "approver" | "admin";
 
-/** The matrix role the acting account holds. See the block comment above. */
+export type ProjectAccessContext = {
+  projectId: number;
+  /** True when the project belongs to another workspace and was shared. */
+  shared: boolean;
+  accessLevel: AccessLevel | "owner";
+  matrixRole: string;
+  collaboratorType: "internal" | "external" | "owner";
+};
+
+const lastAccess = new WeakMap<object, ProjectAccessContext | null>();
+const accessByProject = new WeakMap<object, Map<number, ProjectAccessContext>>();
+
+function setAccessContext(ctx: Ctx, access: ProjectAccessContext | null) {
+  lastAccess.set(ctx, access);
+  if (access) {
+    const map = accessByProject.get(ctx) ?? new Map();
+    map.set(access.projectId, access);
+    accessByProject.set(ctx, map);
+  }
+}
+
+function accessContextOf(ctx: Ctx): ProjectAccessContext | null {
+  return lastAccess.get(ctx) ?? null;
+}
+
+/** Matrix role a grant enforces, from access level + professional role. */
+export function matrixRoleFor(accessLevel: AccessLevel, professionalRole: string): string {
+  if (accessLevel === "viewer") return "Viewer";
+  if (accessLevel === "admin") return "Project lead";
+  if (accessLevel === "approver") return "Client / investor";
+  const role = professionalRole.toLowerCase();
+  if (/quantity surveyor|main contractor|site supervisor|project manager|operator|maintainer/.test(role))
+    return "Quantity surveyor / contractor";
+  if (/supplier|manufacturer/.test(role)) return "Supplier";
+  if (/client|investor/.test(role)) return "Client / investor";
+  return "Architect / engineer";
+}
+
+function accessLevelForMatrixRole(role: string): AccessLevel {
+  if (role === "Viewer") return "viewer";
+  if (role === "Client / investor") return "approver";
+  if (role === "Organisation admin" || role === "Project lead") return "admin";
+  return "contributor";
+}
+
+/**
+ * How the caller may reach this project, or null. Own workspace first;
+ * then a claimed project_access grant (invitation code entered by the
+ * account with the invited email). Email matching alone never grants.
+ */
+async function resolveProjectAccess(
+  ctx: Ctx, project: Project,
+): Promise<ProjectAccessContext | null> {
+  const identity = requireWorkspace(ctx);
+  if (project.workspaceKey === identity.workspaceKey) {
+    return {
+      projectId: project.id, shared: false, accessLevel: "owner",
+      matrixRole: "Owner", collaboratorType: "owner",
+    };
+  }
+  if (identity.kind !== "user") return null;
+  const db = ctx.db<typeof schema>();
+  const grants = await db.select().from(schema.projectAccess)
+    .where(eq(schema.projectAccess.projectId, project.id));
+  // Only a claimed grant opens the project: the account must have entered
+  // the single-use code sent to the invited email. Matching the email
+  // address alone proves nothing — anyone can register an address.
+  const grant = grants.find((g) =>
+    g.status === "active" && g.userId === identity.user.id);
+  if (grant) {
+    return {
+      projectId: project.id, shared: true, accessLevel: grant.accessLevel,
+      matrixRole: grant.matrixRole, collaboratorType: grant.collaboratorType,
+    };
+  }
+  return null;
+}
+
+/** Every project the caller can reach: their own plus shared with them. */
+async function accessibleProjects(ctx: Ctx): Promise<{
+  projects: Project[];
+  access: Map<number, ProjectAccessContext>;
+}> {
+  const identity = requireWorkspace(ctx);
+  const db = ctx.db<typeof schema>();
+  const own = await db.select().from(schema.projects)
+    .where(eq(schema.projects.workspaceKey, identity.workspaceKey))
+    .orderBy(desc(schema.projects.id));
+  const access = new Map<number, ProjectAccessContext>();
+  for (const p of own)
+    access.set(p.id, {
+      projectId: p.id, shared: false, accessLevel: "owner",
+      matrixRole: "Owner", collaboratorType: "owner",
+    });
+  if (identity.kind !== "user") return { projects: own, access };
+  const grants = await db.select().from(schema.projectAccess);
+  const sharedIds = new Set(grants
+    .filter((g) => g.status === "active" && g.userId === identity.user.id)
+    .map((g) => g.projectId));
+  if (!sharedIds.size) return { projects: own, access };
+  const all = await db.select().from(schema.projects).orderBy(desc(schema.projects.id));
+  const projects = [...own];
+  for (const p of all) {
+    if (access.has(p.id) || !sharedIds.has(p.id)) continue;
+    const resolved = await resolveProjectAccess(ctx, p);
+    if (resolved) { access.set(p.id, resolved); projects.push(p); }
+  }
+  projects.sort((a, b) => b.id - a.id);
+  return { projects, access };
+}
+
+/** Shared projects already claimed by this account (sign-up / sign-in
+ * never link access by email alone — see claimProjectAccess). */
+async function countClaimedGrants(ctx: Ctx, user: AppUser): Promise<number> {
+  const grants = await ctx.db<typeof schema>().select().from(schema.projectAccess);
+  return grants.filter((g) => g.status === "active" && g.userId === user.id).length;
+}
+
+/** The matrix role in force: the shared project's grant role, else Owner
+ * of the caller's own workspace (guests are Viewer and reach nothing). */
 function roleOf(ctx: Ctx): Promise<string> {
-  const cached = roleCache.get(ctx);
-  if (cached) return cached;
-  const promise = (async () => {
-    const identity = identityOf(ctx);
-    if (identity.kind === "owner") return "Owner";
-    if (identity.kind === "guest") return "Viewer";
-    const members = await ctx.db<typeof schema>().select().from(schema.organisationMembers);
-    const mine = members.filter((m) =>
-      m.status === "active" && m.memberType === "internal" &&
-      m.email.trim().toLowerCase() === identity.user.email.toLowerCase() &&
-      (MATRIX_ROLES as readonly string[]).includes(m.role) && m.role !== "Owner");
-    return mine[0]?.role ?? "Owner";
-  })();
-  roleCache.set(ctx, promise);
-  return promise;
+  const identity = identityOf(ctx);
+  if (identity.kind === "guest") return Promise.resolve("Viewer");
+  const access = accessContextOf(ctx);
+  if (access?.shared) return Promise.resolve(access.matrixRole);
+  return Promise.resolve("Owner");
 }
 
 async function capabilityAllowed(ctx: Ctx, capability: string): Promise<boolean> {
+  const identity = identityOf(ctx);
+  const access = accessContextOf(ctx);
+  if (identity.kind !== "guest" && !access?.shared) return true;
   const role = await roleOf(ctx);
-  if (role === "Owner") return true;
+  if (access?.shared) {
+    // Access-level ceilings sit above the matrix: a viewer never writes,
+    // a contributor never approves/invites/certifies/awards, an approver
+    // reviews and decides but does not author model or cost, and no
+    // collaborator touches billing, roles, export or project deletion.
+    const level = access.accessLevel;
+    if (level === "viewer") return capability === "view_projects";
+    if (["billing", "delete_project", "manage_roles", "export", "view_all"].includes(capability))
+      return false;
+    if (level === "contributor" &&
+      ["approve", "invite", "certify", "award_quotes"].includes(capability)) return false;
+    if (level === "approver") {
+      if (["approve", "manage_documents", "view_projects", "ask_agents"].includes(capability))
+        return true;
+      if (["author_model", "author_cost", "issue_revisions", "invite", "certify",
+        "award_quotes", "field_records", "accept_ai", "supplier_catalogue"].includes(capability))
+        return false;
+    }
+    if (level === "admin" && capability === "approve") return true;
+  }
   const overrides = await ctx.db<typeof schema>().select().from(schema.rolePermissions);
   const override = overrides.find((o) => o.role === role && o.capability === capability);
   if (override) return override.allowed;
@@ -349,25 +599,66 @@ async function requireCapability(ctx: Ctx, capability: string) {
   requireWorkspace(ctx);
   if (await capabilityAllowed(ctx, capability)) return;
   const role = await roleOf(ctx);
+  const access = accessContextOf(ctx);
   throw new Error(
-    `Your role (${role}) doesn't include permission to ${CAPABILITY_LABELS[capability] ?? capability}. ` +
-    "The permission matrix in Administration controls this on the server — ask the workspace owner or an organisation admin to change it.",
+    `Your ${access?.shared ? `access to this shared project (${access.accessLevel}, ${role})` : `role (${role})`} doesn't include permission to ${CAPABILITY_LABELS[capability] ?? capability}. ` +
+    "Permissions are enforced on the server — ask the project owner to raise your access level in Connect.",
   );
+}
+
+/**
+ * Write gate for actions the capability matrix doesn't name (tasks,
+ * notes, messages, Twin records…). On a shared project a viewer is
+ * read-only; an approver may comment, message, raise issues and decide,
+ * but not edit the record; deletes and project-identity changes need a
+ * project admin (or the owner). Own-workspace work is unaffected.
+ */
+function requireWriteAccess(
+  ctx: Ctx,
+  opts: { adminOnly?: boolean; allowApprover?: boolean } = {},
+) {
+  const access = accessContextOf(ctx);
+  if (!access?.shared) return;
+  if (opts.adminOnly && access.accessLevel !== "admin") {
+    throw new Error(
+      `This change needs a project admin or the project owner. Your access to this shared project is ${access.accessLevel} — ask the owner to raise it in Connect, or propose the change for approval instead.`,
+    );
+  }
+  if (access.accessLevel === "viewer") {
+    throw new Error(
+      "Your access to this shared project is view-only. Ask the project owner to raise your access level in Connect if you need to add or change records.",
+    );
+  }
+  if (access.accessLevel === "approver" && !opts.allowApprover) {
+    throw new Error(
+      "Your access to this shared project is approver: you can comment, message, raise issues and record decisions, but editing the project record needs contributor access — ask the project owner in Connect.",
+    );
+  }
 }
 
 /**
  * Approval naming gate: a person recorded on the project team as viewer or
  * contributor cannot be written down as the approver. Names not on the team
  * (an external client, say) remain recordable by the workspace owner, who
- * is accountable for the entry.
+ * is accountable for the entry. A shared-project collaborator deciding
+ * must name themselves — nobody approves in another person's name.
  */
 async function requireApproverName(ctx: Ctx, projectId: number, decidedBy: string) {
   const name = decidedBy.trim().toLowerCase();
+  const access = accessContextOf(ctx);
+  const identity = identityOf(ctx);
+  if (access?.shared && identity.kind === "user" &&
+    name !== identity.user.name.trim().toLowerCase()) {
+    throw new Error(
+      `On a shared project you decide in your own name (${identity.user.name}), not someone else's.`,
+    );
+  }
   if (!name) return;
   const team = await ctx.db<typeof schema>().select().from(schema.teamMembers)
     .where(eq(schema.teamMembers.projectId, projectId));
   const member = team.find((m) => m.name.trim().toLowerCase() === name);
-  if (member && (member.accessRole === "viewer" || member.accessRole === "contributor")) {
+  if (member && (member.accessRole === "viewer" || member.accessRole === "contributor") &&
+    !access?.shared) {
     throw new Error(
       `${member.name} is on this project team as ${member.accessRole}, which cannot approve. ` +
       "Name an approver or admin from the team, or raise their access role in Connect first.",
@@ -375,14 +666,19 @@ async function requireApproverName(ctx: Ctx, projectId: number, decidedBy: strin
   }
 }
 
-/** The project must exist inside the caller's workspace — otherwise it does not exist for them. */
+/**
+ * The project must be the caller's own, or shared with their account by a
+ * grant / internal membership — otherwise it does not exist for them.
+ * Sets the access context the capability and write gates read.
+ */
 async function guardProject(ctx: Ctx, projectId: number) {
-  const identity = requireWorkspace(ctx);
+  requireWorkspace(ctx);
   const [project] = await ctx.db<typeof schema>().select().from(schema.projects)
     .where(eq(schema.projects.id, projectId));
-  if (!project || project.workspaceKey !== identity.workspaceKey) {
-    throw new Error("That project isn't in your workspace.");
-  }
+  if (!project) throw new Error("That project isn't in your workspace.");
+  const access = await resolveProjectAccess(ctx, project);
+  if (!access) throw new Error("That project isn't in your workspace.");
+  setAccessContext(ctx, access);
   return project;
 }
 
@@ -405,6 +701,8 @@ const ENTITY_TABLES = {
   planSnapshots: schema.planSnapshots, boqChangeProposals: schema.boqChangeProposals,
   boqRevisions: schema.boqRevisions, elementLinks: schema.elementLinks,
   documentReviews: schema.documentReviews, changeProposals: schema.changeProposals,
+  walls: schema.walls, gisSnapshots: schema.gisSnapshots,
+  clashRuns: schema.clashRuns, structuralRuns: schema.structuralRuns,
 } as const;
 type EntityName = keyof typeof ENTITY_TABLES;
 
@@ -423,6 +721,7 @@ async function guardEntity(ctx: Ctx, name: EntityName, id: number | null | undef
   const record = row as { projectId?: number | null; workspaceKey?: string };
   if (record.workspaceKey !== undefined) {
     if (record.workspaceKey !== identity.workspaceKey) throw new Error("That record isn't in your workspace.");
+    setAccessContext(ctx, null);
   } else if (record.projectId != null) {
     await guardProject(ctx, record.projectId);
   }
@@ -586,7 +885,9 @@ async function integrityReport(ctx: Ctx): Promise<{ table: string; count: number
   return report.sort((a, b) => b.count - a.count);
 }
 
-async function issueSession(ctx: Ctx, userId: number): Promise<string> {
+async function issueSession(
+  ctx: Ctx, userId: number, scope: "full" | "mfa_setup" = "full",
+): Promise<string> {
   await purgeExpiredSessions(ctx).catch(() => 0);
   const token = randomHex(32);
   await ctx.db<typeof schema>().insert(schema.appSessions).values({
@@ -594,6 +895,7 @@ async function issueSession(ctx: Ctx, userId: number): Promise<string> {
     tokenHash: await hashToken(token),
     expiresAt: new Date(Date.now() + SESSION_DAYS * 86_400_000),
     lastSeenAt: new Date(),
+    scope,
   });
   return token;
 }
@@ -613,6 +915,7 @@ async function resolveIdentity(ctx: Ctx, sessionToken: string | undefined): Prom
         return {
           kind: "user", workspaceKey: `user:${user.id}`, user,
           sessionTokenHash: session.tokenHash, sessionCreatedAt: session.createdAt,
+          mfaSetupOnly: session.scope === "mfa_setup",
         };
       }
     }
@@ -621,6 +924,182 @@ async function resolveIdentity(ctx: Ctx, sessionToken: string | undefined): Prom
     return ctx.viewer?.isOwner ? OWNER_IDENTITY : GUEST_IDENTITY;
   }
   return ctx.viewer?.isOwner ? OWNER_IDENTITY : GUEST_IDENTITY;
+}
+
+/**
+ * Whether this account must use MFA. Two routes in:
+ *  - the founder marked the account MFA-required from Administration;
+ *  - the account holds an active "admin" grant on a shared project
+ *    (matched by user id or by email), because admin access can change
+ *    who sees a project and what roles can do.
+ * The founder's owner identity never signs in with a password, so this
+ * only ever applies to password accounts. Returns the human reason so
+ * the sign-in screen can say why, not just that MFA is required.
+ */
+async function mfaRequiredFor(ctx: Ctx, user: AppUser): Promise<{ required: boolean; reason: string }> {
+  if (user.mfaRequired) return { required: true, reason: "The founder marked this account as one that must use two-factor authentication." };
+  const db = ctx.db<typeof schema>();
+  const grants = await db.select().from(schema.projectAccess)
+    .where(eq(schema.projectAccess.accessLevel, "admin"));
+  const adminGrant = grants.find((g) =>
+    g.status === "active" &&
+    (g.userId === user.id || g.email.trim().toLowerCase() === user.email));
+  if (adminGrant) {
+    const [project] = await db.select().from(schema.projects)
+      .where(eq(schema.projects.id, adminGrant.projectId));
+    return {
+      required: true,
+      reason: `This account holds admin access on the shared project “${project?.name ?? "a shared project"}”, and admin accounts must use two-factor authentication.`,
+    };
+  }
+  return { required: false, reason: "" };
+}
+
+/** Switches MFA off for an account completely: flag, secret, backup
+ * codes and every session go, so a recovery leaves nothing half-on.
+ * `keepSessionTokenHash` spares one session (the one the user is
+ * proving themselves from right now) — used by disableMfa, where the
+ * user just verified password + code. */
+async function disableMfaForUser(
+  ctx: Ctx, userId: number, keepSessionTokenHash?: string,
+): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  await db.update(schema.appUsers).set({ mfaEnabled: false })
+    .where(eq(schema.appUsers.id, userId));
+  await db.delete(schema.mfaSecrets).where(eq(schema.mfaSecrets.userId, userId));
+  await db.delete(schema.mfaBackupCodes).where(eq(schema.mfaBackupCodes.userId, userId));
+  await db.delete(schema.mfaChallenges).where(eq(schema.mfaChallenges.userId, userId));
+  const sessions = await db.select().from(schema.appSessions)
+    .where(eq(schema.appSessions.userId, userId));
+  for (const session of sessions) {
+    if (session.tokenHash !== keepSessionTokenHash) {
+      await db.delete(schema.appSessions).where(eq(schema.appSessions.id, session.id));
+    }
+  }
+}
+
+/**
+ * Issues a fresh 6-digit email verification code for an account (item 10):
+ * revokes any earlier unused codes, stores only the SHA-256 hash, 24-hour
+ * expiry, single use. Returns the plain code once — the caller either
+ * sends it through the mailer or hands it over directly. Shared by
+ * issueEmailVerificationCode (founder) and requestEmailVerification
+ * (self-service when a provider is connected).
+ */
+async function issueEmailCode(
+  ctx: Ctx,
+  userId: number, email: string,
+): Promise<{ code: string; expiresAt: Date }> {
+  const db = ctx.db<typeof schema>();
+  await db.update(schema.emailVerifications).set({ status: "revoked" })
+    .where(and(
+      eq(schema.emailVerifications.userId, userId),
+      inArray(schema.emailVerifications.status, ["requested", "issued"]),
+    ));
+  const code = generateNumericCode();
+  const expiresAt = new Date(Date.now() + 24 * 3_600_000);
+  await db.insert(schema.emailVerifications).values({
+    userId, email, status: "issued",
+    codeHash: await hashToken(code), expiresAt,
+  });
+  return { code, expiresAt };
+}
+
+/** Issues a fresh password-reset code: earlier requested/issued codes are
+ * revoked, only the hash is stored, 2-hour expiry, single use. Shared by
+ * self-service requestPasswordReset (emailed when a provider is
+ * connected) and founder issuePasswordReset (emailed too, with the code
+ * still returned once as the hand-delivery fallback). */
+async function issuePasswordResetCode(
+  ctx: Ctx,
+  user: AppUser,
+  requestedBy: "self" | "founder",
+): Promise<{ code: string; expiresAt: Date }> {
+  const db = ctx.db<typeof schema>();
+  await db.update(schema.passwordResets).set({ status: "revoked" })
+    .where(and(
+      eq(schema.passwordResets.userId, user.id),
+      inArray(schema.passwordResets.status, ["requested", "issued"]),
+    ));
+  const code = randomHex(16);
+  const expiresAt = new Date(Date.now() + 2 * 3_600_000);
+  await db.insert(schema.passwordResets).values({
+    userId: user.id, email: user.email, status: "issued", requestedBy,
+    tokenHash: await hashToken(code), expiresAt,
+  });
+  return { code, expiresAt };
+}
+
+/** The account shape every sign-in route returns. */
+function publicUser(user: AppUser) {
+  return {
+    id: user.id, name: user.name, email: user.email,
+    profession: user.profession, organisation: user.organisation,
+    createdAt: user.createdAt.toISOString(),
+    themePreference: user.themePreference,
+    tourDone: user.tourDone,
+    prefs: prefsOf(user),
+  };
+}
+
+/**
+ * Finishes a sign-in once identity is proven — by password, Google or
+ * Apple alike — so MFA behaves identically on every route: required but
+ * not set up returns a limited enrolment session, enabled returns a
+ * challenge, otherwise a full session. Existing sessions are never
+ * touched by signing in again.
+ */
+async function completeAccountSignIn(ctx: Ctx, user: AppUser) {
+  const db = ctx.db<typeof schema>();
+  const baseUser = publicUser(user);
+  const required = await mfaRequiredFor(ctx, user);
+  if (required.required && !user.mfaEnabled) {
+    const token = await issueSession(ctx, user.id, "mfa_setup");
+    return {
+      token, mfaRequired: false, mfaSetupRequired: true, challengeId: null,
+      sharedProjects: 0, user: baseUser,
+    };
+  }
+  if (user.mfaEnabled) {
+    await db.update(schema.mfaChallenges).set({ usedAt: new Date() })
+      .where(and(
+        eq(schema.mfaChallenges.userId, user.id),
+        isNull(schema.mfaChallenges.usedAt),
+      ));
+    const challenge = randomHex(16);
+    const [row] = await db.insert(schema.mfaChallenges).values({
+      userId: user.id,
+      challengeHash: await hashToken(challenge),
+      expiresAt: new Date(Date.now() + 10 * 60_000),
+    }).returning();
+    if (!row) throw new Error("Couldn't start the two-factor step. Sign in again.");
+    return {
+      token: null, mfaRequired: true, mfaSetupRequired: false,
+      challengeId: row.id, sharedProjects: 0, user: baseUser,
+    };
+  }
+  const token = await issueSession(ctx, user.id);
+  const sharedProjects = await countClaimedGrants(ctx, user);
+  return {
+    token, mfaRequired: false, mfaSetupRequired: false, challengeId: null,
+    sharedProjects, user: baseUser,
+  };
+}
+
+function base64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function randomBase64Url(bytes: number): string {
+  return base64Url(crypto.getRandomValues(new Uint8Array(bytes)));
+}
+
+async function pkceChallenge(verifier: string): Promise<string> {
+  return base64Url(new Uint8Array(
+    await crypto.subtle.digest("SHA-256", encoder.encode(verifier)),
+  ));
 }
 
 /**
@@ -633,6 +1112,8 @@ function defineAction<Req extends z.ZodObject<z.ZodRawShape>, Res extends z.ZodT
   request: Req;
   response: Res;
   description?: string;
+  /** Host-only functions (server/src/privileged.ts) this action may call. */
+  privileged?: readonly PrivilegedContract[];
   handler: (ctx: Ctx, args: z.infer<Req>) => Promise<z.infer<Res>>;
 }): ActionDefinition<Req, Res> {
   const request = spec.request.extend({ sessionToken: z.string().max(200).optional() });
@@ -640,9 +1121,18 @@ function defineAction<Req extends z.ZodObject<z.ZodRawShape>, Res extends z.ZodT
     request,
     response: spec.response,
     description: spec.description,
+    privileged: spec.privileged,
     handler: async (ctx, args) => {
       const { sessionToken, ...rest } = args as z.infer<Req> & { sessionToken?: string };
       identities.set(ctx, await resolveIdentity(ctx, sessionToken));
+      // Phase 7: when the call names a project, resolve shared-project
+      // access up front so capability gates that run before guardProject
+      // still enforce the grant. An inaccessible project simply leaves
+      // no context — the handler's own guard then refuses it.
+      const pid = (rest as { projectId?: unknown }).projectId;
+      if (typeof pid === "number" && Number.isInteger(pid) && pid > 0) {
+        try { await guardProject(ctx, pid); } catch { setAccessContext(ctx, null); }
+      }
       return spec.handler(ctx, rest as z.infer<Req>);
     },
   }) as unknown as ActionDefinition<Req, Res>;
@@ -652,17 +1142,15 @@ const ok = z.object({ ok: z.boolean() });
 const idOnly = z.object({ id: z.number().int() });
 
 async function loadAll(ctx: Ctx) {
-  const identity = requireWorkspace(ctx);
+  requireWorkspace(ctx);
   const db = ctx.db<typeof schema>();
-  // Workspace filtering happens in SQL, not by loading every tenant's rows
-  // and filtering in memory (Phase 1 reliability/perf fix).
-  const projects = await db.select().from(schema.projects)
-    .where(eq(schema.projects.workspaceKey, identity.workspaceKey))
-    .orderBy(desc(schema.projects.id));
+  // Own projects plus projects shared with this account (Phase 7), each
+  // with its access context so the dashboard can label shared work.
+  const { projects, access } = await accessibleProjects(ctx);
   const ids = projects.map((x) => x.id);
   if (!ids.length) {
     return {
-      projects, stages: [], tasks: [], notes: [], boq: [], schedule: [],
+      projects, access, stages: [], tasks: [], notes: [], boq: [], schedule: [],
       proc: [], checks: [], assets: [], rooms: [], docs: [],
     };
   }
@@ -679,13 +1167,37 @@ async function loadAll(ctx: Ctx) {
       db.select().from(schema.rooms).where(inArray(schema.rooms.projectId, ids)),
       db.select().from(schema.documents).where(inArray(schema.documents.projectId, ids)),
     ]);
-  return { projects, stages, tasks, notes, boq, schedule, proc, checks, assets, rooms, docs };
+  return { projects, access, stages, tasks, notes, boq, schedule, proc, checks, assets, rooms, docs };
 }
 
 /** Who is acting, for the audit trail and impact events. */
 function actorName(ctx: Ctx): string {
   const identity = identityOf(ctx);
   return identity.kind === "user" ? identity.user.name : "Founder (workspace owner)";
+}
+
+/**
+ * Trust control (Phase 6): who may verify directory entries and supplier
+ * submissions. The founder always may. A signed-up user may only when the
+ * founder has appointed them — recorded as an active internal member of
+ * the FOUNDER's organisation (workspaceKey "owner") with the role
+ * "Organisation admin" or "Project lead", matched by account email.
+ * Membership of the user's own organisation never counts, so nobody can
+ * appoint themselves verifier. Even then, nobody verifies a record their
+ * own workspace submitted.
+ */
+async function isIndependentVerifier(ctx: Ctx): Promise<boolean> {
+  const identity = identityOf(ctx);
+  if (identity.kind === "owner") return true;
+  if (identity.kind !== "user") return false;
+  const db = ctx.db<typeof schema>();
+  const rows = await db.select().from(schema.organisationMembers)
+    .where(eq(schema.organisationMembers.workspaceKey, "owner"));
+  const email = identity.user.email.trim().toLowerCase();
+  return rows.some((m) =>
+    m.memberType === "internal" && m.status === "active" &&
+    m.email.trim().toLowerCase() === email &&
+    (m.role === "Organisation admin" || m.role === "Project lead"));
 }
 
 type ActivityMeta = {
@@ -796,6 +1308,26 @@ async function recordImpact(
         approvalStatus: pending ? "pending named review" : "no approval outstanding",
       });
   } catch { /* the trail must not break the work it records */ }
+}
+
+/**
+ * Approved-budget gate (Phase 4): once a BOQ revision is frozen, the
+ * live bill is the approved budget. Direct line edits, material syncs
+ * and cost-setting changes are refused — they must arrive as a BOQ
+ * change proposal a named person approves (decideBoqProposal applies
+ * internally and is the one path through). Before the first freeze the
+ * bill is a working draft and edits freely.
+ */
+async function assertBoqNotFrozen(ctx: Ctx, projectId: number) {
+  const frozen = await ctx.db<typeof schema>().select().from(schema.boqRevisions)
+    .where(eq(schema.boqRevisions.projectId, projectId));
+  if (frozen.length) {
+    const latest = Math.max(...frozen.map((r) => r.revision));
+    throw new Error(
+      `BOQ revision ${latest} is frozen, so this bill is the approved budget and cannot be edited directly. ` +
+      "Propose the change in Build → BOQ control; a named person approves it, then freeze a new revision to issue it.",
+    );
+  }
 }
 
 /** Counts of the records a model/site change can make stale. */
@@ -1241,7 +1773,12 @@ function buildGraph(p: Project, r: ProjectRecords) {
     link("project", "site", "stands on");
   }
   const rooms = r.rooms.slice(0, 36);
+  const refOf = (e: (typeof r.elements)[number]) => e.reference || e.name;
   for (const room of rooms) {
+    const inRoom = r.elements.filter((e) => e.roomId === room.id);
+    const roomOpenings = inRoom.filter((e) => ["Door", "Window"].includes(elementKindLabel(e.elementType, e.discipline)));
+    const roomServices = inRoom.filter((e) => elementKindLabel(e.elementType, e.discipline) === "Service");
+    const roomHistory = r.proposals.filter((x) => x.targetKind === "room" && x.targetId === room.id);
     add({ id: `room-${room.id}`, kind: "Space", label: room.name, division: "studio", tab: "studio",
       refKind: "room", refId: room.id,
       detail: `${room.kind} · ${room.width} × ${room.length} m · ${(room.width * room.length).toFixed(1)} m² · floor ${room.floor}${room.finish ? ` · ${room.finish}` : " · finish unspecified"}`,
@@ -1251,7 +1788,13 @@ function buildGraph(p: Project, r: ProjectRecords) {
         prop("Clear height", room.heightM ? `${room.heightM} m` : null),
         prop("Wall thickness", `${room.wallThicknessMm} mm`),
         prop("Floor", room.floor), prop("Finish", room.finish),
-        prop("Position", `x ${room.x} m · y ${room.y} m`),
+        prop("Location", `Floor ${room.floor} · plan x ${room.x} m · y ${room.y} m`),
+        prop("Components", inRoom.length ? inRoom.slice(0, 6).map(refOf).join(", ") : "None recorded in this space"),
+        prop("Related doors/windows", roomOpenings.length ? roomOpenings.map(refOf).join(", ") : "None recorded"),
+        prop("Related services", roomServices.length ? roomServices.map(refOf).join(", ") : "None recorded"),
+        prop("Change history", roomHistory.length
+          ? roomHistory.slice(0, 3).map((x) => `${x.status}: ${x.field} ${x.fromValue} → ${x.toValue}`).join("; ")
+          : "No change proposals recorded"),
       ) });
     link(r.site ? "site" : "project", `room-${room.id}`, r.site ? "envelope governs" : "contains");
   }
@@ -1275,6 +1818,34 @@ function buildGraph(p: Project, r: ProjectRecords) {
   for (const el of elements) {
     const kind = elementKindLabel(el.elementType, el.discipline);
     const cost = el.unitCost != null && el.quantity != null ? el.unitCost * el.quantity : null;
+    const hostRoom = el.roomId != null ? r.rooms.find((x) => x.id === el.roomId) : undefined;
+    const siblings = hostRoom ? r.elements.filter((e) => e.roomId === hostRoom.id && e.id !== el.id) : [];
+    const relatedOpenings = kind === "Wall"
+      ? siblings.filter((e) => ["Door", "Window"].includes(elementKindLabel(e.elementType, e.discipline)) && e.level === el.level)
+      : siblings.filter((e) => elementKindLabel(e.elementType, e.discipline) === "Wall" && e.level === el.level);
+    const relatedServices = siblings.filter((e) => elementKindLabel(e.elementType, e.discipline) === "Service");
+    const structural = ["Column", "Beam", "Slab", "Foundation"].includes(kind)
+      ? `Load-bearing ${kind.toLowerCase()}${hostRoom ? ` supporting/serving ${hostRoom.name}` : ""} — a named structural engineer confirms the load path`
+      : kind === "Wall"
+        ? `Enclosing wall${hostRoom ? ` to ${hostRoom.name}` : ""}; structural role follows the recorded specification`
+        : kind === "Door" || kind === "Window"
+          ? `Opening in the wall of ${hostRoom?.name ?? "its level"}; lintel and bearing follow the host wall`
+          : kind === "Service"
+            ? `${el.discipline} service${hostRoom ? ` serving ${hostRoom.name}` : ""}`
+            : `${el.discipline} component${hostRoom ? ` in ${hostRoom.name}` : ""}`;
+    const linkedDocRefs = r.links
+      .filter((l) => (l.fromKind === "element" && l.fromId === el.id && l.toKind === "document") ||
+        (l.toKind === "element" && l.toId === el.id && l.fromKind === "document"))
+      .map((l) => r.docs.find((d) => d.id === (l.fromKind === "document" ? l.fromId : l.toId)))
+      .filter((d): d is NonNullable<typeof d> => d != null)
+      .map((d) => `${d.docNumber || "DOC"} ${d.name} V${d.version} (${d.reviewStatus.replace("_", " ")})`);
+    const linkedRevRefs = r.links
+      .filter((l) => (l.fromKind === "element" && l.fromId === el.id && l.toKind === "revision") ||
+        (l.toKind === "element" && l.toId === el.id && l.fromKind === "revision"))
+      .map((l) => r.revs.find((v) => v.id === (l.fromKind === "revision" ? l.fromId : l.toId)))
+      .filter((v): v is NonNullable<typeof v> => v != null)
+      .map((v) => `${v.reference || v.title} rev ${v.revision} (${v.status.replace("_", " ")})`);
+    const history = r.proposals.filter((x) => x.targetKind === "element" && x.targetId === el.id);
     add({ id: `element-${el.id}`, kind, label: el.reference ? `${el.reference} · ${el.name}` : el.name,
       division: el.discipline === "Architecture" ? "studio" : "engineering",
       tab: el.discipline === "Architecture" ? "studio" : "engineering",
@@ -1283,16 +1854,33 @@ function buildGraph(p: Project, r: ProjectRecords) {
       properties: props(
         prop("Reference", el.reference), prop("Type", el.elementType),
         prop("Discipline", el.discipline), prop("Level", el.level),
+        prop("Location", hostRoom
+          ? `${hostRoom.name} · floor ${hostRoom.floor}${el.xM != null && el.yM != null ? ` · plan x ${el.xM} m · y ${el.yM} m` : ""}`
+          : `Level ${el.level} · not linked to a space${el.xM != null && el.yM != null ? ` · plan x ${el.xM} m · y ${el.yM} m` : ""}`),
         prop("Length", el.lengthM ? `${el.lengthM} m` : null),
+        prop("Width", el.widthM ? `${el.widthM} m` : null),
+        prop("Depth", el.depthM ? `${el.depthM} m` : null),
         prop("Height", el.heightM ? `${el.heightM} m` : null),
         prop("Thickness", el.thicknessMm ? `${el.thicknessMm} mm` : null),
-        prop("Plan size", el.widthM && el.depthM ? `${el.widthM} × ${el.depthM} m` : null),
         prop("Material", el.material), prop("Specification", el.spec),
+        prop("Structural relationship", structural),
         prop("Fire rating", el.fireRating), prop("Thermal", el.thermalValue),
         prop("Acoustic", el.acousticValue),
         prop("Quantity", el.quantity != null ? `${el.quantity} ${el.unit}` : null),
         prop("Unit cost", el.unitCost != null ? `${money(el.unitCost)}/${el.unit}` : null),
         prop("Component cost", cost != null ? money(cost) : null),
+        prop(kind === "Wall" ? "Related doors/windows" : "Host wall",
+          relatedOpenings.length ? relatedOpenings.map(refOf).join(", ") : "None recorded"),
+        prop("Related services",
+          kind === "Service" ? "This component is the service"
+            : relatedServices.length ? relatedServices.map(refOf).join(", ") : "None recorded in this space"),
+        prop("Drawing/document references",
+          [...linkedDocRefs, ...linkedRevRefs].length
+            ? [...linkedDocRefs, ...linkedRevRefs].join("; ")
+            : "None linked — state the relationship in the graph and impact follows it"),
+        prop("Revision/change history", history.length
+          ? history.slice(0, 3).map((x) => `${x.status}: ${x.field} ${x.fromValue} → ${x.toValue}${x.decidedBy ? ` (${x.decidedBy})` : ""}`).join("; ")
+          : "No change proposals recorded"),
         prop("Status", el.status), prop("Source model", el.sourceModel),
         prop("Notes", el.notes),
       ) });
@@ -1540,10 +2128,27 @@ function simulateChange(
     widthM: "m", depthM: "m", width: "m", length: "m", quantity: element?.unit ?? "",
   };
   const unit = unitFor[args.field] ?? "";
+  /* Phase 4 integrity: only real model properties can be simulated, the
+   * "from" value is always the recorded current value (a client cannot
+   * invent the starting point), and dimensions/quantities must be
+   * finite and positive. */
+  const ELEMENT_FIELDS = new Set(["thicknessMm", "lengthM", "heightM", "widthM", "depthM",
+    "quantity", "material", "spec", "unitCost", "fireRating", "thermalValue", "acousticValue"]);
+  const ROOM_FIELDS = new Set(["width", "length", "wallThicknessMm", "heightM", "finish"]);
+  const allowed = element ? ELEMENT_FIELDS : ROOM_FIELDS;
+  if (!allowed.has(args.field))
+    throw new Error(`"${args.field}" is not a changeable ${element ? "component" : "space"} property. Choose one of: ${[...allowed].join(", ")}.`);
+  const NUMERIC_FIELDS = new Set(["thicknessMm", "lengthM", "heightM", "widthM", "depthM",
+    "quantity", "unitCost", "width", "length", "wallThicknessMm"]);
+  if (NUMERIC_FIELDS.has(args.field)) {
+    const n = Number(args.toValue);
+    if (!Number.isFinite(n) || n <= 0)
+      throw new Error(`The proposed ${fieldLabel[args.field] ?? args.field} must be a positive number${unit ? ` in ${unit}` : ""}.`);
+  }
   const currentRaw = element
     ? (element as unknown as Record<string, unknown>)[args.field]
     : (room as unknown as Record<string, unknown>)[args.field];
-  const fromValue = args.fromValue || (currentRaw == null ? "" : String(currentRaw));
+  const fromValue = currentRaw == null ? "" : String(currentRaw);
   const fromNum = Number(fromValue);
   const toNum = Number(args.toValue);
   const numeric = Number.isFinite(fromNum) && Number.isFinite(toNum) && fromValue !== "";
@@ -2050,8 +2655,8 @@ async function projectContext(ctx: Ctx, p: Project) {
     boq.length ? `Rate provenance: ${boq.filter((b) => b.rate > 0 && b.source.trim()).length} of ${boq.filter((b) => b.rate > 0).length} priced lines name a source; ${boq.filter((b) => b.sourceDate).length} carry a rate date${boq.some((b) => b.sourceDate) ? ` (oldest ${boq.filter((b) => b.sourceDate).map((b) => b.sourceDate!).sort()[0]})` : ""}; confidence recorded on ${boq.filter((b) => b.confidence !== "unknown").length} lines. Currency ${p.currency} throughout.` : "",
     impactEvts.length ? `Recent changes and their impact trail: ${impactEvts.slice(0, 6).map((e) => `${e.createdAt.toISOString().slice(0, 10)} [${e.origin}] ${e.title} by ${e.actor}`).join("; ")}` : "Impact trail: no changes recorded yet",
     pendingImpact.length ? `Downstream reviews still pending a named person: ${pendingImpact.slice(0, 10).map((i) => `${i.area} (${i.division}, needs ${i.suggestedOwner || i.requiredRole || "a named reviewer"})`).join("; ")}` : "Downstream reviews pending: none — every division reads the current record",
-    decisionRows.length ? `Decisions (project memory — respect approved ones, flag conflicts): ${decisionRows.slice(0, 20).map((d) => `[${d.status}${d.decidedBy ? ` by ${d.decidedBy}` : ""}] ${d.title}${d.decision ? ` — ${d.decision}` : ""}${d.rationale ? ` Why: ${d.rationale}` : ""}`).join("; ")}` : "Decisions: none recorded — reasoning behind choices is being lost",
-    riskRows.length ? `Risks: ${riskRows.slice(0, 20).map((x) => `[${x.status} ${x.likelihood}x${x.impact} ${x.category}] ${x.title}${x.owner ? ` (owner ${x.owner})` : " (NO OWNER)"}${x.mitigation ? ` — mitigation: ${x.mitigation}` : ""}`).join("; ")}` : "Risks: register empty",
+    decisionRows.length ? `Decisions (project memory — respect approved ones, flag conflicts): ${decisionRows.slice(0, 20).map((d) => `[${d.status}${d.decidedBy ? ` by ${d.decidedBy}` : ""}] ${d.title}${d.decision ? ` — ${d.decision}` : ""}${d.rationale ? ` Why: ${d.rationale}` : ""}${d.responsiblePerson ? ` Responsible: ${d.responsiblePerson}` : ""}${d.relatedDocuments ? ` Related documents (titles/numbers only): ${d.relatedDocuments}` : ""}${d.consequences ? ` Consequences: ${d.consequences}` : ""}`).join("; ")}` : "Decisions: none recorded — reasoning behind choices is being lost",
+    riskRows.length ? `Risks (score = recorded likelihood × impact, a judgement aid — not a prediction): ${riskRows.slice(0, 20).map((x) => `[${x.status} ${x.likelihood}x${x.impact} ${x.category}] ${x.title}${x.owner ? ` (owner ${x.owner})` : " (NO OWNER)"}${x.explanation ? ` — why: ${x.explanation}` : ""}${x.mitigation ? ` — recommended action: ${x.mitigation}` : ""}`).join("; ")}` : "Risks: register empty",
     submittalRows.length ? `Submittals: ${submittalRows.slice(0, 20).map((x) => `[${x.status}] ${x.title}${x.reviewer ? ` (reviewer ${x.reviewer})` : ""}`).join("; ")}` : "",
     standards.length ? `Standards library for this workspace: ${standards.slice(0, 15).map((x) => `${x.country}${x.jurisdiction ? `/${x.jurisdiction}` : ""}: ${x.title}${x.version ? ` v${x.version}` : ""} [${x.status}${x.sourceDate ? `, source dated ${x.sourceDate}` : ", no source date"}]`).join("; ")}. These are workspace-recorded references, not verified law — say what must be checked with the authority.` : "Standards library: empty — no regulation or standard has been recorded with a dated source, so regulatory answers must stay general and name what to verify",
     validation.length ? `Record validation (${validation.filter((v) => v.severity === "error").length} errors, ${validation.filter((v) => v.severity === "warning").length} warnings): ${validation.slice(0, 10).map((v) => `[${v.severity}/${v.division}] ${v.title}`).join("; ")}` : "Record validation: clean — no missing rates, clashes, overdue or unapproved items detected",
@@ -2219,6 +2824,8 @@ const invitationShape = z.object({
   status: z.enum(["draft", "sent", "accepted", "declined", "revoked"]),
   message: z.string(), sentDate: z.string().nullable(), createdAt: z.string(),
   collaboratorType: z.enum(["internal", "external"]), permissions: z.string(),
+  accessLevel: z.enum(["viewer", "contributor", "approver", "admin"]),
+  accessStatus: z.enum(["pending", "active", "revoked", "none"]),
 });
 const threadShape = z.object({
   id: z.number(), projectId: z.number(), title: z.string(), division: z.string(),
@@ -2311,6 +2918,8 @@ const invoiceShape = z.object({
   paidDate: z.string().nullable(), notes: z.string(),
   workspaceKey: z.string(), userId: z.number().nullable(), lines: z.string(),
   taxPct: z.number(), paymentMethod: z.string(), receiptNumber: z.string(),
+  docNumber: z.string(), version: z.number(), reviewStatus: z.string(),
+  auditHistory: z.string(),
   createdAt: z.string(),
 });
 const stamp = <T extends { createdAt: Date }>(r: T) => ({ ...r, createdAt: r.createdAt.toISOString() });
@@ -2521,7 +3130,7 @@ async function consumeAiCredits(ctx: Ctx, credits: number, reason: string) {
   if (identity.kind === "owner") return;
   const ent = await entitlements(ctx);
   if (ent.aiAvailable < credits)
-    throw new Error(`This needs ${credits} AI credit${credits === 1 ? "" : "s"} and your ${ent.plan.name} allowance has ${ent.aiAvailable} left this month. Normal viewing and collaboration stay free — upgrade or top up in Billing & plans to keep asking.`);
+    throw new Error(`This needs ${credits} AI credit${credits === 1 ? "" : "s"} and your ${ent.plan.name} allowance has ${ent.aiAvailable} left this month. Normal viewing and collaboration stay free — upgrade in Billing & plans to keep asking (extra credits are not yet priced).`);
   await ctx.db<typeof schema>().insert(schema.creditLedger).values({
     workspaceKey: identity.workspaceKey, kind: "ai", delta: -credits,
     reason, period: todayStr().slice(0, 7),
@@ -2536,7 +3145,7 @@ async function assertAiCredits(ctx: Ctx, credits: number) {
   if (identity.kind === "owner") return;
   const ent = await entitlements(ctx);
   if (ent.aiAvailable < credits)
-    throw new Error(`This needs ${credits} AI credit${credits === 1 ? "" : "s"} and your ${ent.plan.name} allowance has ${ent.aiAvailable} left this month. Normal viewing and collaboration stay free — upgrade or top up in Billing & plans to keep asking.`);
+    throw new Error(`This needs ${credits} AI credit${credits === 1 ? "" : "s"} and your ${ent.plan.name} allowance has ${ent.aiAvailable} left this month. Normal viewing and collaboration stay free — upgrade in Billing & plans to keep asking (extra credits are not yet priced).`);
 }
 
 /* Intelligence chat is two steps so a phone connection never has to hold
@@ -2634,13 +3243,29 @@ async function generateAgentAnswerInternal(ctx: Ctx, conversationId: number, que
     try { return (JSON.parse(m.structured || "{}") as { failed?: boolean }).failed === true; }
     catch { return false; }
   };
+  // A partial (staged) answer is not the answer: it is the short opening
+  // saved while the full answer generates (item 11). It never counts as
+  // "already answered", or a retried generate would return the opening
+  // and never produce the full answer.
+  const isPartial = (m: (typeof msgs)[number]) => {
+    try { return (JSON.parse(m.structured || "{}") as { partial?: boolean }).partial === true; }
+    catch { return false; }
+  };
   const answerFor = (rows: typeof msgs) =>
-    rows.find((m) => m.role === "assistant" && m.questionId === questionId && !isFailureNotice(m))
+    rows.find((m) => m.role === "assistant" && m.questionId === questionId && !isFailureNotice(m) && !isPartial(m))
     ?? rows.find((m) => m.role === "assistant" && m.questionId == null && m.id > questionId
-      && !isFailureNotice(m)
+      && !isFailureNotice(m) && !isPartial(m)
       && !rows.some((x) => x.role === "user" && x.id > questionId && x.id < m.id));
   const existing = answerFor(msgs);
-  if (existing) return { conversationId, messageId: existing.id, answered: true };
+  if (existing) return { conversationId, messageId: existing.id, answered: true, partial: false };
+  // A failed partial from an earlier attempt (short answer landed, full
+  // answer didn't) is cleared so this retry starts clean; a live partial
+  // is adopted below and completed in place.
+  const failedPartial = msgs.find((m) =>
+    m.role === "assistant" && m.questionId === questionId && isPartial(m) && isFailureNotice(m));
+  if (failedPartial) {
+    await db.delete(schema.aiMessages).where(eq(schema.aiMessages.id, failedPartial.id));
+  }
 
   // Orchestration: classify the discipline, route the Coordinator to the
   // specialist workflow, retrieve that agent's slice of the record first.
@@ -2724,6 +3349,84 @@ Alongside the answer, report honestly, keeping these categories separate:
 - uncertainty: one sentence on what most limits this answer.
 - limitations: one sentence on what this answer must not be used for (e.g. construction, certification, a fixed price).`;
   const system = `${profile.system} Fast, direct, answer-first. No project, plot or budget is ever required before answering, and feasibility on a specific plot or budget is never promised before those are known.`;
+  // Progressive rendering (item 11), staged saves — NOT token streaming:
+  // this runtime's inference is one non-streaming `complete()` call and
+  // its action client is plain fetch+JSON, so no token stream can reach
+  // the browser. What the user actually gets is staged: a short direct
+  // answer saved first (seconds), then the full structured answer
+  // replacing it in place, then detail appended by expandAgentAnswer.
+  // Progress frames are also emitted via ctx.emit for any future
+  // stream-capable transport; on today's HTTP transport they are a
+  // no-op, and the staged save + client poller is the delivery path.
+  // One AI credit is charged, once, only when the full answer lands —
+  // the short opening costs the user nothing extra.
+  const emitProgress = (stage: string, messageId: number | null) => {
+    try {
+      ctx.emit({ type: "agent-progress", stage, conversationId, questionId, messageId });
+    } catch { /* a transport without streaming simply ignores frames */ }
+  };
+  let partialId: number | null = null;
+  let partialStructured = "";
+  {
+    const livePartial = msgs.find((m) =>
+      m.role === "assistant" && m.questionId === questionId && isPartial(m) && !isFailureNotice(m));
+    if (livePartial) {
+      partialId = livePartial.id;
+      partialStructured = livePartial.structured;
+      emitProgress("opening-saved", partialId);
+    } else {
+      const openingStartedAt = Date.now();
+      let opening = "";
+      try {
+        const short = await ctx.inference.complete(
+          `You are the ${agent.name} in ARCHSPHERE Intelligence. Answer this question in 2-3 sentences, maximum 60 words, direct answer first, plain text. Never invent measurements, prices, codes, suppliers or approvals; never ask for country/city/plot/budget first; never mention an empty workspace. Guidance, never certification.\n\nQUESTION\n${question.body}`,
+          {
+            schema: z.object({ answer: z.string().describe("The short direct answer, 2-3 sentences, max 60 words") }),
+            system: `${profile.system} Short opening only: brisk, direct, answer-first.`,
+            timeout_secs: 15,
+          },
+        );
+        opening = moneyGuard(stripGatekeeping(short.answer ?? ""), facts).text;
+      } catch { opening = ""; }
+      console.log(JSON.stringify({
+        event: "ai_opening", agent: agent.id, discipline: classification.discipline,
+        projectId: p?.id ?? null, durationMs: Date.now() - openingStartedAt, ok: Boolean(opening),
+      }));
+      if (opening) {
+        partialStructured = JSON.stringify({
+          partial: true, streaming: "progressive",
+          discipline: classification.discipline, disciplineLabel: classification.disciplineLabel,
+          routedAgent: agent.id, requestedAgent: conv.agent,
+          classificationReason: classification.reason,
+          contextUsed: slice.usedBuckets.map((b) => BUCKET_LABELS[b]),
+          confidence: "low",
+          uncertainty: "Short opening only — the full answer with findings is still generating.",
+          expanded: false, failed: false,
+        });
+        const [saved] = await db.insert(schema.aiMessages).values({
+          conversationId, questionId, role: "assistant", body: opening,
+          structured: partialStructured,
+          reviewStatus: classification.safetyCritical ? "needs_professional" : "pending",
+        }).onConflictDoNothing().returning();
+        if (saved) {
+          partialId = saved.id;
+          emitProgress("opening-saved", partialId);
+          ctx.invalidateQueries();
+        } else {
+          // A parallel generate saved its opening (or answer) first:
+          // adopt it if it is still a live partial.
+          const fresh = await db.select().from(schema.aiMessages)
+            .where(eq(schema.aiMessages.conversationId, conversationId)).orderBy(asc(schema.aiMessages.id));
+          const adopted = fresh.find((m) => m.role === "assistant" && m.questionId === questionId && isPartial(m) && !isFailureNotice(m));
+          if (adopted) { partialId = adopted.id; partialStructured = adopted.structured; }
+          else {
+            const landed = answerFor(fresh);
+            if (landed) return { conversationId, messageId: landed.id, answered: true, partial: false };
+          }
+        }
+      }
+    }
+  }
   // Single attempt, capped at 25s so total inference stays below the
   // platform limit. The client poller/retry re-calls this idempotently.
   const startedAt = Date.now();
@@ -2764,6 +3467,28 @@ Alongside the answer, report honestly, keeping these categories separate:
     body = `${body}\n\n${CERTIFICATION_REFUSAL}`;
 
   if (!result || !body) {
+    if (partialId != null) {
+      // The short opening already landed: keep it, mark the message as
+      // a partial whose full answer failed, and say so in place — the
+      // user still has a real short answer, and retrying generate starts
+      // clean (the failed partial is cleared at the top of a retry).
+      const [partialRow] = await db.select().from(schema.aiMessages)
+        .where(eq(schema.aiMessages.id, partialId));
+      const failedStructured = JSON.stringify({
+        ...(JSON.parse(partialStructured || "{}") as Record<string, unknown>),
+        partial: true, failed: true, expanded: true,
+        uncertainty: "The AI service did not return the full answer; no credit was charged.",
+      });
+      await db.update(schema.aiMessages)
+        .set({
+          body: `${partialRow?.body ?? ""}\n\n${FAILURE_NOTICE_BODY}`,
+          structured: failedStructured,
+        })
+        .where(eq(schema.aiMessages.id, partialId));
+      emitProgress("full-failed", partialId);
+      ctx.invalidateQueries();
+      return { conversationId, messageId: partialId, answered: false, partial: true };
+    }
     // No questionId on the notice: it must not claim the question's one
     // answer slot, so retrying generate can still produce the real answer.
     const [notice] = await db.insert(schema.aiMessages).values({
@@ -2788,11 +3513,11 @@ Alongside the answer, report honestly, keeping these categories separate:
     if (!notice) {
       const landed = answerFor(await db.select().from(schema.aiMessages)
         .where(eq(schema.aiMessages.conversationId, conversationId)).orderBy(asc(schema.aiMessages.id)));
-      if (landed) return { conversationId, messageId: landed.id, answered: true };
+      if (landed) return { conversationId, messageId: landed.id, answered: true, partial: false };
       throw new Error("Couldn't save the answer.");
     }
     ctx.invalidateQueries();
-    return { conversationId, messageId: notice.id, answered: false };
+    return { conversationId, messageId: notice.id, answered: false, partial: false };
   }
 
   const needsReview = classification.safetyCritical || classification.certificationRequested;
@@ -2835,24 +3560,54 @@ Alongside the answer, report honestly, keeping these categories separate:
     ],
     expanded: false,
   };
-  const [row] = await db.insert(schema.aiMessages).values({
-    conversationId, questionId, role: "assistant", body,
-    structured: JSON.stringify(structured),
-    reviewStatus: needsReview ? "needs_professional" : "pending",
-  }).onConflictDoNothing().returning();
-  if (!row) {
-    // A parallel retry saved the answer first (unique index on question_id):
-    // return theirs and charge nothing — they already charged once.
-    const landed = answerFor(await db.select().from(schema.aiMessages)
-      .where(eq(schema.aiMessages.conversationId, conversationId)).orderBy(asc(schema.aiMessages.id)));
-    if (landed) return { conversationId, messageId: landed.id, answered: true };
-    throw new Error("Couldn't save the answer.");
+  // The full answer replaces the staged opening in place (same message
+  // id), so the chat shows one answer that grows: short answer first,
+  // then the full answer with findings. The update is conditional on the
+  // message still being the partial we saved — if a parallel generate
+  // completed it first, we return theirs and charge nothing.
+  let messageId: number;
+  if (partialId != null) {
+    const [completed] = await db.update(schema.aiMessages)
+      .set({
+        body,
+        structured: JSON.stringify({ ...structured, partial: false, streaming: "progressive" }),
+        reviewStatus: needsReview ? "needs_professional" : "pending",
+      })
+      .where(and(
+        eq(schema.aiMessages.id, partialId),
+        eq(schema.aiMessages.structured, partialStructured),
+      ))
+      .returning();
+    if (!completed) {
+      const landed = answerFor(await db.select().from(schema.aiMessages)
+        .where(eq(schema.aiMessages.conversationId, conversationId)).orderBy(asc(schema.aiMessages.id)));
+      if (landed) return { conversationId, messageId: landed.id, answered: true, partial: false };
+      throw new Error("Couldn't save the answer.");
+    }
+    messageId = completed.id;
+    emitProgress("full-saved", messageId);
+  } else {
+    const [row] = await db.insert(schema.aiMessages).values({
+      conversationId, questionId, role: "assistant", body,
+      structured: JSON.stringify(structured),
+      reviewStatus: needsReview ? "needs_professional" : "pending",
+    }).onConflictDoNothing().returning();
+    if (!row) {
+      // A parallel retry saved the answer first (unique index on question_id):
+      // return theirs and charge nothing — they already charged once.
+      const landed = answerFor(await db.select().from(schema.aiMessages)
+        .where(eq(schema.aiMessages.conversationId, conversationId)).orderBy(asc(schema.aiMessages.id)));
+      if (landed) return { conversationId, messageId: landed.id, answered: true, partial: false };
+      throw new Error("Couldn't save the answer.");
+    }
+    messageId = row.id;
+    emitProgress("full-saved", messageId);
   }
   await consumeAiCredits(ctx, 1, "Intelligence chat question").catch(() => undefined);
   await logActivity(ctx, p?.id ?? null, `Asked the ${agent.name}`, question.body.slice(0, 120),
     `${classification.disciplineLabel} · confidence ${structured.confidence}${needsReview ? " · professional review required" : ""}`);
   ctx.invalidateQueries();
-  return { conversationId, messageId: row.id, answered: true };
+  return { conversationId, messageId, answered: true, partial: false };
 }
 
 /**
@@ -2874,6 +3629,11 @@ async function expandAgentAnswerInternal(ctx: Ctx, conversationId: number, messa
   if (!msg) throw new Error("That answer no longer exists.");
   let structured: Record<string, unknown> = {};
   try { structured = JSON.parse(msg.structured || "{}") as Record<string, unknown>; } catch { structured = {}; }
+  // A staged partial opening has no full answer to expand yet — the
+  // full answer replaces it in place first, and only then can detail
+  // be appended. Expanding the opening would be wiped by that replace.
+  if (structured.partial === true)
+    return { conversationId, messageId, expanded: false, note: "The full answer hasn't landed yet — the short answer above is still being completed. Detail follows once it does." };
   if (structured.expanded === true) return { conversationId, messageId, expanded: true, note: "" };
   const question = [...msgs].reverse().find((m) => m.role === "user" && m.id < messageId);
   const classification = classifyRequest(question?.body ?? "", conv.agent);
@@ -2926,12 +3686,140 @@ Add ONLY a detail section, 110-160 words, plain text, starting with the line "Mo
   return { conversationId, messageId, expanded: true, note: "" };
 }
 
+/**
+ * Seat accounting (Phase 6 hard block). Paid seats come from the active
+ * company subscription; internal invited/active members reserve seats.
+ * The founder is exempt. External collaborators are project-scoped and
+ * never consume a paid seat.
+ */
+
+/* ------------------------------------------------------------------ */
+/* Phase 7 grant sync: invitations and external organisation members  */
+/* are the two doors into a shared project. Both write project_access */
+/* rows; revoking/removing closes the door again. Internal members    */
+/* need no grant row — their active membership is resolved live, and  */
+/* the seat block already gated their addition.                       */
+/* ------------------------------------------------------------------ */
+
+function newInviteCode(): string {
+  const raw = randomHex(6).toUpperCase();
+  return `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+}
+
+async function upsertGrant(ctx: Ctx, fields: {
+  projectId: number;
+  invitationId: number | null;
+  orgMemberId: number | null;
+  email: string;
+  name: string;
+  collaboratorType: "internal" | "external";
+  accessLevel: AccessLevel;
+  professionalRole: string;
+  permissions: string;
+  /** Reuse one code across an internal member's project grants. */
+  sharedCode?: { code: string; hash: string; expiresAt: string };
+  /** Internal member who already claimed once: new grants open directly. */
+  activateUserId?: number | null;
+}): Promise<{ id: number; inviteCode: string | null } | null> {
+  const db = ctx.db<typeof schema>();
+  const email = fields.email.trim().toLowerCase();
+  if (!email) return null;
+  const grants = await db.select().from(schema.projectAccess)
+    .where(eq(schema.projectAccess.projectId, fields.projectId));
+  const existing = grants.find((g) =>
+    (fields.invitationId != null && g.invitationId === fields.invitationId) ||
+    (fields.orgMemberId != null && g.orgMemberId === fields.orgMemberId));
+  const alreadyClaimed = Boolean(existing && existing.status === "active" &&
+    existing.userId != null && existing.email.trim().toLowerCase() === email);
+  const activateUserId = fields.activateUserId ?? (alreadyClaimed ? existing!.userId : null);
+  let inviteCode: string | null = null;
+  let tokenHash = "";
+  let tokenExpiresAt: string | null = null;
+  if (!activateUserId) {
+    if (fields.sharedCode) {
+      inviteCode = fields.sharedCode.code;
+      tokenHash = fields.sharedCode.hash;
+      tokenExpiresAt = fields.sharedCode.expiresAt;
+    } else {
+      inviteCode = newInviteCode();
+      tokenHash = await hashToken(inviteCode.replace(/-/g, ""));
+      tokenExpiresAt = new Date(Date.now() + 14 * 86_400_000).toISOString();
+    }
+  }
+  const values = {
+    projectId: fields.projectId,
+    invitationId: fields.invitationId,
+    orgMemberId: fields.orgMemberId,
+    email, userId: activateUserId,
+    name: fields.name, collaboratorType: fields.collaboratorType,
+    accessLevel: fields.accessLevel,
+    matrixRole: matrixRoleFor(fields.accessLevel, fields.professionalRole),
+    professionalRole: fields.professionalRole,
+    permissions: fields.permissions,
+    status: activateUserId ? "active" as const : "pending" as const,
+    tokenHash, tokenExpiresAt,
+    invitedBy: actorName(ctx),
+    acceptedAt: activateUserId ? (existing?.acceptedAt ?? todayStr()) : null,
+    updatedAt: new Date(),
+  };
+  if (existing) {
+    await db.update(schema.projectAccess).set(values)
+      .where(eq(schema.projectAccess.id, existing.id));
+    return { id: existing.id, inviteCode };
+  }
+  const [row] = await db.insert(schema.projectAccess).values(values).returning();
+  return row ? { id: row.id, inviteCode } : null;
+}
+
+async function revokeGrant(
+  ctx: Ctx, match: { invitationId?: number; orgMemberId?: number },
+) {
+  const db = ctx.db<typeof schema>();
+  const grants = await db.select().from(schema.projectAccess);
+  for (const g of grants) {
+    if (g.status === "revoked") continue;
+    if ((match.invitationId != null && g.invitationId === match.invitationId) ||
+        (match.orgMemberId != null && g.orgMemberId === match.orgMemberId)) {
+      await db.update(schema.projectAccess)
+        .set({ status: "revoked", updatedAt: new Date() })
+        .where(eq(schema.projectAccess.id, g.id));
+    }
+  }
+}
+
+async function seatUsage(ctx: Ctx, workspaceKey: string): Promise<{
+  internalMembers: number; paidSeats: number;
+}> {
+  const db = ctx.db<typeof schema>();
+  const [members, subs] = await Promise.all([
+    db.select().from(schema.organisationMembers)
+      .where(eq(schema.organisationMembers.workspaceKey, workspaceKey)),
+    db.select().from(schema.subscriptions)
+      .where(eq(schema.subscriptions.workspaceKey, workspaceKey)),
+  ]);
+  const internalMembers = members.filter(
+    (m) => m.memberType === "internal" && m.status !== "removed").length;
+  const company = subs.find((x) => x.category === "company" && x.status === "active");
+  return { internalMembers, paidSeats: company?.seats ?? 0 };
+}
+
 async function billingEvent(
   ctx: Ctx, workspaceKey: string, kind: string, detail: string, amount: number | null,
 ) {
   await ctx.db<typeof schema>().insert(schema.billingEvents).values({
     workspaceKey, actor: actorName(ctx), kind, detail, amount, currency: LAUNCH_CURRENCY,
   }).catch(() => undefined);
+}
+
+/** Append one event to an invoice's controlled-document audit history.
+ * History is append-only: corrections add a version and an event, they
+ * never rewrite what was issued. */
+function invoiceAuditAppend(existing: string, event: string, actor: string, detail = ""): string {
+  let rows: { event: string; actor: string; date: string; detail: string }[] = [];
+  try { rows = JSON.parse(existing) as typeof rows; } catch { rows = []; }
+  if (!Array.isArray(rows)) rows = [];
+  rows.push({ event, actor, date: todayStr(), detail });
+  return JSON.stringify(rows.slice(-100));
 }
 
 async function issueInvoice(ctx: Ctx, args: {
@@ -2946,6 +3834,9 @@ async function issueInvoice(ctx: Ctx, args: {
     subscriptionId: args.subscriptionId, workspaceKey: args.workspaceKey, userId: args.userId,
     number, organisation: args.organisation, amount: args.amount, currency: LAUNCH_CURRENCY,
     issuedDate: todayStr(), dueDate: addMonths(todayStr(), 1), status: "sent",
+    docNumber: number, version: 1, reviewStatus: "issued",
+    auditHistory: invoiceAuditAppend("[]", "issued", actorName(ctx),
+      `${args.organisation} · ${LAUNCH_CURRENCY} ${args.amount.toLocaleString()}`),
     lines: JSON.stringify(args.lines), notes: args.notes,
   }).returning();
   if (!row) throw new Error("Couldn't issue the invoice.");
@@ -2966,7 +3857,10 @@ async function activatePaidInvoice(
   if (inv.status === "paid") return `Invoice ${inv.number} was already paid. Receipt ${inv.receiptNumber}.`;
   const receipt = `RCT-${new Date().getUTCFullYear()}-${String(inv.id).padStart(4, "0")}`;
   await db.update(schema.invoices)
-    .set({ status: "paid", paidDate: todayStr(), paymentMethod, receiptNumber: receipt })
+    .set({ status: "paid", paidDate: todayStr(), paymentMethod, receiptNumber: receipt,
+      docNumber: inv.docNumber || inv.number, reviewStatus: "paid",
+      auditHistory: invoiceAuditAppend(inv.auditHistory, "paid", actorName(ctx),
+        `${paymentMethod} · receipt ${receipt}`) })
     .where(eq(schema.invoices.id, inv.id));
   let message = `Invoice ${inv.number} marked paid. Receipt ${receipt}.`;
   if (inv.subscriptionId) {
@@ -3195,6 +4089,78 @@ async function paymentReadiness(ctx: Ctx) {
   };
 }
 
+/**
+ * Live supplier-feed status, computed from registered feeds and their runs
+ * (item 6). A feed counts as connected only after a run has succeeded;
+ * a registered feed that never ran, or whose last run failed, is not
+ * connected — and with no feeds at all the ledger stays honestly empty.
+ */
+async function supplierFeedStatus(ctx: Ctx) {
+  const db = ctx.db<typeof schema>();
+  const [feeds, runs] = await Promise.all([
+    db.select().from(schema.supplierFeeds).orderBy(asc(schema.supplierFeeds.id)),
+    db.select().from(schema.supplierFeedRuns).orderBy(desc(schema.supplierFeedRuns.id)),
+  ]);
+  const lastSuccess = runs.find((r) => r.status === "success" || r.status === "partial");
+  const connectedFeeds = feeds.filter((f) =>
+    f.enabled && f.status === "active"
+    && runs.some((r) => r.feedId === f.id && (r.status === "success" || r.status === "partial")));
+  const connected = connectedFeeds.length > 0;
+  const note = !feeds.length
+    ? "No live supplier or market-data feed is connected yet. Every price here was recorded from a named source — a quotation, verified submission, survey or permitted publication — and the ledger stays empty until sourced records are added."
+    : connected
+      ? `Live feed connected: ${connectedFeeds.map((f) => f.name).join(", ")}. Last successful run ${lastSuccess?.finishedAt ? lastSuccess.finishedAt.toISOString().slice(0, 10) : "—"} (${lastSuccess?.rowsAccepted ?? 0} prices accepted into the verification queue). Feed prices enter the ledger only after a named verifier approves them.`
+      : `${feeds.length} feed${feeds.length === 1 ? "" : "s"} registered but none has completed a successful run yet — the last run ${runs[0]?.status ?? "never ran"}${runs[0]?.error ? `: ${runs[0].error}` : ""}. No feed prices are in the ledger.`;
+  return {
+    connected,
+    note,
+    feeds: feeds.map((f) => {
+      const lastRun = runs.find((r) => r.feedId === f.id);
+      return {
+        id: f.id, name: f.name, supplierName: f.supplierName,
+        endpointUrl: f.endpointUrl, format: f.format, enabled: f.enabled,
+        status: f.status, lastRunAt: f.lastRunAt ? f.lastRunAt.toISOString() : "",
+        lastError: f.lastError,
+        mapping: mappingFromFeed(f),
+        lastRun: lastRun ? {
+          id: lastRun.id, status: lastRun.status,
+          rowsFetched: lastRun.rowsFetched, rowsAccepted: lastRun.rowsAccepted,
+          rowsRejected: lastRun.rowsRejected, error: lastRun.error,
+          finishedAt: lastRun.finishedAt ? lastRun.finishedAt.toISOString() : "",
+        } : null,
+      };
+    }),
+    runs: runs.slice(0, 20).map((r) => ({
+      id: r.id, feedId: r.feedId, status: r.status,
+      rowsFetched: r.rowsFetched, rowsAccepted: r.rowsAccepted, rowsRejected: r.rowsRejected,
+      error: r.error, startedAt: r.startedAt.toISOString(),
+      finishedAt: r.finishedAt ? r.finishedAt.toISOString() : "",
+    })),
+  };
+}
+
+/** Latest fresh exchange rates per currency, or null where none is fresh. */
+async function freshRates(ctx: Ctx) {
+  const db = ctx.db<typeof schema>();
+  const rows = await db.select().from(schema.exchangeRates)
+    .where(eq(schema.exchangeRates.baseCurrency, RATE_BASE))
+    .orderBy(desc(schema.exchangeRates.fetchedAt));
+  const byCurrency = new Map<string, typeof rows[number]>();
+  for (const row of rows) if (!byCurrency.has(row.currency)) byCurrency.set(row.currency, row);
+  const now = new Date();
+  const fresh = new Map<string, typeof rows[number]>();
+  for (const [currency, row] of byCurrency)
+    if (isRateFresh(row.fetchedAt, now)) fresh.set(currency, row);
+  const latest = [...byCurrency.values()].sort((a, b) => b.fetchedAt.getTime() - a.fetchedAt.getTime())[0];
+  return {
+    fresh,
+    source: latest?.source ?? "",
+    sourceDate: latest?.sourceDate ?? "",
+    fetchedAt: latest?.fetchedAt ? latest.fetchedAt.toISOString() : "",
+    anyFresh: fresh.size > 0,
+  };
+}
+
 const paymentStatusShape = z.object({
   providers: z.array(providerShape.extend({
     keySaved: z.boolean(), attempts: z.number(), verifiedAttempts: z.number(),
@@ -3215,11 +4181,11 @@ const INTEGRATION_CATALOGUE: {
   key: string; name: string; status: string; supportedToday: string; proposed: string;
 }[] = [
   { key: "ifc", name: "IFC4 exchange (Revit / Archicad / ALLPLAN via IFC)", status: "partially_working",
-    supportedToday: "Register-level IFC4 (STEP) export from Engineering: spatial structure, spaces and the element register with discipline/material/status properties. Federated discipline models are referenced by version.",
-    proposed: "Solid geometry in the export, IFC import into real elements, and round-trip fidelity measured on pilot models. No native Revit/Archicad API connection exists." },
+    supportedToday: "IFC4 (STEP) export from Engineering with real swept-solid geometry for drawn walls and placed elements (extruded profiles with local placement), plus the spatial structure, spaces and element register with discipline/material/status properties. Doors and windows that pass through a wall are exported as IfcOpeningElements voiding that wall. IFC import reads a stated subset (walls, slabs, columns, beams with extruded solids) into real elements and reports what was skipped. Not validated in a third-party BIM tool yet.",
+    proposed: "Round-trip fidelity measured on pilot models in Revit/Archicad, and full swept-solid/B-rep coverage. No native Revit/Archicad API connection exists." },
   { key: "bcf", name: "BCF coordination topics", status: "partially_working",
-    supportedToday: "BCF-style XML export of coordination topics (viewpoint, markup, components, comments) and BCF-style topic import preserving title, discipline, severity, status and assignee, with open-topic dedupe.",
-    proposed: "Packaged BCF 3.0 with snapshots/viewpoints read and written. Packaged files are not read yet." },
+    supportedToday: "Packaged BCF 3.0 export (.bcf zip: bcf.version, markup.bcf, viewpoint.bcfv per topic) and import of packaged .bcf files and BCF-style XML, preserving title, discipline, severity, status and assignee, with open-topic dedupe. No viewpoint snapshots yet.",
+    proposed: "Viewpoint snapshots and full BCF 3.0 viewpoint/camera round-trip." },
   { key: "revit", name: "Autodesk Revit & AutoCAD (native)", status: "not_connected",
     supportedToday: "Exchange only: IFC4 register export, DXF plan export, documents and revisions held on the project record.",
     proposed: "Native API/cloud collaboration, subject to Autodesk APIs and commercial terms." },
@@ -3232,24 +4198,24 @@ const INTEGRATION_CATALOGUE: {
   { key: "trimble-connect", name: "Trimble Connect", status: "not_connected",
     supportedToday: "Coordination topics, federated model references and field records run standalone; BCF-style topics travel by file.",
     proposed: "Trimble Connect / Tekla coordination and field layout sync, after the IFC4 milestone." },
-  { key: "gis", name: "Esri GIS & geospatial layers", status: "not_connected",
-    supportedToday: "Site draws recorded facts (boundary, setbacks, parcels, constraints) and real Open-Meteo weather/climate for project coordinates. It is not live GIS.",
+  { key: "gis", name: "Live GIS (OpenStreetMap / Nominatim / Overpass)", status: "partially_working",
+    supportedToday: "Live GIS from open sources: OpenStreetMap raster tiles on the Site map, Nominatim reverse-geocoding of the project coordinates into a real place name, Overpass nearby features (roads, buildings, water, rail, amenities, shops) within 500 m with real distance and bearing, administrative boundaries containing the site (Overpass is_in, with the most local boundary polygon when returned), real terrain from Open-Meteo elevation (site elevation, range, gradient, aspect), current wind/rain/humidity from Open-Meteo, and sunrise/sunset/solar-noon from the coordinates — all cached per project with source and fetch date. A project can register a public GeoJSON layer from a real provider (e.g. a planning authority's open-data feed); the URL is fetched and validated before it is stored. Zoning, cadastral boundaries and floodplain maps are NOT available and are labelled with the exact authoritative source each would need, per country. Esri/ArcGIS is not connected.",
     proposed: "Esri/ArcGIS and national layers: boundaries, terrain, flood, planning. Coverage and pricing vary by country and must be checked per market." },
   { key: "weather", name: "Open-Meteo weather & climate", status: "working",
     supportedToday: "Live current/forecast weather and 2015–2024 typical climate for the project coordinates, with source and fetch date, cached per project.",
     proposed: "Design weather values and extremes from authoritative local sources where available; forecast data is never presented as a design value." },
-  { key: "rendering", name: "Chaos / Twinmotion / Unreal visualisation", status: "roadmap",
-    supportedToday: "Shaded massing in material palettes and concept visuals labelled as concept. No photoreal rendering.",
-    proposed: "Photoreal rendering and walkthroughs through Chaos/Twinmotion/Unreal once the model carries materials worth rendering." },
-  { key: "saf", name: "Structural analysis (SAF / IFC)", status: "roadmap",
-    supportedToday: "Preliminary calculation sheets with method shown and a named checker required — never certified. Checks, approvals and coordination topics are recorded.",
+  { key: "rendering", name: "Shaded rendering (in-app) + OBJ export for path tracing", status: "partially_working",
+    supportedToday: "WebGL shaded rendering of the real model (rooms, walls, placed elements) with material colours and roughness, a sun placed from the project's real solar position with altitude-based colour, hemisphere sky/ground fill light, geometric ground shadows and high-resolution PNG export up to 4096 px. OBJ+MTL export carries vertex normals and specular values for Blender. True path-traced photoreal rendering is NOT in the app: the model exports as OBJ for an external engine (e.g. Blender Cycles), which is the honest integration point.",
+    proposed: "Photoreal rendering and walkthroughs through Chaos/Twinmotion/Unreal, or a cloud render service, once a provider and licence are chosen." },
+  { key: "saf", name: "Structural analysis (in-app frame solver + SAF/IFC exchange)", status: "partially_working",
+    supportedToday: "Preliminary 2D linear-elastic frame analysis in-app (direct stiffness method): reactions, member forces, shear/moment diagrams and deflections, deflection checks against L/250 and L/360 guidance limits, named load cases with combinations (e.g. ULS 1.35×Dead + 1.5×Live) and a worst-case envelope per member, stored with method and inputs, verified against closed-form solutions in the acceptance tests. Every result is labelled preliminary — never certified. SAF/IFC exchange with SCIA/Tekla/Bentley is not built.",
     proposed: "SAF/IFC exchange with SCIA/Tekla/Bentley analysis. Analysis carries professional liability, so ARCHSPHERE exchanges and keeps the record." },
   { key: "payments", name: "Paystack / Flutterwave payments", status: "not_connected",
     supportedToday: "Checkout code is integrated with publishable keys only and server-to-server verification; invoice-first billing works today. Status below is live from the provider config.",
     proposed: "Connect a real publishable key, pass a verified test checkout, then enable live checkout. No provider is connected until then." },
   { key: "supplier-feed", name: "Live supplier / market-data feed", status: "not_connected",
-    supportedToday: "Manual supplier submissions with a named-verifier workflow, verified quotations and sourced price records. History and staleness are shown.",
-    proposed: "Direct supplier/manufacturer feeds or an approved market-data provider, per market, with source and verification on every price." },
+    supportedToday: "Feed ingestion framework: register a supplier's public JSON/CSV price list, run it, and accepted rows enter the manual verification queue with the feed as their source — a named verifier still approves each price before it reaches the ledger. No feed is connected until one is registered and a run succeeds.",
+    proposed: "Authenticated supplier/manufacturer feeds (needs a secrets decision — no API key is stored today) or an approved market-data provider, per market, with source and verification on every price." },
 ];
 
 const supplierSubmissionShape = z.object({
@@ -3257,7 +4223,9 @@ const supplierSubmissionShape = z.object({
   material: z.string(), productName: z.string(), brand: z.string(), specification: z.string(),
   unit: z.string(), price: z.number(), currency: z.string(), country: z.string(),
   countryCode: z.string(), region: z.string(), city: z.string(), availability: z.string(),
-  delivery: z.string(), source: z.string(), sourceDate: z.string(), notes: z.string(),
+  delivery: z.string(), supplierLocation: z.string(),
+  deliveryCharge: z.number().nullable(),
+  source: z.string(), sourceDate: z.string(), notes: z.string(),
   status: z.string(), verifierName: z.string(), verificationNotes: z.string(),
   decidedAt: z.string(), materialPriceId: z.number().nullable(), productId: z.number().nullable(),
   ownWorkspace: z.boolean(), createdAt: z.string(),
@@ -3266,7 +4234,7 @@ const supplierSubmissionShape = z.object({
 function shapeSubmission(
   s: typeof schema.supplierSubmissions.$inferSelect, workspaceKey: string,
 ) {
-  const { workspaceKey: wk, updatedAt: _u, ...rest } = s;
+  const { workspaceKey: wk, updatedAt: _u, submittedByAccount: _a, ...rest } = s;
   return {
     ...rest,
     decidedAt: s.decidedAt ? s.decidedAt.toISOString() : "",
@@ -3275,6 +4243,193 @@ function shapeSubmission(
   };
 }
 
+
+/** Shared response shapes for the items 1–5 records carried by getProject. */
+const wallShape = z.object({
+  id: z.number(), level: z.number(), name: z.string(),
+  x1M: z.number(), y1M: z.number(), x2M: z.number(), y2M: z.number(),
+  thicknessMm: z.number(), heightM: z.number(), material: z.string(),
+  role: z.enum(["load_bearing", "non_load_bearing", "partition", "retaining"]),
+  layer: z.string(), status: z.enum(["modelled", "coordinated", "issued", "built"]), notes: z.string(),
+});
+const gisSnapshotShape = z.object({
+  id: z.number(), latitude: z.number(), longitude: z.number(),
+  place: z.object({
+    displayName: z.string(), address: z.record(z.string(), z.string()),
+    placeType: z.string(), importance: z.number().nullable(),
+  }).nullable(),
+  nearby: z.array(z.object({
+    kind: z.string(), name: z.string(), detail: z.string(), distanceM: z.number(),
+    bearingDeg: z.number().optional(), direction: z.string().optional(),
+    lat: z.number(), lon: z.number(),
+  })),
+  unavailable: z.array(z.object({ layer: z.string(), neededSource: z.string(), note: z.string() })),
+  extra: z.object({
+    terrain: z.object({
+      elevationM: z.number().nullable(), minM: z.number().nullable(), maxM: z.number().nullable(),
+      gradientPct: z.number().nullable(), aspect: z.string().nullable(), source: z.string(),
+    }).nullable(),
+    boundaries: z.array(z.object({
+      name: z.string(), adminLevel: z.number().nullable(), type: z.string(),
+      areaM2: z.number().nullable(), perimeterM: z.number().nullable(),
+    })),
+    weatherNow: z.object({
+      temperatureC: z.number().nullable(), windKmh: z.number().nullable(),
+      windDirectionDeg: z.number().nullable(), windCompass: z.string().nullable(),
+      precipitationMm: z.number().nullable(), humidityPct: z.number().nullable(), source: z.string(),
+    }).nullable(),
+    sun: z.object({
+      sunrise: z.string().nullable(), sunset: z.string().nullable(), solarNoon: z.string().nullable(),
+      maxAltitudeDeg: z.number().nullable(), dayLengthMin: z.number().nullable(), timezone: z.string(),
+    }).nullable(),
+  }).nullable(),
+  status: z.enum(["ok", "partial", "failed"]), error: z.string(), fetchedAt: z.string(),
+});
+const clashFindingShape = z.object({
+  kind: z.enum(["clash", "opening"]), title: z.string(), description: z.string(),
+  severity: z.enum(["low", "medium", "high"]), sourceKey: z.string(), viewpoint: z.string(),
+  roomIds: z.array(z.number()), overlapM2: z.number(), overlapM3: z.number(),
+  aRef: z.string(), bRef: z.string(),
+});
+const clashRunShape = z.object({
+  id: z.number(), findings: z.array(clashFindingShape),
+  solidsChecked: z.number(), clashesFound: z.number(), openingsFound: z.number(),
+  coverageNote: z.string(), runAt: z.string(),
+});
+const structuralRunShape = z.object({
+  id: z.number(), calcSheetId: z.number().nullable(), title: z.string(),
+  template: z.string(), method: z.string(),
+  inputs: z.string(), results: z.string(), status: z.string(),
+  checkedBy: z.string(), createdAt: z.string(),
+});
+
+function shapeGisSnapshot(
+  row: typeof schema.gisSnapshots.$inferSelect,
+  unavailable: { layer: string; neededSource: string; note: string }[],
+) {
+  const placeRaw = safeJson<Record<string, unknown> | null>(row.placeJson, null);
+  const place = placeRaw && typeof placeRaw.displayName === "string"
+    ? {
+        displayName: placeRaw.displayName,
+        address: (placeRaw.address ?? {}) as Record<string, string>,
+        placeType: typeof placeRaw.placeType === "string" ? placeRaw.placeType : "",
+        importance: typeof placeRaw.importance === "number" ? placeRaw.importance : null,
+      }
+    : null;
+  const extraRaw = safeJson<GisExtra | null>(
+    (row as { extraJson?: string }).extraJson ?? "{}", null,
+  );
+  const extra: GisExtra | null = extraRaw && typeof extraRaw === "object" ? {
+    terrain: extraRaw.terrain ?? null,
+    boundaries: Array.isArray(extraRaw.boundaries) ? extraRaw.boundaries : [],
+    weatherNow: extraRaw.weatherNow ?? null,
+    sun: extraRaw.sun ?? null,
+  } : null;
+  return {
+    id: row.id, latitude: row.latitude, longitude: row.longitude,
+    place,
+    nearby: safeJson(row.nearbyJson, []),
+    unavailable: safeJson(row.unavailableJson, unavailable),
+    extra,
+    status: row.status, error: row.error, fetchedAt: row.fetchedAt.toISOString(),
+  };
+}
+
+function shapeClashRun(row: typeof schema.clashRuns.$inferSelect) {
+  return {
+    id: row.id, findings: safeJson(row.findingsJson, []),
+    solidsChecked: row.solidsChecked, clashesFound: row.clashesFound,
+    openingsFound: row.openingsFound, coverageNote: row.coverageNote,
+    runAt: row.runAt.toISOString(),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Partner Hub (Connect, migration 0035).                              */
+/*                                                                     */
+/* A company becomes a partner only by applying from its own signed-in */
+/* account and being approved by the founder. Only approved partners   */
+/* are listed (Connect directory + Market), carry the Verified Partner */
+/* badge, post/answer collaborations, or invite and be invited         */
+/* through the hub. Partnership itself grants NO project access and    */
+/* moves NO money: joint work starts with a project owner's ordinary   */
+/* invitation (single-use claim code, project-scoped access level),    */
+/* and payments stay in Billing, invoice-first until a provider is     */
+/* connected. Nobody is seeded — the hub starts empty.                 */
+/* ------------------------------------------------------------------ */
+
+type PartnerRow = typeof schema.partners.$inferSelect;
+type PartnerType = PartnerRow["partnerType"];
+
+const PARTNER_TYPE_LABELS: Record<PartnerType, string> = {
+  technology: "Technology partner",
+  practice: "Practice / firm partner",
+  supplier: "Supplier / manufacturer partner",
+  academic: "Academic partner",
+};
+
+const partnerShape = z.object({
+  id: z.number(),
+  companyName: z.string(),
+  partnerType: z.enum(["technology", "practice", "supplier", "academic"]),
+  contactName: z.string(), contactEmail: z.string(),
+  country: z.string(), countryCode: z.string(), city: z.string(),
+  website: z.string(), offer: z.string(), lookingFor: z.string(),
+  projectTypes: z.string(), listCatalogueInMarket: z.boolean(),
+  status: z.enum(["pending", "approved", "declined", "suspended", "withdrawn"]),
+  decidedBy: z.string(), decidedAt: z.string().nullable(),
+  decisionReason: z.string(),
+  appliedAt: z.string(), updatedAt: z.string(),
+  /** True when this is the caller's own application/profile. */
+  mine: z.boolean(),
+  /** Founder queue only: another application uses the same company name. */
+  duplicateName: z.boolean(),
+  /** Catalogue lines listed in Market (approved + opted in only). */
+  catalogue: z.array(z.object({
+    id: z.number(), name: z.string(), category: z.string(), unit: z.string(),
+    price: z.number(), currency: z.string(), source: z.string(),
+    sourceDate: z.string().nullable(),
+  })),
+});
+
+function shapePartner(row: PartnerRow, mine: boolean, duplicateName = false,
+  catalogue: z.infer<typeof partnerShape>["catalogue"] = []) {
+  return {
+    id: row.id, companyName: row.companyName, partnerType: row.partnerType,
+    contactName: row.contactName, contactEmail: row.contactEmail,
+    country: row.country, countryCode: row.countryCode, city: row.city,
+    website: row.website, offer: row.offer, lookingFor: row.lookingFor,
+    projectTypes: row.projectTypes,
+    listCatalogueInMarket: row.listCatalogueInMarket,
+    status: row.status, decidedBy: row.decidedBy, decidedAt: row.decidedAt,
+    decisionReason: row.decisionReason,
+    appliedAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
+    mine, duplicateName, catalogue,
+  };
+}
+
+/** The caller's own partner record (latest application), or null.
+ * The founder has none: the founder approves partnerships. */
+async function myPartner(ctx: Ctx): Promise<PartnerRow | null> {
+  const identity = requireWorkspace(ctx);
+  if (identity.kind !== "user") return null;
+  const rows = await ctx.db<typeof schema>().select().from(schema.partners)
+    .where(eq(schema.partners.workspaceKey, identity.workspaceKey))
+    .orderBy(desc(schema.partners.id));
+  return rows[0] ?? null;
+}
+
+/** Gate for partner-to-partner work: an approved partner, in good
+ * standing, acting for their own company. Pending, declined,
+ * suspended and withdrawn applicants cannot post, answer or invite. */
+async function requireApprovedPartner(ctx: Ctx): Promise<PartnerRow> {
+  const mine = await myPartner(ctx);
+  if (!mine || mine.status !== "approved")
+    throw new Error(mine
+      ? `Your partnership is ${mine.status}. Only approved partners in good standing can do this — the founder decides every application in Connect.`
+      : "Only approved partners can do this. Apply to partner in Connect first; the founder approves every partnership before it goes live.");
+  return mine;
+}
 
 const RawActions = {
   getDashboard: defineAction({
@@ -3285,6 +4440,8 @@ const RawActions = {
       today: z.string(),
       projects: z.array(
         projectShape.extend({
+          shared: z.boolean(),
+          accessLevel: z.enum(["owner", "viewer", "contributor", "approver", "admin"]),
           doneStages: z.number(),
           currentStage: z.number(),
           openTasks: z.number(),
@@ -3296,6 +4453,14 @@ const RawActions = {
           delivered: z.number(),
           noteCount: z.number(),
           roomCount: z.number(),
+          /** Lightweight model geometry so the project browser can show
+           * each project's own large 3D preview, built from its real
+           * recorded spaces (capped; the full model lives in Studio). */
+          modelRooms: z.array(z.object({
+            id: z.number(), name: z.string(), kind: z.string(),
+            x: z.number(), y: z.number(), width: z.number(), length: z.number(),
+            floor: z.number(), finish: z.string(),
+          })),
           gfa: z.number(),
           documentCount: z.number(),
           assetCount: z.number(),
@@ -3304,6 +4469,7 @@ const RawActions = {
           validationErrors: z.number(),
           validationWarnings: z.number(),
           scheduleProgress: z.number().nullable(),
+          lastActivityAt: z.string(),
           nextDeadline: z.object({ title: z.string(), date: z.string() }).nullable(),
           health: z.object({
             score: z.number(),
@@ -3323,8 +4489,16 @@ const RawActions = {
           date: z.string(),
           days: z.number(),
           severity: z.enum(["overdue", "soon", "upcoming"]),
+          owner: z.string(), mine: z.boolean(),
         }),
       ),
+      viewerName: z.string(),
+      openItems: z.array(z.object({
+        key: z.string(), projectId: z.number(), projectName: z.string(),
+        division: z.string(), kind: z.string(), title: z.string(),
+        date: z.string().nullable(), days: z.number().nullable(),
+        owner: z.string(), mine: z.boolean(),
+      })),
       divisionStats: z.array(
         z.object({ division: z.string(), open: z.number(), done: z.number(), overdue: z.number() }),
       ),
@@ -3351,44 +4525,58 @@ const RawActions = {
       }),
     }),
     async handler(ctx) {
-      requireWorkspace(ctx);
+      const identity = requireWorkspace(ctx);
       const db = ctx.db<typeof schema>();
       const all = await loadAll(ctx);
-      const [allDirectory, allProducts, maintenance, rfqRows, quoteRows, valRows, invRows, impactRows,
-        eventRows, riskRows, decisionRows, submittalRows, approvalRows, standardRows, teamRows, elementRows] = await Promise.all([
-        db.select().from(schema.directoryEntries),
-        db.select().from(schema.products),
-        db.select().from(schema.maintenanceLogs),
-        db.select().from(schema.quoteRequests),
-        db.select().from(schema.quotes),
-        db.select().from(schema.valuations),
-        db.select().from(schema.invitations),
-        db.select().from(schema.impactItems),
-        db.select().from(schema.impactEvents).orderBy(desc(schema.impactEvents.id)),
-        db.select().from(schema.risks),
-        db.select().from(schema.decisions),
-        db.select().from(schema.submittals),
-        db.select().from(schema.approvals),
-        db.select().from(schema.standards),
-        db.select().from(schema.teamMembers),
-        db.select().from(schema.modelElements),
+      // Workspace/project filtering happens in SQL, not by loading every
+      // tenant's rows and filtering in memory (Phase 1 reliability/perf
+      // fix). `inArray` with no projects yields `false`, so an empty
+      // workspace loads nothing here. Behaviour is identical: project
+      // ids are globally unique, so filtering by this workspace's
+      // project ids returns exactly the rows the in-memory filters did.
+      const wk = workspaceKeyOf(ctx);
+      const projectIds = all.projects.map((p) => p.id);
+      const [directory, products, maintenance, rfqRows, quoteRows, valRows, invRows, impactRows,
+        eventRows, riskRows, decisionRows, submittalRows, approvalRows, standardRows, teamRows, elementRows, billingInvoices] = await Promise.all([
+        db.select().from(schema.directoryEntries).where(eq(schema.directoryEntries.workspaceKey, wk)),
+        db.select().from(schema.products).where(eq(schema.products.workspaceKey, wk)),
+        db.select().from(schema.maintenanceLogs).where(inArray(schema.maintenanceLogs.projectId, projectIds)),
+        db.select().from(schema.quoteRequests).where(inArray(schema.quoteRequests.projectId, projectIds)),
+        db.select().from(schema.quotes).where(inArray(schema.quotes.projectId, projectIds)),
+        db.select().from(schema.valuations).where(inArray(schema.valuations.projectId, projectIds)),
+        db.select().from(schema.invitations).where(inArray(schema.invitations.projectId, projectIds)),
+        db.select().from(schema.impactItems).where(inArray(schema.impactItems.projectId, projectIds)),
+        db.select().from(schema.impactEvents).where(inArray(schema.impactEvents.projectId, projectIds)).orderBy(desc(schema.impactEvents.id)),
+        db.select().from(schema.risks).where(inArray(schema.risks.projectId, projectIds)),
+        db.select().from(schema.decisions).where(inArray(schema.decisions.projectId, projectIds)),
+        db.select().from(schema.submittals).where(inArray(schema.submittals.projectId, projectIds)),
+        db.select().from(schema.approvals).where(inArray(schema.approvals.projectId, projectIds)),
+        db.select().from(schema.standards).where(eq(schema.standards.workspaceKey, wk)),
+        db.select().from(schema.teamMembers).where(inArray(schema.teamMembers.projectId, projectIds)),
+        db.select().from(schema.modelElements).where(inArray(schema.modelElements.projectId, projectIds)),
+        db.select().from(schema.invoices).where(eq(schema.invoices.workspaceKey, wk)),
       ]);
-      const directory = allDirectory.filter((d) => d.workspaceKey === workspaceKeyOf(ctx));
-      const products = allProducts.filter((x) => x.workspaceKey === workspaceKeyOf(ctx));
       const today = todayStr();
+      const viewerName = actorName(ctx);
+      const aliases = new Set([viewerName.toLowerCase(), "founder", "founder (workspace owner)", "workspace owner", "owner", "me", "you"]);
+      const isMine = (owner: string) => {
+        const o = owner.trim().toLowerCase();
+        return !!o && (aliases.has(o) || (viewerName.length > 2 && o.includes(viewerName.toLowerCase())));
+      };
       const attention: {
         key: string; projectId: number; projectName: string; division: string;
         kind: string; title: string; date: string; days: number;
-        severity: "overdue" | "soon" | "upcoming";
+        severity: "overdue" | "soon" | "upcoming"; owner: string; mine: boolean;
       }[] = [];
       const push = (
-        p: Project, division: string, kind: string, title: string, date: string, key: string,
+        p: Project, division: string, kind: string, title: string, date: string, key: string, owner = "",
       ) => {
         const days = daysBetween(today, date);
         if (days > 30) return;
         attention.push({
           key, projectId: p.id, projectName: p.name, division, kind, title, date, days,
           severity: days < 0 ? "overdue" : days <= 7 ? "soon" : "upcoming",
+          owner: owner.trim() || "Unassigned", mine: isMine(owner),
         });
       };
 
@@ -3414,12 +4602,12 @@ const RawActions = {
 
         if (p.status !== "complete") {
           for (const t of tasks)
-            if (!t.done && t.dueDate) push(p, t.division, "Task due", t.title, t.dueDate, `task-${t.id}`);
+            if (!t.done && t.dueDate) push(p, t.division, "Task due", t.title, t.dueDate, `task-${t.id}`, t.assignee);
           for (const s of schedule)
             if (s.progress < 100) push(p, "build", "Programme finish", `${s.name} (${s.progress}% done)`, s.endDate, `sched-${s.id}`);
           for (const o of proc)
             if (o.neededBy && !["delivered", "installed"].includes(o.status))
-              push(p, "build", "Material needed", `${o.item}${o.supplier ? ` — ${o.supplier}` : ""}`, o.neededBy, `proc-${o.id}`);
+              push(p, "build", "Material needed", `${o.item}${o.supplier ? ` — ${o.supplier}` : ""}`, o.neededBy, `proc-${o.id}`, o.supplier);
           for (const a of assets) {
             const n = nextService(a);
             if (n) push(p, "twin", "Service due", a.name, n, `svc-${a.id}`);
@@ -3432,22 +4620,22 @@ const RawActions = {
           for (const r of rfqRows.filter((x) => x.projectId === p.id && x.status !== "awarded" && x.status !== "cancelled"))
             if (r.neededBy) push(p, "connect", "Quotation round open", `${r.reference} · ${r.item}`, r.neededBy, `rfq-${r.id}`);
           for (const q of quoteRows.filter((x) => x.projectId === p.id && x.status === "received"))
-            if (q.validUntil) push(p, "connect", "Quote expires", `${q.supplier}'s price`, q.validUntil, `quote-${q.id}`);
+            if (q.validUntil) push(p, "connect", "Quote expires", `${q.supplier}'s price`, q.validUntil, `quote-${q.id}`, q.supplier);
           for (const v of valRows.filter((x) => x.projectId === p.id && x.status === "certified"))
             push(p, "build", "Certified, not yet paid", `Valuation ${v.number} — gross ${p.currency} ${v.grossValue.toLocaleString()}`, v.periodEnd, `val-${v.id}`);
           for (const i of invRows.filter((x) => x.projectId === p.id && x.status === "sent" && x.sentDate))
-            push(p, "connect", "Invitation awaiting reply", `${i.name} (${i.role})`, i.sentDate!, `inv-${i.id}`);
+            push(p, "connect", "Invitation awaiting reply", `${i.name} (${i.role})`, i.sentDate!, `inv-${i.id}`, i.name);
           if (p.targetDate) push(p, "intelligence", "Target completion", p.name, p.targetDate, `target-${p.id}`);
           for (const item of impactRows.filter((x) => x.projectId === p.id && x.state === "needs_review"))
             push(p, item.division, "Downstream review pending",
               `${item.area} — needs ${item.suggestedOwner || item.requiredRole || "a named reviewer"}`,
-              item.createdAt.toISOString().slice(0, 10), `impact-${item.id}`);
+              item.createdAt.toISOString().slice(0, 10), `impact-${item.id}`, item.suggestedOwner || item.requiredRole);
           for (const r of riskRows.filter((x) => x.projectId === p.id && x.status === "open" && x.reviewDate))
-            push(p, r.division, "Risk review due", `${r.title} (${r.likelihood}×${r.impact})`, r.reviewDate!, `risk-${r.id}`);
+            push(p, r.division, "Risk review due", `${r.title} (${r.likelihood}×${r.impact})`, r.reviewDate!, `risk-${r.id}`, r.owner);
           for (const s of submittalRows.filter((x) => x.projectId === p.id && ["submitted", "under_review"].includes(x.status) && x.dueDate))
-            push(p, "build", "Submittal review due", `${s.title}${s.reviewer ? ` — ${s.reviewer}` : ""}`, s.dueDate!, `sub-${s.id}`);
+            push(p, "build", "Submittal review due", `${s.title}${s.reviewer ? ` — ${s.reviewer}` : ""}`, s.dueDate!, `sub-${s.id}`, s.reviewer);
           for (const a of approvalRows.filter((x) => x.projectId === p.id && x.status === "pending" && x.dueDate))
-            push(p, a.division, "Approval outstanding", `${a.title}${a.requestedFrom ? ` — ${a.requestedFrom}` : ""}`, a.dueDate!, `appr-${a.id}`);
+            push(p, a.division, "Approval outstanding", `${a.title}${a.requestedFrom ? ` — ${a.requestedFrom}` : ""}`, a.dueDate!, `appr-${a.id}`, a.requestedFrom);
         }
 
         const deadlines = [
@@ -3457,6 +4645,8 @@ const RawActions = {
 
         return {
           ...shapeProject(p),
+          shared: all.access.get(p.id)?.shared ?? false,
+          accessLevel: all.access.get(p.id)?.accessLevel ?? "owner",
           doneStages: stages.filter((s) => s.status === "done").length,
           currentStage: inProgress?.stage ?? firstOpen?.stage ?? 13,
           openTasks: tasks.filter((t) => !t.done).length,
@@ -3468,6 +4658,10 @@ const RawActions = {
           delivered,
           noteCount: mine(all.notes).length,
           roomCount: rooms.length,
+          modelRooms: rooms.slice(0, 80).map((r) => ({
+            id: r.id, name: r.name, kind: r.kind, x: r.x, y: r.y,
+            width: r.width, length: r.length, floor: r.floor, finish: r.finish,
+          })),
           gfa: rooms.reduce((s, r) => s + r.width * r.length, 0),
           documentCount: mine(all.docs).length,
           assetCount: assets.length,
@@ -3485,12 +4679,36 @@ const RawActions = {
           scheduleProgress: schedule.length
             ? Math.round(schedule.reduce((s, x) => s + x.progress, 0) / schedule.length)
             : null,
+          lastActivityAt: eventRows.filter((e) => e.projectId === p.id)
+            .reduce((latest, e) => (e.createdAt.toISOString() > latest ? e.createdAt.toISOString() : latest), p.createdAt.toISOString()),
           nextDeadline: deadlines[0] ?? null,
           health: projectHealth(p, { tasks, boq, schedule, proc, checks, assets }, today),
         };
       });
 
+      // Billing notifications are derived from real issued invoices in
+      // this workspace \u2014 an invoice that is sent and unpaid, due
+      // within 30 days or overdue. projectId 0 routes to Billing.
+      for (const inv of billingInvoices) {
+        if (inv.status !== "sent" || !inv.dueDate) continue;
+        const days = daysBetween(today, inv.dueDate);
+        if (days > 30) continue;
+        attention.push({
+          key: `invoice-${inv.id}`, projectId: 0, projectName: "Billing & plans",
+          division: "billing", kind: "Invoice due",
+          title: `Invoice ${inv.number} \u2014 ${inv.currency} ${inv.amount.toLocaleString()}`,
+          date: inv.dueDate, days,
+          severity: days < 0 ? "overdue" : days <= 7 ? "soon" : "upcoming",
+          owner: "Unassigned", mine: false,
+        });
+      }
       attention.sort((a, b) => a.days - b.days);
+      // Settings enforcement: an account's notification toggles filter
+      // the derived feed here, on the server. The founder's device-side
+      // choices are applied by the client with the same category rule.
+      const visibleAttention = identity.kind === "user"
+        ? attention.filter((a) => prefsOf(identity.user).notif[notificationCategory(a.kind, a.mine)])
+        : attention;
       const mine = new Set(all.projects.map((p) => p.id));
       const nameOf = (id: number) => all.projects.find((p) => p.id === id)?.name ?? "Project";
       const activity = eventRows.filter((e) => mine.has(e.projectId)).slice(0, 14).map((e) => ({
@@ -3532,10 +4750,33 @@ const RawActions = {
       }
       const sevOrder = { critical: 0, warning: 1, insight: 2 };
       feed.sort((a, b) => sevOrder[a.severity] - sevOrder[b.severity]);
+      const openItems: { key: string; projectId: number; projectName: string; division: string;
+        kind: string; title: string; date: string | null; days: number | null; owner: string; mine: boolean }[] = [];
+      for (const p of all.projects) {
+        if (p.status === "complete") continue;
+        const add = (division: string, kind: string, title: string, date: string | null, key: string, owner: string) =>
+          openItems.push({ key, projectId: p.id, projectName: p.name, division, kind, title, date,
+            days: date ? daysBetween(today, date) : null,
+            owner: owner.trim() || "Unassigned", mine: isMine(owner) });
+        for (const t of all.tasks.filter((x) => x.projectId === p.id && !x.done))
+          add(t.division, "Task", t.title, t.dueDate, `task-${t.id}`, t.assignee);
+        for (const a of approvalRows.filter((x) => x.projectId === p.id && x.status === "pending"))
+          add(a.division, "Approval", a.title, a.dueDate, `appr-${a.id}`, a.requestedFrom);
+        for (const sb of submittalRows.filter((x) => x.projectId === p.id && ["submitted", "under_review"].includes(x.status)))
+          add("build", "Submittal review", sb.title, sb.dueDate, `sub-${sb.id}`, sb.reviewer);
+        for (const item of impactRows.filter((x) => x.projectId === p.id && x.state === "needs_review"))
+          add(item.division, "Downstream review", item.area, item.createdAt.toISOString().slice(0, 10),
+            `impact-${item.id}`, item.suggestedOwner || item.requiredRole);
+        for (const r of riskRows.filter((x) => x.projectId === p.id && x.status === "open"))
+          add(r.division, "Risk", `${r.title} (${r.likelihood}×${r.impact})`, r.reviewDate, `risk-${r.id}`, r.owner);
+      }
+      openItems.sort((a, b) => (a.days ?? 9999) - (b.days ?? 9999));
       return {
         today,
+        viewerName,
+        openItems: openItems.slice(0, 200),
         projects,
-        attention: attention.slice(0, 40),
+        attention: visibleAttention.slice(0, 40),
         activity,
         intelligenceFeed: feed.slice(0, 12),
         overview: {
@@ -3546,7 +4787,7 @@ const RawActions = {
           proposedDecisions: decisionRows.filter((d) => mine.has(d.projectId) && d.status === "proposed").length,
           openRisks: riskRows.filter((r) => mine.has(r.projectId) && r.status === "open").length,
           highRisks: riskRows.filter((r) => mine.has(r.projectId) && r.status === "open" && r.likelihood * r.impact >= 15).length,
-          standardsCount: standardRows.filter((s) => s.workspaceKey === workspaceKeyOf(ctx)).length,
+          standardsCount: standardRows.length,
           submittalsAwaiting: submittalRows.filter((s) => mine.has(s.projectId) && ["submitted", "under_review"].includes(s.status)).length,
           pendingApprovals: approvalRows.filter((a) => mine.has(a.projectId) && a.status === "pending").length,
         },
@@ -3587,6 +4828,31 @@ const RawActions = {
             | "done" | "in_progress" | "not_started",
         })),
       );
+      // Active internal members reach new organisation projects too:
+      // claimed members directly, unclaimed members when they claim.
+      const members = (await db.select().from(schema.organisationMembers)
+        .where(eq(schema.organisationMembers.workspaceKey, workspaceKeyOf(ctx))))
+        .filter((m) => m.memberType === "internal" && m.status === "active" && m.email.trim());
+      if (members.length) {
+        const grants = await db.select().from(schema.projectAccess);
+        for (const m of members) {
+          const claimed = grants.find((g) => g.orgMemberId === m.id &&
+            g.status === "active" && g.userId != null &&
+            g.email.trim().toLowerCase() === m.email.trim().toLowerCase());
+          await db.insert(schema.projectAccess).values({
+            projectId: inserted.id, orgMemberId: m.id,
+            email: m.email.trim().toLowerCase(), userId: claimed?.userId ?? null,
+            name: m.name, collaboratorType: "internal",
+            accessLevel: accessLevelForMatrixRole(m.role),
+            matrixRole: (MATRIX_ROLES as readonly string[]).includes(m.role) && m.role !== "Owner"
+              ? m.role : matrixRoleFor(accessLevelForMatrixRole(m.role), m.role),
+            professionalRole: m.role, permissions: m.permissions,
+            status: claimed ? "active" : "pending",
+            invitedBy: actorName(ctx),
+            acceptedAt: claimed ? todayStr() : null,
+          }).catch(() => undefined);
+        }
+      }
       await logActivity(ctx, inserted.id, "Created project", inserted.name, inserted.type);
       ctx.invalidateQueries();
       return { id: inserted.id };
@@ -3602,6 +4868,7 @@ const RawActions = {
       if (!args.country.trim() || !args.location.trim() || args.latitude == null || args.longitude == null || !args.timezone.trim())
         throw new Error("Every project needs its real location: country, city/place, coordinates and timezone. Search the place and pick the correct result so live weather and climate stay accurate for that exact place.");
       const before = await guardProject(ctx, args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
       const { id, ...fields } = args;
       await ctx.db<typeof schema>().update(schema.projects).set(fields).where(eq(schema.projects.id, id));
       const changes = [
@@ -3664,9 +4931,11 @@ const RawActions = {
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "author_cost");
       const before = await guardProject(ctx, args.id);
+      await requireCapability(ctx, "author_cost");
       const { id, ...fields } = args;
+      if (fields.contingencyPct !== before.contingencyPct || fields.taxPct !== before.taxPct)
+        await assertBoqNotFrozen(ctx, id);
       await ctx.db<typeof schema>().update(schema.projects).set(fields).where(eq(schema.projects.id, id));
       if (fields.contingencyPct !== before.contingencyPct || fields.taxPct !== before.taxPct)
         await recordImpact(ctx, id, {
@@ -3690,8 +4959,8 @@ const RawActions = {
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "delete_project");
       await guardProject(ctx, args.id);
+      await requireCapability(ctx, "delete_project");
       const db = ctx.db<typeof schema>();
       const docs = await db.select().from(schema.documents).where(eq(schema.documents.projectId, args.id));
       for (const d of docs) await ctx.blobs.delete(d.blobKey).catch(() => undefined);
@@ -3726,6 +4995,7 @@ const RawActions = {
         db.delete(schema.changeEvents).where(eq(schema.changeEvents.projectId, args.id)),
         db.delete(schema.fieldRecords).where(eq(schema.fieldRecords.projectId, args.id)),
         db.delete(schema.invitations).where(eq(schema.invitations.projectId, args.id)),
+        db.delete(schema.projectAccess).where(eq(schema.projectAccess.projectId, args.id)),
         db.delete(schema.messageThreads).where(eq(schema.messageThreads.projectId, args.id)),
         db.delete(schema.projectMessages).where(eq(schema.projectMessages.projectId, args.id)),
         db.delete(schema.quoteRequests).where(eq(schema.quoteRequests.projectId, args.id)),
@@ -3749,6 +5019,10 @@ const RawActions = {
         db.delete(schema.elementLinks).where(eq(schema.elementLinks.projectId, args.id)),
         db.delete(schema.documentReviews).where(eq(schema.documentReviews.projectId, args.id)),
         db.delete(schema.changeProposals).where(eq(schema.changeProposals.projectId, args.id)),
+        db.delete(schema.walls).where(eq(schema.walls.projectId, args.id)),
+        db.delete(schema.gisSnapshots).where(eq(schema.gisSnapshots.projectId, args.id)),
+        db.delete(schema.clashRuns).where(eq(schema.clashRuns.projectId, args.id)),
+        db.delete(schema.structuralRuns).where(eq(schema.structuralRuns.projectId, args.id)),
         db.update(schema.designRequests).set({ projectId: null }).where(eq(schema.designRequests.projectId, args.id)),
         db.update(schema.organisationMembers).set({ projectId: null }).where(eq(schema.organisationMembers.projectId, args.id)),
         // Parcels outlive projects — a deleted scheme returns its land to the pool.
@@ -3766,6 +5040,11 @@ const RawActions = {
     request: idOnly,
     response: z.object({
       today: z.string(),
+      access: z.object({
+        shared: z.boolean(),
+        accessLevel: z.enum(["owner", "viewer", "contributor", "approver", "admin"]),
+        matrixRole: z.string(),
+      }),
       project: projectShape.nullable(),
       health: z
         .object({
@@ -3815,6 +5094,10 @@ const RawActions = {
         width: z.number(), length: z.number(), x: z.number(), y: z.number(), finish: z.string(),
         wallThicknessMm: z.number(), heightM: z.number().nullable(),
       })),
+      walls: z.array(wallShape),
+      gis: gisSnapshotShape.nullable(),
+      clashRun: clashRunShape.nullable(),
+      structuralRuns: z.array(structuralRunShape),
       checks: z.array(z.object({
         id: z.number(),
         system: z.enum(["structural", "civil", "electrical", "mechanical", "plumbing", "fire", "geotechnical", "drainage", "safety", "vertical_transport", "facade", "utilities", "systems", "commissioning", "operations", "resilience"]),
@@ -3871,13 +5154,21 @@ const RawActions = {
       const db = ctx.db<typeof schema>();
       const today = todayStr();
       const [p] = await db.select().from(schema.projects).where(eq(schema.projects.id, args.id));
+      const access = accessContextOf(ctx);
       const empty = {
-        today, project: null, health: null, stages: [], tasks: [], notes: [], boq: [],
-        site: null, rooms: [], checks: [], schedule: [], procurement: [], documents: [],
+        today,
+        access: {
+          shared: access?.shared ?? false,
+          accessLevel: access?.accessLevel ?? "owner",
+          matrixRole: access?.matrixRole ?? "Owner",
+        },
+        project: null, health: null, stages: [], tasks: [], notes: [], boq: [],
+        site: null, rooms: [], walls: [], gis: null, clashRun: null, structuralRuns: [],
+        checks: [], schedule: [], procurement: [], documents: [],
         team: [], assets: [], maintenance: [],
       };
       if (!p) return empty;
-      const [stages, tasks, notes, boq, siteRows, rooms, checks, schedule, proc, docs, team, assets, maintenance] =
+      const [stages, tasks, notes, boq, siteRows, rooms, walls, gisRows, clashRows, structuralRows, checks, schedule, proc, docs, team, assets, maintenance] =
         await Promise.all([
           db.select().from(schema.stageStatus).where(eq(schema.stageStatus.projectId, p.id)).orderBy(asc(schema.stageStatus.stage)),
           db.select().from(schema.tasks).where(eq(schema.tasks.projectId, p.id)).orderBy(asc(schema.tasks.done), desc(schema.tasks.id)),
@@ -3885,6 +5176,10 @@ const RawActions = {
           db.select().from(schema.boqItems).where(eq(schema.boqItems.projectId, p.id)).orderBy(asc(schema.boqItems.id)),
           db.select().from(schema.siteAnalyses).where(eq(schema.siteAnalyses.projectId, p.id)),
           db.select().from(schema.rooms).where(eq(schema.rooms.projectId, p.id)).orderBy(asc(schema.rooms.floor), asc(schema.rooms.id)),
+          db.select().from(schema.walls).where(eq(schema.walls.projectId, p.id)).orderBy(asc(schema.walls.level), asc(schema.walls.id)),
+          db.select().from(schema.gisSnapshots).where(eq(schema.gisSnapshots.projectId, p.id)).orderBy(desc(schema.gisSnapshots.id)).limit(1),
+          db.select().from(schema.clashRuns).where(eq(schema.clashRuns.projectId, p.id)).orderBy(desc(schema.clashRuns.id)).limit(1),
+          db.select().from(schema.structuralRuns).where(eq(schema.structuralRuns.projectId, p.id)).orderBy(desc(schema.structuralRuns.id)).limit(20),
           db.select().from(schema.checks).where(eq(schema.checks.projectId, p.id)).orderBy(asc(schema.checks.id)),
           db.select().from(schema.scheduleItems).where(eq(schema.scheduleItems.projectId, p.id)).orderBy(asc(schema.scheduleItems.startDate), asc(schema.scheduleItems.id)),
           db.select().from(schema.procurement).where(eq(schema.procurement.projectId, p.id)).orderBy(desc(schema.procurement.id)),
@@ -3896,6 +5191,7 @@ const RawActions = {
       const site = siteRows[0];
       return {
         today,
+        access: empty.access,
         project: shapeProject(p),
         health: projectHealth(p, { tasks, boq, schedule, proc, checks, assets }, today),
         stages: stages.map((s) => ({ stage: s.stage, status: s.status })),
@@ -3937,6 +5233,19 @@ const RawActions = {
           id: r.id, floor: r.floor, name: r.name, kind: r.kind, width: r.width,
           length: r.length, x: r.x, y: r.y, finish: r.finish, wallThicknessMm: r.wallThicknessMm, heightM: r.heightM,
         })),
+        walls: walls.map((w) => ({
+          id: w.id, level: w.level, name: w.name,
+          x1M: w.x1M, y1M: w.y1M, x2M: w.x2M, y2M: w.y2M,
+          thicknessMm: w.thicknessMm, heightM: w.heightM, material: w.material,
+          role: w.role, layer: w.layer, status: w.status, notes: w.notes,
+        })),
+        gis: gisRows[0] ? shapeGisSnapshot(gisRows[0], unavailableLayers(p.jurisdiction || "", p.country || "")) : null,
+        clashRun: clashRows[0] ? shapeClashRun(clashRows[0]) : null,
+        structuralRuns: structuralRows.map((r) => ({
+          id: r.id, calcSheetId: r.calcSheetId, title: r.title, template: r.template,
+          method: r.method, inputs: r.inputsJson, results: r.resultsJson,
+          status: r.status, checkedBy: r.checkedBy, createdAt: r.createdAt.toISOString(),
+        })),
         checks: checks.map((c) => ({
           id: c.id, system: c.system, title: c.title, status: c.status, severity: c.severity, notes: c.notes,
         })),
@@ -3951,8 +5260,10 @@ const RawActions = {
           deliveredDate: o.deliveredDate, deliveryNote: o.deliveryNote,
         })),
         documents: await Promise.all(docs.map(async (d) => {
-          const restricted = d.accessLevel === "approvers" &&
-            !(await capabilityAllowed(ctx, "approve"));
+          const restricted =
+            (d.accessLevel === "workspace" && (accessContextOf(ctx)?.shared ?? false)) ||
+            (d.accessLevel === "approvers" &&
+              !(await capabilityAllowed(ctx, "approve")));
           return {
             id: d.id, name: d.name, category: d.category, division: d.division,
             mimeType: d.mimeType, sizeBytes: d.sizeBytes,
@@ -3995,6 +5306,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { adminOnly: true });
       const db = ctx.db<typeof schema>();
       const rows = await db.select().from(schema.stageStatus).where(eq(schema.stageStatus.projectId, args.projectId));
       const row = rows.find((r) => r.stage === args.stage);
@@ -4019,6 +5331,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
       const [row] = await ctx.db<typeof schema>().insert(schema.tasks).values(args).returning();
       if (!row) throw new Error("Couldn't add the task.");
       ctx.invalidateQueries();
@@ -4033,6 +5346,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardEntity(ctx, "tasks", args.id);
+      requireWriteAccess(ctx, { allowApprover: true });
       await ctx.db<typeof schema>().update(schema.tasks).set({ done: args.done }).where(eq(schema.tasks.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
@@ -4046,6 +5360,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardEntity(ctx, "tasks", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
       await ctx.db<typeof schema>().delete(schema.tasks).where(eq(schema.tasks.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
@@ -4064,6 +5379,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
       const [row] = await ctx.db<typeof schema>().insert(schema.notes).values(args).returning();
       if (!row) throw new Error("Couldn't save the note.");
       ctx.invalidateQueries();
@@ -4078,6 +5394,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardEntity(ctx, "notes", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
       await ctx.db<typeof schema>().delete(schema.notes).where(eq(schema.notes.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
@@ -4105,6 +5422,7 @@ const RawActions = {
       requireWorkspace(ctx);
       await requireCapability(ctx, "author_cost");
       const p = await guardProject(ctx, args.projectId);
+      await assertBoqNotFrozen(ctx, args.projectId);
       assertRateSplit(args);
       const [row] = await ctx.db<typeof schema>().insert(schema.boqItems)
         .values({ ...args, updatedAt: new Date() }).returning();
@@ -4146,10 +5464,11 @@ const RawActions = {
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "author_cost");
       await guardEntity(ctx, "boqItems", args.id);
+      await requireCapability(ctx, "author_cost");
       const db = ctx.db<typeof schema>();
       const [before] = await db.select().from(schema.boqItems).where(eq(schema.boqItems.id, args.id));
+      if (before) await assertBoqNotFrozen(ctx, before.projectId);
       const { id, ...fields } = args;
       assertRateSplit({
         rate: fields.rate,
@@ -4190,8 +5509,10 @@ const RawActions = {
       requireWorkspace(ctx);
       await requireCapability(ctx, "author_cost");
       await guardEntity(ctx, "boqItems", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
       const db = ctx.db<typeof schema>();
       const [before] = await db.select().from(schema.boqItems).where(eq(schema.boqItems.id, args.id));
+      if (before) await assertBoqNotFrozen(ctx, before.projectId);
       await db.delete(schema.boqItems).where(eq(schema.boqItems.id, args.id));
       if (before)
         await recordImpact(ctx, before.projectId, {
@@ -4251,6 +5572,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
       const db = ctx.db<typeof schema>();
       const [existing] = await db.select().from(schema.siteAnalyses).where(eq(schema.siteAnalyses.projectId, args.projectId));
       if (existing)
@@ -4321,6 +5643,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       const before = await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { adminOnly: true });
       const db = ctx.db<typeof schema>();
       await db.update(schema.projects).set({
         location: args.location || before.location,
@@ -4375,6 +5698,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
       const [inserted] = await ctx.db<typeof schema>().insert(schema.weatherObservations)
         .values(args).returning();
       if (!inserted) throw new Error("Couldn't record the weather observation.");
@@ -4392,6 +5716,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardEntity(ctx, "weatherObservations", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
       await ctx.db<typeof schema>().delete(schema.weatherObservations)
         .where(eq(schema.weatherObservations.id, args.id));
       ctx.invalidateQueries();
@@ -4449,8 +5774,8 @@ const RawActions = {
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "author_model");
       await guardEntity(ctx, "rooms", args.id);
+      await requireCapability(ctx, "author_model");
       const db = ctx.db<typeof schema>();
       const [before] = await db.select().from(schema.rooms).where(eq(schema.rooms.id, args.id));
       const { id, ...fields } = args;
@@ -4475,8 +5800,9 @@ const RawActions = {
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "author_model");
       await guardEntity(ctx, "rooms", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
+      await requireCapability(ctx, "author_model");
       const db = ctx.db<typeof schema>();
       const [before] = await db.select().from(schema.rooms).where(eq(schema.rooms.id, args.id));
       await db.delete(schema.rooms).where(eq(schema.rooms.id, args.id));
@@ -4506,6 +5832,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
       await ctx.db<typeof schema>().insert(schema.checks)
         .values(args.checks.map((c) => ({ ...c, projectId: args.projectId })));
       ctx.invalidateQueries();
@@ -4524,6 +5851,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardEntity(ctx, "checks", args.id);
+      requireWriteAccess(ctx);
       const db = ctx.db<typeof schema>();
       const [before] = await db.select().from(schema.checks).where(eq(schema.checks.id, args.id));
       const { id, ...fields } = args;
@@ -4555,6 +5883,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardEntity(ctx, "checks", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
       await ctx.db<typeof schema>().delete(schema.checks).where(eq(schema.checks.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
@@ -4617,8 +5946,8 @@ const RawActions = {
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "author_cost");
       await guardEntity(ctx, "scheduleItems", args.id);
+      await requireCapability(ctx, "author_cost");
       if (args.endDate < args.startDate) throw new Error("That item finishes before it starts. Check the dates.");
       const db = ctx.db<typeof schema>();
       const [before] = await db.select().from(schema.scheduleItems).where(eq(schema.scheduleItems.id, args.id));
@@ -4635,6 +5964,14 @@ const RawActions = {
               effect: "Materials timed for the old sequence may now arrive early or late." },
             { division: "connect", area: "Team & client expectations", state: "needs_review", requiredRole: "Project manager",
               effect: "Anyone promised the old dates needs the new ones from a person, not from discovering them." },
+            // A slip moves money in time even when it moves no totals:
+            // valuations, retention release and cashflow months shift.
+            ...(fields.endDate > before.endDate
+              || (before.baselineEnd && fields.endDate > before.baselineEnd)
+              ? [{ division: "build", area: "Cost & cashflow timing", state: "needs_review" as const,
+                  requiredRole: "Quantity surveyor",
+                  effect: `Finish slipped to ${fields.endDate}${before.baselineEnd ? ` (baseline ${before.baselineEnd})` : ""}. Interim valuations, retention and the cashflow forecast months shift with it — the QS reviews the timing; no approved total changes by itself.` }]
+              : []),
           ],
         });
       ctx.invalidateQueries();
@@ -4648,8 +5985,9 @@ const RawActions = {
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "author_cost");
       await guardEntity(ctx, "scheduleItems", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
+      await requireCapability(ctx, "author_cost");
       const db = ctx.db<typeof schema>();
       const [before] = await db.select().from(schema.scheduleItems).where(eq(schema.scheduleItems.id, args.id));
       await db.delete(schema.scheduleItems).where(eq(schema.scheduleItems.id, args.id));
@@ -4728,8 +6066,8 @@ const RawActions = {
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "author_cost");
       await guardEntity(ctx, "procurement", args.id);
+      await requireCapability(ctx, "author_cost");
       const db = ctx.db<typeof schema>();
       const [before] = await db.select().from(schema.procurement).where(eq(schema.procurement.id, args.id));
       const { id, ...fields } = args;
@@ -4758,8 +6096,9 @@ const RawActions = {
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "author_cost");
       await guardEntity(ctx, "procurement", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
+      await requireCapability(ctx, "author_cost");
       await ctx.db<typeof schema>().delete(schema.procurement).where(eq(schema.procurement.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
@@ -4786,6 +6125,7 @@ const RawActions = {
       requireWorkspace(ctx);
       await requireCapability(ctx, "manage_documents");
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
       await guardEntity(ctx, "documents", args.supersedesId);
       const bytes = Uint8Array.from(atob(args.dataBase64), (c) => c.charCodeAt(0));
       if (bytes.length > 16 * 1024 * 1024) throw new Error("That file is over the 16 MB limit.");
@@ -4799,14 +6139,21 @@ const RawActions = {
       let docNumber = "";
       if (args.supersedesId) {
         const [prev] = await db.select().from(schema.documents).where(eq(schema.documents.id, args.supersedesId));
-        if (prev) {
-          groupKey = prev.groupKey || `doc-${prev.id}`;
-          version = prev.version + 1;
-          docNumber = prev.docNumber;
-          if (!prev.groupKey)
-            await db.update(schema.documents).set({ groupKey }).where(eq(schema.documents.id, prev.id));
-          await db.update(schema.documents).set({ status: "superseded" }).where(eq(schema.documents.id, prev.id));
-        }
+        if (!prev) throw new Error("The document this upload supersedes is no longer on the register.");
+        if (prev.projectId !== args.projectId)
+          throw new Error("That document belongs to another project — a new version must supersede a document in this project.");
+        if (prev.status === "superseded")
+          throw new Error(`${prev.docNumber || prev.name} V${prev.version} is already superseded. Upload the new version against the current live version so the chain stays single and ordered.`);
+        groupKey = prev.groupKey || `doc-${prev.id}`;
+        const group = await db.select().from(schema.documents)
+          .where(eq(schema.documents.projectId, args.projectId));
+        version = group
+          .filter((d) => (d.groupKey || `doc-${d.id}`) === groupKey)
+          .reduce((max, d) => Math.max(max, d.version), prev.version) + 1;
+        docNumber = prev.docNumber;
+        if (!prev.groupKey)
+          await db.update(schema.documents).set({ groupKey }).where(eq(schema.documents.id, prev.id));
+        await db.update(schema.documents).set({ status: "superseded" }).where(eq(schema.documents.id, prev.id));
       }
       if (!docNumber) {
         // Next controlled number in this project: DOC-0001, DOC-0002, …
@@ -4851,10 +6198,13 @@ const RawActions = {
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "manage_documents");
       await guardEntity(ctx, "documents", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
+      await requireCapability(ctx, "manage_documents");
       const db = ctx.db<typeof schema>();
       const [doc] = await db.select().from(schema.documents).where(eq(schema.documents.id, args.id));
+      if (doc && (doc.reviewStatus === "approved" || doc.status === "published"))
+        throw new Error(`${doc.docNumber || doc.name} V${doc.version} is ${doc.reviewStatus === "approved" ? "approved" : "published"} controlled information and cannot be deleted. Upload a new version to supersede it; the approved record stays in the audit history.`);
       if (doc) {
         await ctx.blobs.delete(doc.blobKey).catch(() => undefined);
         await db.delete(schema.documentReviews).where(eq(schema.documentReviews.documentId, doc.id));
@@ -4906,8 +6256,9 @@ const RawActions = {
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "invite");
       await guardEntity(ctx, "teamMembers", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
+      await requireCapability(ctx, "invite");
       await ctx.db<typeof schema>().delete(schema.teamMembers).where(eq(schema.teamMembers.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
@@ -4928,8 +6279,8 @@ const RawActions = {
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "invite");
       await guardEntity(ctx, "teamMembers", args.id);
+      await requireCapability(ctx, "invite");
       const { id, ...fields } = args;
       const [beforeMember] = await ctx.db<typeof schema>().select().from(schema.teamMembers)
         .where(eq(schema.teamMembers.id, id));
@@ -4956,8 +6307,12 @@ const RawActions = {
         verificationStatus: z.enum(["unverified", "pending", "verified"]),
         featured: z.boolean(), categories: z.string(), serviceArea: z.string(),
         services: z.string(), qualifications: z.string(), portfolioUrl: z.string(),
+        submittedByName: z.string(), verifiedBy: z.string(),
+        verifiedAt: z.string().nullable(), verificationReason: z.string(),
+        featuredBy: z.string(), featuredAt: z.string().nullable(), featuredReason: z.string(),
         productCount: z.number(), orderCount: z.number(), orderValue: z.number(),
       })),
+      canVerifyDirectory: z.boolean(), isFounder: z.boolean(),
       products: z.array(z.object({
         id: z.number(), supplierId: z.number().nullable(), supplierName: z.string(),
         name: z.string(), category: z.string(), unit: z.string(), price: z.number(),
@@ -4972,16 +6327,19 @@ const RawActions = {
     async handler(ctx) {
       requireWorkspace(ctx);
       const db = ctx.db<typeof schema>();
-      const [allDirectory, allProducts, allProc, allProjects] = await Promise.all([
-        db.select().from(schema.directoryEntries).orderBy(asc(schema.directoryEntries.name)),
-        db.select().from(schema.products).orderBy(desc(schema.products.id)),
-        db.select().from(schema.procurement),
-        db.select().from(schema.projects).orderBy(desc(schema.projects.id)),
-      ]);
       const wk = workspaceKeyOf(ctx);
-      const directory = allDirectory.filter((d) => d.workspaceKey === wk);
-      const products = allProducts.filter((x) => x.workspaceKey === wk);
-      const projects = allProjects.filter((x) => x.workspaceKey === wk);
+      const [directory, products, allProc, projects] = await Promise.all([
+        db.select().from(schema.directoryEntries)
+          .where(eq(schema.directoryEntries.workspaceKey, wk))
+          .orderBy(asc(schema.directoryEntries.name)),
+        db.select().from(schema.products)
+          .where(eq(schema.products.workspaceKey, wk))
+          .orderBy(desc(schema.products.id)),
+        db.select().from(schema.procurement),
+        db.select().from(schema.projects)
+          .where(eq(schema.projects.workspaceKey, wk))
+          .orderBy(desc(schema.projects.id)),
+      ]);
       const ownProjectIds = new Set(projects.map((x) => x.id));
       const proc = allProc.filter((o) => ownProjectIds.has(o.projectId));
       return {
@@ -4993,6 +6351,9 @@ const RawActions = {
             listingTier: d.listingTier, verificationStatus: d.verificationStatus,
             featured: d.featured, categories: d.categories, serviceArea: d.serviceArea,
             services: d.services, qualifications: d.qualifications, portfolioUrl: d.portfolioUrl,
+            submittedByName: d.submittedByName, verifiedBy: d.verifiedBy,
+            verifiedAt: d.verifiedAt, verificationReason: d.verificationReason,
+            featuredBy: d.featuredBy, featuredAt: d.featuredAt, featuredReason: d.featuredReason,
             productCount: products.filter((x) => x.supplierId === d.id).length,
             orderCount: orders.length,
             orderValue: orders.reduce((s, o) => s + o.quantity * o.unitCost, 0),
@@ -5008,6 +6369,8 @@ const RawActions = {
           createdAt: x.createdAt.toISOString(),
         })),
         projects: projects.map((p) => ({ id: p.id, name: p.name, currency: p.currency })),
+        canVerifyDirectory: await isIndependentVerifier(ctx),
+        isFounder: identityOf(ctx).kind === "owner",
       };
     },
   }),
@@ -5039,13 +6402,37 @@ const RawActions = {
       await requireCapability(ctx, "supplier_catalogue");
       await guardEntity(ctx, "directoryEntries", args.id);
       const db = ctx.db<typeof schema>();
-      const { id, ...fields } = args;
+      // Trust control (Phase 1): verification and featured placement are
+      // never self-granted. A new entry that asks for them is refused
+      // outright; an edit keeps whatever the record already holds (a
+      // verified or featured entry stays that way, an unverified one
+      // stays unverified) — the caller's values for these two fields are
+      // not applied. Verified/featured come only from the
+      // supplier-submission workflow or a founder action.
+      if (!args.id && (args.verificationStatus === "verified" || args.featured))
+        throw new Error("A new directory entry starts unverified and unfeatured. Verification and featured placement come from independent verification or a founder action — they cannot be claimed here.");
+      const { id, verificationStatus: _verificationStatus, featured: _featured, ...fields } = args;
       if (id) {
-        await db.update(schema.directoryEntries).set(fields).where(eq(schema.directoryEntries.id, id));
+        const [before] = await db.select().from(schema.directoryEntries)
+          .where(eq(schema.directoryEntries.id, id));
+        // A verified identity cannot be quietly swapped: changing the
+        // name, kind or email of a verified entry returns it to pending
+        // and removes featured placement until it is verified again.
+        const identityChanged = before && before.verificationStatus === "verified" &&
+          (fields.name !== before.name || fields.kind !== before.kind || fields.email !== before.email);
+        await db.update(schema.directoryEntries).set(identityChanged
+          ? { ...fields, verificationStatus: "pending" as const, featured: false,
+              verificationReason: `Identity changed by the owner on ${todayStr()} after verification by ${before.verifiedBy || "a verifier"} — re-verification required.` }
+          : fields).where(eq(schema.directoryEntries.id, id));
         ctx.invalidateQueries();
         return { id };
       }
-      const [row] = await db.insert(schema.directoryEntries).values({ ...fields, workspaceKey: workspaceKeyOf(ctx) }).returning();
+      const [row] = await db.insert(schema.directoryEntries).values({
+        ...fields, workspaceKey: workspaceKeyOf(ctx),
+        submittedByWorkspaceKey: workspaceKeyOf(ctx),
+        submittedByName: actorName(ctx),
+        verificationStatus: args.verificationStatus === "pending" ? "pending" : "unverified",
+      }).returning();
       if (!row) throw new Error("Couldn't save the entry.");
       ctx.invalidateQueries();
       return { id: row.id };
@@ -5069,6 +6456,694 @@ const RawActions = {
     },
   }),
 
+  getDirectoryVerificationQueue: defineAction({
+    description: "The directory verification queue for the founder or a founder-appointed independent verifier: entries awaiting verification, with submitter and listing tier. Ordinary owners never see other workspaces' entries here.",
+    request: z.object({}),
+    response: z.object({
+      canVerify: z.boolean(), isFounder: z.boolean(),
+      entries: z.array(z.object({
+        id: z.number(), name: z.string(),
+        kind: z.enum(["firm", "supplier", "manufacturer", "professional", "contractor"]),
+        discipline: z.string(), location: z.string(), country: z.string(),
+        email: z.string(), contact: z.string(), qualifications: z.string(),
+        portfolioUrl: z.string(),
+        listingTier: z.enum(["basic", "professional", "premium"]),
+        verificationStatus: z.enum(["unverified", "pending", "verified"]),
+        featured: z.boolean(),
+        submittedByName: z.string(), ownSubmission: z.boolean(),
+        verifiedBy: z.string(), verifiedAt: z.string().nullable(),
+        verificationReason: z.string(), featuredBy: z.string(),
+        featuredAt: z.string().nullable(), featuredReason: z.string(),
+      })),
+    }),
+    async handler(ctx) {
+      requireWorkspace(ctx);
+      const canVerify = await isIndependentVerifier(ctx);
+      const isFounder = identityOf(ctx).kind === "owner";
+      if (!canVerify) return { canVerify, isFounder, entries: [] };
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.directoryEntries)
+        .orderBy(asc(schema.directoryEntries.name));
+      const wk = workspaceKeyOf(ctx);
+      return {
+        canVerify, isFounder,
+        entries: rows.map((d) => ({
+          id: d.id, name: d.name, kind: d.kind, discipline: d.discipline,
+          location: d.location, country: d.country, email: d.email,
+          contact: d.contact, qualifications: d.qualifications,
+          portfolioUrl: d.portfolioUrl, listingTier: d.listingTier,
+          verificationStatus: d.verificationStatus, featured: d.featured,
+          submittedByName: d.submittedByName,
+          ownSubmission: (d.submittedByWorkspaceKey || d.workspaceKey) === wk,
+          verifiedBy: d.verifiedBy, verifiedAt: d.verifiedAt,
+          verificationReason: d.verificationReason, featuredBy: d.featuredBy,
+          featuredAt: d.featuredAt, featuredReason: d.featuredReason,
+        })),
+      };
+    },
+  }),
+
+  verifyDirectoryEntry: defineAction({
+    description: "Founder or founder-appointed independent verifier verifies, rejects, un-verifies, features or un-features a Connect directory entry, recording verifier name, date and reason. Featured placement is for verified Premium Supplier listings only, and nobody can verify an entry their own workspace submitted.",
+    request: z.object({
+      id: z.number().int(),
+      decision: z.enum(["verify", "reject", "unverify", "feature", "unfeature"]),
+      verifierName: z.string().trim().min(1, "Name the verifier — an unnamed check is not verification.").max(120),
+      reason: z.string().trim().min(1, "Record the reason — what was checked.").max(600),
+    }),
+    response: z.object({ message: z.string() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      if (!(await isIndependentVerifier(ctx)))
+        throw new Error("Only the founder, or an independent verifier the founder has appointed in the founder organisation, can verify directory entries. An entry's owner can never verify their own entry.");
+      const db = ctx.db<typeof schema>();
+      const [entry] = await db.select().from(schema.directoryEntries)
+        .where(eq(schema.directoryEntries.id, args.id));
+      if (!entry) throw new Error("That directory entry no longer exists.");
+      const submitterWk = entry.submittedByWorkspaceKey || entry.workspaceKey;
+      if (submitterWk === workspaceKeyOf(ctx))
+        throw new Error("This entry was submitted by your own workspace, so you cannot verify it. Verification must come from the founder or an independent verifier who did not submit it.");
+      const verifier = args.verifierName.trim();
+      if (entry.submittedByName && verifier.toLowerCase() === entry.submittedByName.trim().toLowerCase())
+        throw new Error("The verifier cannot be the person who submitted the entry. Name an independent checker.");
+      if (verifier.toLowerCase() === entry.name.trim().toLowerCase())
+        throw new Error("The verifier cannot be the entry itself. Name the independent person who checked it.");
+      const now = new Date().toISOString();
+      let patch: Partial<typeof entry>;
+      let message: string;
+      if (args.decision === "verify") {
+        patch = { verificationStatus: "verified", verifiedBy: verifier, verifiedAt: now, verificationReason: args.reason };
+        message = `${entry.name} is now verified by ${verifier}. The verifier, date and reason are on the record.`;
+      } else if (args.decision === "reject") {
+        patch = { verificationStatus: "unverified", featured: false, verifiedBy: verifier, verifiedAt: now, verificationReason: args.reason };
+        message = `${entry.name} was not verified. The reason is recorded; the owner can correct the entry and ask again.`;
+      } else if (args.decision === "unverify") {
+        patch = { verificationStatus: "pending", featured: false, verifiedBy: verifier, verifiedAt: now, verificationReason: args.reason };
+        message = `${entry.name} returns to pending verification and featured placement is removed.`;
+      } else if (args.decision === "feature") {
+        if (entry.listingTier !== "premium")
+          throw new Error(`Featured placement is for Premium Supplier listings only. ${entry.name} is on the ${entry.listingTier} tier — the Premium Supplier plan must be active first.`);
+        if (entry.verificationStatus !== "verified")
+          throw new Error("An entry must be verified before it can be featured. Verify it first, with the check recorded.");
+        patch = { featured: true, featuredBy: verifier, featuredAt: now, featuredReason: args.reason };
+        message = `${entry.name} is now featured (paid Premium placement, labelled as such), set by ${verifier}.`;
+      } else {
+        patch = { featured: false, featuredBy: verifier, featuredAt: now, featuredReason: args.reason };
+        message = `Featured placement removed from ${entry.name} by ${verifier}.`;
+      }
+      await db.update(schema.directoryEntries).set(patch)
+        .where(eq(schema.directoryEntries.id, entry.id));
+      await billingEvent(ctx, entry.workspaceKey,
+        `Directory ${args.decision}: ${entry.name}`,
+        `${verifier} · ${args.reason} · tier ${entry.listingTier} · status ${patch.verificationStatus ?? entry.verificationStatus}${patch.featured !== undefined ? ` · featured ${patch.featured ? "yes" : "no"}` : ""}`, null);
+      await logActivity(ctx, null, `Directory entry ${args.decision}`, entry.name,
+        `${verifier}: ${args.reason}`,
+        { division: "connect", entityType: "directory", entityId: entry.id,
+          previousValue: `${entry.verificationStatus}${entry.featured ? " · featured" : ""}`,
+          newValue: `${patch.verificationStatus ?? entry.verificationStatus}${(patch.featured ?? entry.featured) ? " · featured" : ""}`,
+          approvalStatus: "approved" });
+      ctx.invalidateQueries();
+      return { message };
+    },
+  }),
+
+  getPartnerHub: defineAction({
+    description:
+      "ARCHSPHERE Partner Hub in Connect: the directory of founder-approved partners (empty until a company applies and the founder approves it — nobody is listed by association), the caller's own application or partner profile, the founder's partner-request queue, the partner collaboration board, and the caller's projects for partner invitations. Partnership grants no project access and moves no money.",
+    request: z.object({}),
+    response: z.object({
+      isFounder: z.boolean(),
+      canApply: z.boolean(),
+      account: z.object({
+        name: z.string(), email: z.string(), organisation: z.string(),
+      }).nullable(),
+      myPartner: partnerShape.nullable(),
+      partners: z.array(partnerShape),
+      queue: z.array(partnerShape),
+      pendingCount: z.number(),
+      collaborations: z.array(z.object({
+        id: z.number(), title: z.string(), body: z.string(),
+        country: z.string(), countryCode: z.string(), city: z.string(),
+        projectType: z.string(),
+        seekingType: z.enum(["any", "technology", "practice", "supplier", "academic"]),
+        status: z.enum(["open", "closed"]),
+        createdAt: z.string(),
+        poster: z.object({
+          id: z.number(), companyName: z.string(),
+          partnerType: z.enum(["technology", "practice", "supplier", "academic"]),
+          country: z.string(), city: z.string(), contactEmail: z.string(),
+          status: z.enum(["pending", "approved", "declined", "suspended", "withdrawn"]),
+        }),
+        mine: z.boolean(),
+        responseCount: z.number(),
+        responses: z.array(z.object({
+          id: z.number(), message: z.string(),
+          status: z.enum(["interested", "accepted", "declined", "withdrawn"]),
+          createdAt: z.string(), mine: z.boolean(),
+          partner: z.object({
+            id: z.number(), companyName: z.string(),
+            partnerType: z.enum(["technology", "practice", "supplier", "academic"]),
+            country: z.string(), city: z.string(), contactEmail: z.string(),
+          }),
+        })),
+      })),
+      projects: z.array(z.object({
+        id: z.number(), name: z.string(), type: z.string(), country: z.string(),
+      })),
+    }),
+    async handler(ctx) {
+      const identity = requireWorkspace(ctx);
+      const db = ctx.db<typeof schema>();
+      const isFounder = identity.kind === "owner";
+      const mine = await myPartner(ctx);
+      const all = await db.select().from(schema.partners)
+        .orderBy(asc(schema.partners.companyName));
+      const approved = all.filter((p) => p.status === "approved");
+      // Market catalogue lines: only from approved partners who opted
+      // in, only their own workspace's recorded prices, with source.
+      const catalogueByPartner = new Map<number, z.infer<typeof partnerShape>["catalogue"]>();
+      const optedIn = approved.filter((p) => p.listCatalogueInMarket);
+      if (optedIn.length) {
+        const lines = await db.select().from(schema.products)
+          .where(inArray(schema.products.workspaceKey, optedIn.map((p) => p.workspaceKey)))
+          .orderBy(desc(schema.products.id));
+        for (const partner of optedIn) {
+          catalogueByPartner.set(partner.id, lines
+            .filter((x) => x.workspaceKey === partner.workspaceKey)
+            .slice(0, 6)
+            .map((x) => ({
+              id: x.id, name: x.name, category: x.category, unit: x.unit,
+              price: x.price, currency: x.currency, source: x.source,
+              sourceDate: x.sourceDate,
+            })));
+        }
+      }
+      const nameCount = new Map<string, number>();
+      for (const p of all) {
+        if (p.status === "declined" || p.status === "withdrawn") continue;
+        const key = p.companyName.trim().toLowerCase();
+        nameCount.set(key, (nameCount.get(key) ?? 0) + 1);
+      }
+      const duplicate = (p: PartnerRow) =>
+        (nameCount.get(p.companyName.trim().toLowerCase()) ?? 0) > 1;
+      const queue = isFounder
+        ? all.filter((p) => ["pending", "suspended", "declined"].includes(p.status))
+          .sort((a, b) => b.id - a.id)
+          .map((p) => shapePartner(p, false, duplicate(p)))
+        : [];
+      const [collabs, responses, projects] = await Promise.all([
+        db.select().from(schema.partnerCollaborations)
+          .orderBy(desc(schema.partnerCollaborations.id)).limit(100),
+        db.select().from(schema.partnerCollaborationResponses)
+          .orderBy(asc(schema.partnerCollaborationResponses.id)),
+        db.select().from(schema.projects)
+          .where(eq(schema.projects.workspaceKey, identity.workspaceKey))
+          .orderBy(desc(schema.projects.id)),
+      ]);
+      const partnerById = new Map(all.map((p) => [p.id, p]));
+      return {
+        isFounder,
+        canApply: identity.kind === "user" &&
+          (!mine || mine.status === "declined" || mine.status === "withdrawn"),
+        account: identity.kind === "user"
+          ? { name: identity.user.name, email: identity.user.email, organisation: identity.user.organisation }
+          : null,
+        myPartner: mine
+          ? shapePartner(mine, true, false, catalogueByPartner.get(mine.id) ?? [])
+          : null,
+        partners: approved.map((p) =>
+          shapePartner(p, mine?.id === p.id, false, catalogueByPartner.get(p.id) ?? [])),
+        queue,
+        pendingCount: all.filter((p) => p.status === "pending").length,
+        collaborations: collabs.flatMap((c) => {
+          const poster = partnerById.get(c.partnerId);
+          if (!poster) return [];
+          const minePost = mine?.id === poster.id;
+          const rows = responses.filter((r) => r.collaborationId === c.id);
+          // Answers are between the poster and each responder (the
+          // founder moderates and sees all); everyone else sees only
+          // how many partners answered.
+          const visible = rows.filter((r) =>
+            isFounder || minePost || (mine && r.partnerId === mine.id));
+          return [{
+            id: c.id, title: c.title, body: c.body, country: c.country,
+            countryCode: c.countryCode, city: c.city,
+            projectType: c.projectType, seekingType: c.seekingType,
+            status: c.status, createdAt: c.createdAt.toISOString(),
+            poster: {
+              id: poster.id, companyName: poster.companyName,
+              partnerType: poster.partnerType, country: poster.country,
+              city: poster.city, contactEmail: poster.contactEmail,
+              status: poster.status,
+            },
+            mine: minePost,
+            responseCount: rows.filter((r) => r.status !== "withdrawn").length,
+            responses: visible.flatMap((r) => {
+              const responder = partnerById.get(r.partnerId);
+              if (!responder) return [];
+              return [{
+                id: r.id, message: r.message, status: r.status,
+                createdAt: r.createdAt.toISOString(),
+                mine: mine?.id === responder.id,
+                partner: {
+                  id: responder.id, companyName: responder.companyName,
+                  partnerType: responder.partnerType, country: responder.country,
+                  city: responder.city, contactEmail: responder.contactEmail,
+                },
+              }];
+            }),
+          }];
+        }),
+        projects: projects.map((p) => ({
+          id: p.id, name: p.name, type: p.type, country: p.country,
+        })),
+      };
+    },
+  }),
+
+  applyToPartner: defineAction({
+    description:
+      "Applies to become an ARCHSPHERE partner from the company's own signed-in account — Technology, Practice/firm, Supplier/manufacturer or Academic. The application is pending until the founder approves it; nothing is listed and no badge is shown before that approval.",
+    request: z.object({
+      companyName: z.string().trim().min(1, "Name the company applying.").max(160),
+      partnerType: z.enum(["technology", "practice", "supplier", "academic"]),
+      contactName: z.string().trim().min(1, "Name the person ARCHSPHERE should talk to.").max(120),
+      contactEmail: z.string().trim().email("That contact email doesn't look complete.").max(200),
+      country: z.string().trim().min(1, "Choose the country the company is based in.").max(80),
+      countryCode: z.string().trim().max(3).default(""),
+      city: z.string().trim().max(120).default(""),
+      website: z.string().trim().max(300).default(""),
+      offer: z.string().trim()
+        .min(10, "Say what you bring — software, services, materials or teaching — in a sentence or two.")
+        .max(1200),
+      lookingFor: z.string().trim().max(800).default(""),
+      projectTypes: z.string().trim().max(400).default(""),
+      listCatalogueInMarket: z.boolean().default(false),
+    }),
+    response: z.object({ id: z.number(), message: z.string() }),
+    async handler(ctx, args) {
+      const identity = requireWorkspace(ctx);
+      if (identity.kind !== "user")
+        throw new Error("Companies apply to partner from their own ARCHSPHERE account. As founder you approve or decline every application here — sign up with a separate account to see exactly what an applying company sees.");
+      const mine = await myPartner(ctx);
+      if (mine && ["pending", "approved", "suspended"].includes(mine.status))
+        throw new Error(mine.status === "pending"
+          ? `Your application for ${mine.companyName} is already with the founder. You can edit it while it is pending; there is no need to apply twice.`
+          : mine.status === "approved"
+            ? `${mine.companyName} is already an approved partner. Edit your partner profile instead of applying again.`
+            : `${mine.companyName}'s partnership is suspended by the founder, so a new application cannot be made from this account.`);
+      const [row] = await ctx.db<typeof schema>().insert(schema.partners).values({
+        workspaceKey: identity.workspaceKey, userId: identity.user.id,
+        companyName: args.companyName, partnerType: args.partnerType,
+        contactName: args.contactName,
+        contactEmail: args.contactEmail.toLowerCase(),
+        country: args.country, countryCode: args.countryCode.toUpperCase(),
+        city: args.city, website: args.website, offer: args.offer,
+        lookingFor: args.lookingFor, projectTypes: args.projectTypes,
+        listCatalogueInMarket: args.listCatalogueInMarket,
+        status: "pending",
+      }).returning();
+      if (!row) throw new Error("Couldn't send the application. Try again.");
+      await logActivity(ctx, null, "Partner application sent", row.companyName,
+        `${PARTNER_TYPE_LABELS[row.partnerType]} · ${row.country} · awaiting founder approval`,
+        { division: "connect", entityType: "partner", entityId: row.id,
+          approvalStatus: "pending" });
+      ctx.invalidateQueries();
+      return {
+        id: row.id,
+        message: `Application sent for ${row.companyName}. It is now with the founder — your company is not listed as a partner and carries no badge until the founder approves it.`,
+      };
+    },
+  }),
+
+  updatePartnerProfile: defineAction({
+    description:
+      "Edits the caller's own partner application (while pending) or approved partner profile — what they bring, what they are looking for, project types, city, website, contact person and the Market catalogue opt-in. An approved partner's company name, partner type, country and contact email are locked identity: changing them needs founder review, never a silent edit.",
+    request: z.object({
+      companyName: z.string().trim().min(1).max(160),
+      partnerType: z.enum(["technology", "practice", "supplier", "academic"]),
+      contactName: z.string().trim().min(1).max(120),
+      contactEmail: z.string().trim().email("That contact email doesn't look complete.").max(200),
+      country: z.string().trim().min(1).max(80),
+      countryCode: z.string().trim().max(3).default(""),
+      city: z.string().trim().max(120).default(""),
+      website: z.string().trim().max(300).default(""),
+      offer: z.string().trim().min(10).max(1200),
+      lookingFor: z.string().trim().max(800).default(""),
+      projectTypes: z.string().trim().max(400).default(""),
+      listCatalogueInMarket: z.boolean().default(false),
+    }),
+    response: z.object({ message: z.string() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const mine = await myPartner(ctx);
+      if (!mine) throw new Error("You have no partner application to edit. Apply to partner first.");
+      if (mine.status === "suspended")
+        throw new Error("Your partnership is suspended by the founder, so the profile cannot be edited. Contact ARCHSPHERE about the suspension.");
+      if (mine.status === "declined" || mine.status === "withdrawn")
+        throw new Error("That application is closed. Apply again with the updated details.");
+      if (mine.status === "approved") {
+        const locked: string[] = [];
+        if (args.companyName !== mine.companyName) locked.push("company name");
+        if (args.partnerType !== mine.partnerType) locked.push("partner type");
+        if (args.country !== mine.country) locked.push("country");
+        if (args.contactEmail.toLowerCase() !== mine.contactEmail) locked.push("contact email");
+        if (locked.length)
+          throw new Error(`An approved partner's ${locked.join(", ")} cannot be changed here — that is the identity the founder approved. Ask the founder to review the change; everything else on the profile can be edited freely.`);
+      }
+      await ctx.db<typeof schema>().update(schema.partners).set({
+        companyName: args.companyName, partnerType: args.partnerType,
+        contactName: args.contactName,
+        contactEmail: args.contactEmail.toLowerCase(),
+        country: args.country, countryCode: args.countryCode.toUpperCase(),
+        city: args.city, website: args.website, offer: args.offer,
+        lookingFor: args.lookingFor, projectTypes: args.projectTypes,
+        listCatalogueInMarket: args.listCatalogueInMarket,
+        updatedAt: new Date(),
+      }).where(eq(schema.partners.id, mine.id));
+      await logActivity(ctx, null,
+        mine.status === "approved" ? "Partner profile updated" : "Partner application updated",
+        args.companyName, PARTNER_TYPE_LABELS[args.partnerType],
+        { division: "connect", entityType: "partner", entityId: mine.id });
+      ctx.invalidateQueries();
+      return {
+        message: mine.status === "approved"
+          ? "Partner profile updated. The Connect directory and Market listing now show the new details."
+          : "Application updated. The founder will decide on these details.",
+      };
+    },
+  }),
+
+  withdrawPartnerApplication: defineAction({
+    description:
+      "Withdraws the caller's own pending partner application, or ends their approved partnership: listings and the Verified Partner badge come down immediately and partner-to-partner actions stop.",
+    request: z.object({}),
+    response: z.object({ message: z.string() }),
+    async handler(ctx) {
+      requireWorkspace(ctx);
+      const mine = await myPartner(ctx);
+      if (!mine || !["pending", "approved"].includes(mine.status))
+        throw new Error("There is no live application or partnership to withdraw.");
+      await ctx.db<typeof schema>().update(schema.partners).set({
+        status: "withdrawn", updatedAt: new Date(),
+      }).where(eq(schema.partners.id, mine.id));
+      await logActivity(ctx, null,
+        mine.status === "approved" ? "Partnership withdrawn by partner" : "Partner application withdrawn",
+        mine.companyName, PARTNER_TYPE_LABELS[mine.partnerType],
+        { division: "connect", entityType: "partner", entityId: mine.id });
+      ctx.invalidateQueries();
+      return {
+        message: mine.status === "approved"
+          ? `${mine.companyName} is no longer an ARCHSPHERE partner. Its listings and badge are down. Projects it was invited into are unchanged — project owners control that access.`
+          : `The application for ${mine.companyName} is withdrawn. You can apply again at any time.`,
+      };
+    },
+  }),
+
+  decidePartnerApplication: defineAction({
+    description:
+      "Founder-only partner decision: approve a pending application (the company is listed with the Verified Partner badge from that moment), decline it with a reason, suspend an approved partner (listings and badge come down), or reinstate a suspended partner. No partnership goes live without this approval.",
+    request: z.object({
+      id: z.number().int(),
+      decision: z.enum(["approve", "decline", "suspend", "reinstate"]),
+      reason: z.string().trim().max(800).default(""),
+    }),
+    response: z.object({ message: z.string() }),
+    async handler(ctx, args) {
+      const identity = requireWorkspace(ctx);
+      if (identity.kind !== "owner")
+        throw new Error("Only the founder approves, declines, suspends or reinstates partners. Your application is decided in the Partner Hub — no company can approve itself.");
+      const db = ctx.db<typeof schema>();
+      const [partner] = await db.select().from(schema.partners)
+        .where(eq(schema.partners.id, args.id));
+      if (!partner) throw new Error("That partner application no longer exists.");
+      const transitions: Record<typeof args.decision, PartnerRow["status"][]> = {
+        approve: ["pending"], decline: ["pending"],
+        suspend: ["approved"], reinstate: ["suspended"],
+      };
+      if (!transitions[args.decision].includes(partner.status))
+        throw new Error(`${partner.companyName} is ${partner.status}, so it cannot be ${args.decision === "approve" ? "approved" : args.decision === "decline" ? "declined" : args.decision === "suspend" ? "suspended" : "reinstated"} from here.`);
+      if ((args.decision === "decline" || args.decision === "suspend") && !args.reason)
+        throw new Error(args.decision === "decline"
+          ? "Record why this application is declined — the company sees the reason and can apply again with it addressed."
+          : "Record why this partnership is suspended — the company sees the reason.");
+      const status = args.decision === "approve" || args.decision === "reinstate"
+        ? "approved" as const
+        : args.decision === "decline" ? "declined" as const : "suspended" as const;
+      await db.update(schema.partners).set({
+        status, decidedBy: actorName(ctx),
+        decidedAt: new Date().toISOString(),
+        decisionReason: args.reason, updatedAt: new Date(),
+      }).where(eq(schema.partners.id, partner.id));
+      await logActivity(ctx, null, `Partner ${args.decision}`, partner.companyName,
+        `${PARTNER_TYPE_LABELS[partner.partnerType]} · ${partner.country}${args.reason ? ` · ${args.reason}` : ""}`,
+        { division: "connect", entityType: "partner", entityId: partner.id,
+          previousValue: partner.status, newValue: status,
+          approvalStatus: status === "approved" ? "approved" : "declined" });
+      ctx.invalidateQueries();
+      return {
+        message: args.decision === "approve"
+          ? `${partner.companyName} is now an approved ${PARTNER_TYPE_LABELS[partner.partnerType].toLowerCase()}: listed in Connect and Market with the Verified Partner badge. Partnership gives it no access to anyone's private projects.`
+          : args.decision === "decline"
+            ? `${partner.companyName}'s application is declined. The reason is recorded and shown to the company; it was never listed.`
+            : args.decision === "suspend"
+              ? `${partner.companyName} is suspended: listings and badge are down and partner actions stop until you reinstate it. Projects it was invited into are unchanged — their owners control that access.`
+              : `${partner.companyName} is reinstated as an approved partner, listed again with the Verified Partner badge.`,
+      };
+    },
+  }),
+
+  postPartnerCollaboration: defineAction({
+    description:
+      "An approved partner posts a collaboration for other partners — what they need or offer, country, project type and the partner type sought. Other approved partners answer it in the Partner Hub.",
+    request: z.object({
+      title: z.string().trim().min(3, "Give the collaboration a clear title.").max(180),
+      body: z.string().trim().min(10, "Say what you need or offer, in a sentence or two.").max(2000),
+      country: z.string().trim().max(80).default(""),
+      countryCode: z.string().trim().max(3).default(""),
+      city: z.string().trim().max(120).default(""),
+      projectType: z.string().trim().max(120).default(""),
+      seekingType: z.enum(["any", "technology", "practice", "supplier", "academic"]).default("any"),
+    }),
+    response: z.object({ id: z.number(), message: z.string() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const partner = await requireApprovedPartner(ctx);
+      const [row] = await ctx.db<typeof schema>().insert(schema.partnerCollaborations).values({
+        partnerId: partner.id, title: args.title, body: args.body,
+        country: args.country || partner.country,
+        countryCode: (args.countryCode || partner.countryCode).toUpperCase(),
+        city: args.city, projectType: args.projectType,
+        seekingType: args.seekingType, status: "open",
+      }).returning();
+      if (!row) throw new Error("Couldn't post the collaboration. Try again.");
+      await logActivity(ctx, null, "Partner collaboration posted", row.title,
+        `${partner.companyName}${row.country ? ` · ${row.country}` : ""}${row.projectType ? ` · ${row.projectType}` : ""}`,
+        { division: "connect", entityType: "partner_collaboration", entityId: row.id });
+      ctx.invalidateQueries();
+      return {
+        id: row.id,
+        message: "Collaboration posted. Approved partners can answer it here; accepting an answer opens no project by itself — joint work starts with an invitation into one shared project.",
+      };
+    },
+  }),
+
+  setPartnerCollaborationStatus: defineAction({
+    description:
+      "Closes or reopens a partner collaboration. The posting partner closes and reopens their own; the founder can close any collaboration as moderation.",
+    request: z.object({
+      id: z.number().int(),
+      status: z.enum(["open", "closed"]),
+    }),
+    response: z.object({ message: z.string() }),
+    async handler(ctx, args) {
+      const identity = requireWorkspace(ctx);
+      const db = ctx.db<typeof schema>();
+      const [collab] = await db.select().from(schema.partnerCollaborations)
+        .where(eq(schema.partnerCollaborations.id, args.id));
+      if (!collab) throw new Error("That collaboration no longer exists.");
+      const mine = await myPartner(ctx);
+      const isPoster = mine?.id === collab.partnerId;
+      if (args.status === "closed" && !isPoster && identity.kind !== "owner")
+        throw new Error("Only the partner who posted this collaboration — or the founder — can close it.");
+      if (args.status === "open") {
+        if (!isPoster) throw new Error("Only the partner who posted this collaboration can reopen it.");
+        await requireApprovedPartner(ctx);
+      }
+      await db.update(schema.partnerCollaborations).set({
+        status: args.status, updatedAt: new Date(),
+      }).where(eq(schema.partnerCollaborations.id, collab.id));
+      ctx.invalidateQueries();
+      return {
+        message: args.status === "closed"
+          ? "Collaboration closed. Answers already received stay on the record."
+          : "Collaboration reopened. Approved partners can answer it again.",
+      };
+    },
+  }),
+
+  respondToPartnerCollaboration: defineAction({
+    description:
+      "An approved partner answers another partner's open collaboration. The answer is visible to the poster, the responder and the founder; it grants no project access.",
+    request: z.object({
+      collaborationId: z.number().int(),
+      message: z.string().trim()
+        .min(3, "Write a short answer — what you can bring to this collaboration.")
+        .max(1500),
+    }),
+    response: z.object({ message: z.string() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const partner = await requireApprovedPartner(ctx);
+      const db = ctx.db<typeof schema>();
+      const [collab] = await db.select().from(schema.partnerCollaborations)
+        .where(eq(schema.partnerCollaborations.id, args.collaborationId));
+      if (!collab) throw new Error("That collaboration no longer exists.");
+      if (collab.partnerId === partner.id)
+        throw new Error("This is your own collaboration — other partners answer it.");
+      if (collab.status !== "open")
+        throw new Error("This collaboration is closed, so it is no longer taking answers.");
+      if (collab.seekingType !== "any" && collab.seekingType !== partner.partnerType)
+        throw new Error(`This collaboration is seeking a ${PARTNER_TYPE_LABELS[collab.seekingType].toLowerCase()}. Your company is a ${PARTNER_TYPE_LABELS[partner.partnerType].toLowerCase()}, so it cannot answer this one.`);
+      const [poster] = await db.select().from(schema.partners)
+        .where(eq(schema.partners.id, collab.partnerId));
+      if (!poster || poster.status !== "approved")
+        throw new Error("The partner who posted this is no longer an approved partner, so answers are paused.");
+      const existing = (await db.select().from(schema.partnerCollaborationResponses)
+        .where(eq(schema.partnerCollaborationResponses.collaborationId, collab.id)))
+        .find((r) => r.partnerId === partner.id);
+      if (existing && existing.status === "accepted")
+        throw new Error("Your answer was already accepted. Talk to the poster directly — or wait for their project invitation.");
+      if (existing && existing.status === "declined")
+        throw new Error("The poster declined your earlier answer to this collaboration.");
+      if (existing) {
+        await db.update(schema.partnerCollaborationResponses).set({
+          message: args.message, status: "interested", updatedAt: new Date(),
+        }).where(eq(schema.partnerCollaborationResponses.id, existing.id));
+      } else {
+        await db.insert(schema.partnerCollaborationResponses).values({
+          collaborationId: collab.id, partnerId: partner.id,
+          message: args.message, status: "interested",
+        });
+      }
+      await logActivity(ctx, null, "Partner collaboration answered", collab.title,
+        `${partner.companyName} → ${poster.companyName}`,
+        { division: "connect", entityType: "partner_collaboration", entityId: collab.id });
+      ctx.invalidateQueries();
+      return {
+        message: `Answer sent to ${poster.companyName}. They decide here in the Partner Hub; if you work together, joint work happens inside one shared project they invite you into.`,
+      };
+    },
+  }),
+
+  decidePartnerCollaborationResponse: defineAction({
+    description:
+      "The partner who posted a collaboration accepts or declines another partner's answer. Accepting opens no project by itself — invite the partner into a shared project when you are ready to work together.",
+    request: z.object({
+      responseId: z.number().int(),
+      decision: z.enum(["accept", "decline"]),
+    }),
+    response: z.object({ message: z.string() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const partner = await requireApprovedPartner(ctx);
+      const db = ctx.db<typeof schema>();
+      const [response] = await db.select().from(schema.partnerCollaborationResponses)
+        .where(eq(schema.partnerCollaborationResponses.id, args.responseId));
+      if (!response) throw new Error("That answer no longer exists.");
+      const [collab] = await db.select().from(schema.partnerCollaborations)
+        .where(eq(schema.partnerCollaborations.id, response.collaborationId));
+      if (!collab || collab.partnerId !== partner.id)
+        throw new Error("Only the partner who posted the collaboration decides its answers.");
+      if (response.status !== "interested")
+        throw new Error(`That answer is already ${response.status}.`);
+      const [responder] = await db.select().from(schema.partners)
+        .where(eq(schema.partners.id, response.partnerId));
+      await db.update(schema.partnerCollaborationResponses).set({
+        status: args.decision === "accept" ? "accepted" : "declined",
+        updatedAt: new Date(),
+      }).where(eq(schema.partnerCollaborationResponses.id, response.id));
+      ctx.invalidateQueries();
+      return {
+        message: args.decision === "accept"
+          ? `Accepted ${responder?.companyName ?? "the partner"}'s answer. Nothing is opened yet — invite them into one of your projects from their partner profile when you are ready, and they claim that one project with the invitation code.`
+          : `Declined ${responder?.companyName ?? "the partner"}'s answer. They see the decision in the Partner Hub.`,
+      };
+    },
+  }),
+
+  invitePartnerToProject: defineAction({
+    description:
+      "Invites an approved partner into one of the caller's projects for joint work, using the same rules as every ARCHSPHERE invitation: an external, project-scoped grant at the chosen access level, claimed with a single-use code by the partner's account. Partnership alone never opens a private project; the founder or an approved partner who may invite to the project can send this.",
+    request: z.object({
+      partnerId: z.number().int(),
+      projectId: z.number().int(),
+      accessLevel: z.enum(["viewer", "contributor", "approver"]).default("contributor"),
+      message: z.string().trim().max(1000).default(""),
+    }),
+    response: z.object({
+      invitationId: z.number(),
+      inviteCode: z.string().nullable(),
+      message: z.string(),
+    }),
+    async handler(ctx, args) {
+      const identity = requireWorkspace(ctx);
+      const db = ctx.db<typeof schema>();
+      const [partner] = await db.select().from(schema.partners)
+        .where(eq(schema.partners.id, args.partnerId));
+      if (!partner) throw new Error("That partner no longer exists.");
+      if (partner.status !== "approved")
+        throw new Error(`${partner.companyName} is not an approved partner in good standing (${partner.status}), so it cannot be invited through the Partner Hub.`);
+      const mine = await myPartner(ctx);
+      if (mine?.id === partner.id)
+        throw new Error("That is your own company — invite another partner into your project.");
+      if (identity.kind !== "owner") await requireApprovedPartner(ctx);
+      const project = await guardProject(ctx, args.projectId);
+      await requireCapability(ctx, "invite");
+      const [account] = await db.select().from(schema.appUsers)
+        .where(eq(schema.appUsers.id, partner.userId));
+      if (!account)
+        throw new Error(`${partner.companyName}'s partner account no longer exists, so there is no account to invite.`);
+      const email = account.email.trim().toLowerCase();
+      const existing = (await db.select().from(schema.invitations)
+        .where(eq(schema.invitations.projectId, project.id)))
+        .find((i) => i.email.trim().toLowerCase() === email &&
+          (i.status === "sent" || i.status === "accepted"));
+      if (existing)
+        throw new Error(`${partner.companyName} already has a ${existing.status} invitation to ${project.name}. Manage it in the project's Connect tab — revoke it there first if you need to start again.`);
+      const [invitation] = await db.insert(schema.invitations).values({
+        projectId: project.id,
+        name: partner.contactName || partner.companyName,
+        email, organisation: partner.companyName,
+        role: PARTNER_TYPE_LABELS[partner.partnerType],
+        division: "connect", status: "sent",
+        message: args.message,
+        collaboratorType: "external",
+        permissions: `Partner Hub invitation · ${PARTNER_TYPE_LABELS[partner.partnerType]} · access ${args.accessLevel}`,
+        accessLevel: args.accessLevel, sentDate: todayStr(),
+      }).returning();
+      if (!invitation) throw new Error("Couldn't create the invitation. Try again.");
+      const grant = await upsertGrant(ctx, {
+        projectId: project.id, invitationId: invitation.id, orgMemberId: null,
+        email, name: partner.contactName || partner.companyName,
+        collaboratorType: "external", accessLevel: args.accessLevel,
+        professionalRole: partner.partnerType === "supplier"
+          ? "Supplier" : PARTNER_TYPE_LABELS[partner.partnerType],
+        permissions: invitation.permissions,
+      });
+      await logActivity(ctx, project.id, "Partner invited to project",
+        partner.companyName,
+        `${PARTNER_TYPE_LABELS[partner.partnerType]} · access ${args.accessLevel} · external, this project only`,
+        { division: "connect", entityType: "partner", entityId: partner.id });
+      ctx.invalidateQueries();
+      return {
+        invitationId: invitation.id,
+        inviteCode: grant?.inviteCode ?? null,
+        message: `${partner.companyName} is invited into ${project.name} as an external ${args.accessLevel}. Send them the single-use code shown here; they sign in with their partner account (${email}) and enter it to claim this one project — no other project or workspace opens.`,
+      };
+    },
+  }),
+
   saveProduct: defineAction({
     description: "Adds or edits a marketplace catalogue line — a material or product with a real quoted price, unit and lead time.",
     request: z.object({
@@ -5081,7 +7156,9 @@ const RawActions = {
       currency: z.string().trim().min(1).max(8).default("USD"),
       leadTimeDays: z.number().int().min(0).max(3650).nullable().default(null),
       notes: z.string().trim().max(1000).default(""),
-      source: z.string().trim().max(160).default(""),
+      // Trust control (Phase 1): a catalogue price without a source is
+      // not intelligence. The source is required on create and on edit.
+      source: z.string().trim().min(1, "Name the source of this price — the quotation it came from.").max(160),
       sourceDate: dateStr.nullable().default(null),
       confidence: z.enum(["unknown", "low", "medium", "high"]).default("unknown"),
       brand: z.string().trim().max(100).default(""),
@@ -5142,6 +7219,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
       await guardEntity(ctx, "assets", args.id);
       const db = ctx.db<typeof schema>();
       const { id, ...fields } = args;
@@ -5164,6 +7242,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardEntity(ctx, "assets", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
       const db = ctx.db<typeof schema>();
       await db.delete(schema.maintenanceLogs).where(eq(schema.maintenanceLogs.assetId, args.id));
       await db.delete(schema.assets).where(eq(schema.assets.id, args.id));
@@ -5187,6 +7266,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
       await guardEntity(ctx, "assets", args.assetId);
       const db = ctx.db<typeof schema>();
       const [row] = await db.insert(schema.maintenanceLogs).values(args).returning();
@@ -5208,6 +7288,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardEntity(ctx, "maintenanceLogs", args.id);
+      requireWriteAccess(ctx);
       const db = ctx.db<typeof schema>();
       const [log] = await db.select().from(schema.maintenanceLogs).where(eq(schema.maintenanceLogs.id, args.id));
       await db.update(schema.maintenanceLogs).set({ status: args.status }).where(eq(schema.maintenanceLogs.id, args.id));
@@ -5228,6 +7309,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardEntity(ctx, "maintenanceLogs", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
       await ctx.db<typeof schema>().delete(schema.maintenanceLogs).where(eq(schema.maintenanceLogs.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
@@ -5455,7 +7537,8 @@ const RawActions = {
         kind: z.enum(["drawing", "model", "document", "report", "specification"]),
         title: z.string(), reference: z.string(), revision: z.string(),
         status: z.enum(["draft", "for_review", "issued", "approved", "superseded"]),
-        documentId: z.number().nullable(), notes: z.string(), createdAt: z.string(),
+        documentId: z.number().nullable(), notes: z.string(),
+        checkedBy: z.string(), approvedBy: z.string(), createdAt: z.string(),
       })),
       approvals: z.array(z.object({
         id: z.number(), projectId: z.number(), division: z.string(), title: z.string(), requestedFrom: z.string(),
@@ -5501,7 +7584,7 @@ const RawActions = {
   }),
 
   saveRevision: defineAction({
-    description: "Records or edits a drawing, model, document, report or specification revision, with its issue status and optional linked file.",
+    description: "Records or edits a drawing, model, document, report or specification revision. Issuing requires a named checker and approval requires a named authorised professional; issued, approved and superseded revisions are preserved and cannot be edited or deleted.",
     request: z.object({
       id: z.number().int().nullable().default(null),
       projectId: z.number().int(),
@@ -5513,14 +7596,30 @@ const RawActions = {
       status: z.enum(["draft", "for_review", "issued", "approved", "superseded"]).default("draft"),
       documentId: z.number().int().nullable().default(null),
       notes: z.string().trim().max(1000).default(""),
+      checkedBy: z.string().trim().max(160).default(""),
+      approvedBy: z.string().trim().max(160).default(""),
     }),
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       requireWorkspace(ctx);
       if (args.status === "issued" || args.status === "approved") await requireCapability(ctx, "issue_revisions");
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
       await guardEntity(ctx, "revisions", args.id);
+      // Professional review gate: no revision issues itself, and no
+      // conceptual drawing becomes approved without named people.
+      if ((args.status === "issued" || args.status === "approved") && !args.checkedBy)
+        throw new Error("Issuing needs a named checker. Who checked this revision?");
+      if (args.status === "approved" && !args.approvedBy)
+        throw new Error("Approval needs a named authorised professional. Who approved this revision?");
       const db = ctx.db<typeof schema>();
+      if (args.id) {
+        const [existing] = await db.select().from(schema.revisions).where(eq(schema.revisions.id, args.id));
+        if (existing && ["issued", "approved", "superseded"].includes(existing.status))
+          throw new Error(
+            `${existing.reference || existing.title} rev ${existing.revision} is ${existing.status} and is preserved as issued history. ` +
+            "Record a new revision instead of editing it — the current approved version must stay identifiable.");
+      }
       const { id, ...fields } = args;
       // Issuing a newer revision supersedes older live ones with the same reference.
       if (fields.reference && (fields.status === "issued" || fields.status === "approved")) {
@@ -5565,8 +7664,13 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardEntity(ctx, "revisions", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
       const db = ctx.db<typeof schema>();
       const [r] = await db.select().from(schema.revisions).where(eq(schema.revisions.id, args.id));
+      if (r && ["issued", "approved", "superseded"].includes(r.status))
+        throw new Error(
+          `${r.reference || r.title} rev ${r.revision} is ${r.status} revision history and cannot be deleted. ` +
+          "Supersede it with a newer revision so previous versions stay preserved.");
       await db.delete(schema.revisions).where(eq(schema.revisions.id, args.id));
       if (r) await logActivity(ctx, r.projectId, "Deleted revision", `${r.reference || r.title} rev ${r.revision}`);
       ctx.invalidateQueries();
@@ -5593,6 +7697,7 @@ const RawActions = {
       requireWorkspace(ctx);
       if (args.status !== "pending") await requireCapability(ctx, "approve");
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
       await guardEntity(ctx, "approvals", args.id);
       if (args.status !== "pending" && !args.decidedBy)
         throw new Error("A decision needs a named person. Who decided this?");
@@ -5640,6 +7745,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardEntity(ctx, "approvals", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
       const db = ctx.db<typeof schema>();
       const [a] = await db.select().from(schema.approvals).where(eq(schema.approvals.id, args.id));
       await db.delete(schema.approvals).where(eq(schema.approvals.id, args.id));
@@ -5669,6 +7775,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
       await guardEntity(ctx, "issues", args.id);
       const db = ctx.db<typeof schema>();
       const { id, ...fields } = args;
@@ -5698,6 +7805,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardEntity(ctx, "issues", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
       await ctx.db<typeof schema>().delete(schema.issues).where(eq(schema.issues.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
@@ -5718,10 +7826,10 @@ const RawActions = {
       const q = args.query.toLowerCase();
       const hit = (...fields: (string | null | undefined)[]) =>
         fields.some((f) => f?.toLowerCase().includes(q));
-      const [projects, tasks, notes, docs, boq, rooms, assets, revs, iss, directory, products,
+      const [tasks, notes, docs, boq, rooms, assets, revs, iss, directory, products,
         elements, rfis, changes, field, appr, team, parcels, calcs, rfqs, quotes, impacts, decisionRows, riskRows, submittalRows, standardRows] =
         await Promise.all([
-          db.select().from(schema.projects), db.select().from(schema.tasks),
+          db.select().from(schema.tasks),
           db.select().from(schema.notes), db.select().from(schema.documents),
           db.select().from(schema.boqItems), db.select().from(schema.rooms),
           db.select().from(schema.assets), db.select().from(schema.revisions),
@@ -5736,11 +7844,14 @@ const RawActions = {
           db.select().from(schema.submittals), db.select().from(schema.standards),
         ]);
       const wk = workspaceKeyOf(ctx);
-      const ownProjects = projects.filter((x) => x.workspaceKey === wk);
-      const ownIds = new Set(ownProjects.map((x) => x.id));
+      // Own projects plus projects shared with this account (Phase 7);
+      // workspace-only documents inside a shared project stay unsearchable.
+      const { projects: scopedProjects, access: projectAccessMap } = await accessibleProjects(ctx);
+      const ownIds = new Set(scopedProjects.map((x) => x.id));
       const inOwn = <T extends { projectId: number }>(rows: T[]) => rows.filter((r) => ownIds.has(r.projectId));
-      const scopedProjects = ownProjects;
-      const scopedTasks = inOwn(tasks), scopedNotes = inOwn(notes), scopedDocs = inOwn(docs);
+      const scopedTasks = inOwn(tasks), scopedNotes = inOwn(notes);
+      const scopedDocs = inOwn(docs).filter((d) =>
+        !(projectAccessMap.get(d.projectId)?.shared && d.accessLevel === "workspace"));
       const scopedBoq = inOwn(boq), scopedRooms = inOwn(rooms), scopedAssets = inOwn(assets);
       const scopedRevs = inOwn(revs), scopedIss = inOwn(iss);
       const scopedDirectory = directory.filter((d) => d.workspaceKey === wk);
@@ -5936,8 +8047,9 @@ const RawActions = {
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "approve");
       await guardEntity(ctx, "impactItems", args.id);
+      requireWriteAccess(ctx, { allowApprover: true });
+      await requireCapability(ctx, "approve");
       const db = ctx.db<typeof schema>();
       const [item] = await db.select().from(schema.impactItems).where(eq(schema.impactItems.id, args.id));
       if (!item) throw new Error("That review no longer exists.");
@@ -6077,12 +8189,12 @@ const RawActions = {
 
   generateAgentAnswer: defineAction({
     description:
-      "Generates and saves the agent's fast first answer to a saved Intelligence question \u2014 answer-first, works before any project exists, no plot or budget required. Idempotent: if the answer already landed (e.g. a dropped connection retried), it returns the saved answer instead of generating again. Detail follows via expandAgentAnswer.",
+      "Generates and saves the agent's fast first answer to a saved Intelligence question — answer-first, works before any project exists, no plot or budget required. Progressive rendering: a short opening is saved first and the full structured answer replaces it in place; `partial` is true only when the short answer landed but the full answer did not. Idempotent: if the answer already landed (e.g. a dropped connection retried), it returns the saved answer instead of generating again. Detail follows via expandAgentAnswer.",
     request: z.object({
       conversationId: z.number().int(),
       questionId: z.number().int(),
     }),
-    response: z.object({ conversationId: z.number(), messageId: z.number(), answered: z.boolean() }),
+    response: z.object({ conversationId: z.number(), messageId: z.number(), answered: z.boolean(), partial: z.boolean() }),
     async handler(ctx, args) {
       return generateAgentAnswerInternal(ctx, args.conversationId, args.questionId);
     },
@@ -6111,7 +8223,7 @@ const RawActions = {
       message: z.string().trim().min(1).max(2000),
       idempotencyKey: z.string().trim().max(80).default(""),
     }),
-    response: z.object({ conversationId: z.number(), messageId: z.number(), answered: z.boolean() }),
+    response: z.object({ conversationId: z.number(), messageId: z.number(), answered: z.boolean(), partial: z.boolean() }),
     async handler(ctx, args) {
       const started = await startAgentQuestionInternal(ctx, args);
       return generateAgentAnswerInternal(ctx, started.conversationId, started.questionId);
@@ -6494,6 +8606,8 @@ const RawActions = {
         impactEvents: schema.impactEvents, impactItems: schema.impactItems,
         decisions: schema.decisions, risks: schema.risks,
         standards: schema.standards, submittals: schema.submittals,
+        walls: schema.walls, gisSnapshots: schema.gisSnapshots,
+        clashRuns: schema.clashRuns, structuralRuns: schema.structuralRuns,
       };
       const raw: Record<string, Record<string, unknown>[]> = {};
       for (const [name, table] of Object.entries(tables)) {
@@ -6541,11 +8655,11 @@ const RawActions = {
 
   getProjectTools: defineAction({
     description:
-      "The working-tool records for a project: BIM Explorer elements and saved views, federated discipline models, topic comments, site constraints and candidate parcels, CDE transmittals, RFIs, change events and field records.",
+      "The working-tool records for a project: BIM Explorer elements and saved views (BIM, Build table and Studio views, all on the project record), federated discipline models, topic comments, site constraints and candidate parcels, CDE transmittals, RFIs, change events and field records.",
     request: z.object({ projectId: z.number().int() }),
     response: z.object({
       elements: z.array(elementShape),
-      savedViews: z.array(z.object({ id: z.number(), name: z.string(), config: z.string() })),
+      savedViews: z.array(z.object({ id: z.number(), surface: z.enum(["bim", "build", "studio"]), name: z.string(), config: z.string() })),
       disciplineModels: z.array(disciplineModelShape),
       comments: z.array(z.object({
         id: z.number(), issueId: z.number(), author: z.string(), body: z.string(), createdAt: z.string(),
@@ -6583,7 +8697,7 @@ const RawActions = {
       const c = cons[0];
       return {
         elements: elements.map(({ createdAt: _c, ...r }) => r),
-        savedViews: views.map((v) => ({ id: v.id, name: v.name, config: v.config })),
+        savedViews: views.map((v) => ({ id: v.id, surface: v.surface, name: v.name, config: v.config })),
         disciplineModels: models.map((m) => ({ ...m, createdAt: m.createdAt.toISOString() })),
         comments: comments.map((x) => ({
           id: x.id, issueId: x.issueId, author: x.author, body: x.body, createdAt: x.createdAt.toISOString(),
@@ -6634,8 +8748,9 @@ const RawActions = {
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "author_model");
       await guardEntity(ctx, "modelElements", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
+      await requireCapability(ctx, "author_model");
       const db = ctx.db<typeof schema>();
       const [before] = await db.select().from(schema.modelElements).where(eq(schema.modelElements.id, args.id));
       await db.delete(schema.modelElements).where(eq(schema.modelElements.id, args.id));
@@ -6647,6 +8762,481 @@ const RawActions = {
         });
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+
+  /* ---------------------------------------------------------------- */
+  /* Items 1–5 of the honestly-not-done list (migration 0026): walls   */
+  /* as CAD elements, live GIS from open sources, 3D solid clash and   */
+  /* a preliminary linear-elastic frame solver.                        */
+  /* ---------------------------------------------------------------- */
+
+  saveWall: defineAction({
+    description: "Adds or edits a wall element — a plan segment with thickness, height, material and structural role. Walls are the CAD drafting primitive: they draw in the Studio plan, extrude into the 3D model and IFC export, feed the takeoff, and are clash-checked as solids.",
+    request: z.object({
+      id: z.number().int().nullable().default(null),
+      projectId: z.number().int(),
+      level: z.number().int().min(0).max(300).default(0),
+      name: z.string().trim().min(1).max(160).default("Wall"),
+      x1M: z.number().min(-100).max(1e5),
+      y1M: z.number().min(-100).max(1e5),
+      x2M: z.number().min(-100).max(1e5),
+      y2M: z.number().min(-100).max(1e5),
+      thicknessMm: z.number().positive().max(2000).default(225),
+      heightM: z.number().positive().max(100).default(3.1),
+      material: z.string().trim().max(80).default(""),
+      role: z.enum(["load_bearing", "non_load_bearing", "partition", "retaining"]).default("non_load_bearing"),
+      layer: z.string().trim().max(40).default("walls"),
+      status: z.enum(["modelled", "coordinated", "issued", "built"]).default("modelled"),
+      notes: z.string().trim().max(600).default(""),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await requireCapability(ctx, "author_model");
+      await guardProject(ctx, args.projectId);
+      await guardEntity(ctx, "walls", args.id);
+      const db = ctx.db<typeof schema>();
+      const { id, ...fields } = args;
+      if (Math.hypot(fields.x2M - fields.x1M, fields.y2M - fields.y1M) < 0.05)
+        throw new Error("A wall needs two distinct endpoints at least 50 mm apart.");
+      let rowId = id;
+      if (id) await db.update(schema.walls).set(fields).where(eq(schema.walls.id, id));
+      else {
+        const [row] = await db.insert(schema.walls).values(fields).returning();
+        if (!row) throw new Error("Couldn't save the wall.");
+        rowId = row.id;
+      }
+      await recordImpact(ctx, args.projectId, {
+        origin: "studio", entityType: "wall", entityId: rowId,
+        title: `Wall ${id ? "changed" : "added"} — ${fields.name} (${fields.thicknessMm} mm, ${fields.heightM} m, ${fields.role.replaceAll("_", " ")})`,
+        items: await modelChangeItems(ctx, args.projectId),
+      });
+      ctx.invalidateQueries();
+      return { id: rowId! };
+    },
+  }),
+
+  deleteWall: defineAction({
+    description: "Removes a wall element from the Studio plan and the model.",
+    request: idOnly,
+    response: ok,
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardEntity(ctx, "walls", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
+      await requireCapability(ctx, "author_model");
+      const db = ctx.db<typeof schema>();
+      const [before] = await db.select().from(schema.walls).where(eq(schema.walls.id, args.id));
+      await db.delete(schema.walls).where(eq(schema.walls.id, args.id));
+      if (before)
+        await recordImpact(ctx, before.projectId, {
+          origin: "studio", entityType: "wall", entityId: args.id,
+          title: `Wall removed — ${before.name}`,
+          items: await modelChangeItems(ctx, before.projectId),
+        });
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  getSiteGis: defineAction({
+    description: "The latest live-GIS snapshot for a project: reverse-geocoded place (Nominatim / OpenStreetMap), nearby features (Overpass), and the authoritative layers that are not available with the exact source each would need. Returns null before the first fetch — nothing is invented to fill the map.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      snapshot: gisSnapshotShape.nullable(),
+      unavailable: z.array(z.object({ layer: z.string(), neededSource: z.string(), note: z.string() })),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const project = await guardProject(ctx, args.projectId);
+      const db = ctx.db<typeof schema>();
+      const [row] = await db.select().from(schema.gisSnapshots)
+        .where(eq(schema.gisSnapshots.projectId, args.projectId))
+        .orderBy(desc(schema.gisSnapshots.id)).limit(1);
+      const unavailable = unavailableLayers(project.jurisdiction || "", project.country || "", project.countryCode || null);
+      if (!row) return { snapshot: null, unavailable };
+      return { snapshot: shapeGisSnapshot(row, unavailable), unavailable };
+    },
+  }),
+
+  refreshSiteGis: defineAction({
+    description: "Fetches live GIS for the project's recorded coordinates from Nominatim (place) and Overpass (nearby features) and stores the snapshot with its source and fetch date. A snapshot less than 10 minutes old is returned as-is unless forced, so the open services are not hammered. Coordinates must be recorded first.",
+    request: z.object({ projectId: z.number().int(), force: z.boolean().default(false) }),
+    response: z.object({
+      id: z.number(), status: z.enum(["ok", "partial", "failed"]),
+      placeName: z.string(), nearbyCount: z.number(), error: z.string(), fetchedAt: z.string(),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const project = await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      const db = ctx.db<typeof schema>();
+      const [site] = await db.select().from(schema.siteAnalyses)
+        .where(eq(schema.siteAnalyses.projectId, args.projectId));
+      const lat = project.latitude ?? site?.latitude ?? null;
+      const lon = project.longitude ?? site?.longitude ?? null;
+      if (lat == null || lon == null)
+        throw new Error("Record the project coordinates first — Site → Edit analysis, or pick the place when creating the project.");
+      const [latest] = await db.select().from(schema.gisSnapshots)
+        .where(eq(schema.gisSnapshots.projectId, args.projectId))
+        .orderBy(desc(schema.gisSnapshots.id)).limit(1);
+      if (!args.force && latest && Date.now() - latest.fetchedAt.getTime() < 10 * 60 * 1000)
+        return {
+          id: latest.id, status: latest.status,
+          placeName: (safeJson<Record<string, unknown>>(latest.placeJson, {}) as { displayName?: string }).displayName ?? "",
+          nearbyCount: safeJson(latest.nearbyJson, []).length,
+          error: latest.error, fetchedAt: latest.fetchedAt.toISOString(),
+        };
+      const result = await fetchSiteGis(lat, lon, project.jurisdiction || "", project.country || "", project.countryCode || null, project.timezone || null);
+      const [row] = await db.insert(schema.gisSnapshots).values({
+        projectId: args.projectId, latitude: lat, longitude: lon,
+        placeJson: JSON.stringify(result.place ?? {}),
+        nearbyJson: JSON.stringify(result.nearby),
+        unavailableJson: JSON.stringify(result.unavailable),
+        extraJson: JSON.stringify(result.extra),
+        status: result.status, error: result.error,
+      }).returning();
+      if (!row) throw new Error("Couldn't store the GIS snapshot.");
+      await logActivity(ctx, args.projectId, "Live GIS refreshed",
+        result.place?.displayName ?? "Place lookup returned nothing",
+        `${result.nearby.length} nearby features from OpenStreetMap · ${result.status}${result.error ? ` · ${result.error}` : ""}`);
+      ctx.invalidateQueries();
+      return {
+        id: row.id, status: result.status,
+        placeName: result.place?.displayName ?? "",
+        nearbyCount: result.nearby.length, error: result.error,
+        fetchedAt: row.fetchedAt.toISOString(),
+      };
+    },
+  }),
+
+  getExternalGisLayers: defineAction({
+    description: "Registered external GIS layers for a project: public GeoJSON feeds (e.g. a planning authority's open-data feed) that were fetched and validated before being stored. No key or secret is stored.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      layers: z.array(z.object({
+        id: z.number(), layer: z.string(), sourceName: z.string(), sourceUrl: z.string(),
+        status: z.string(), featureCount: z.number(),
+        bbox: z.array(z.number()).nullable(), propertyKeys: z.array(z.string()),
+        error: z.string(), lastCheckedAt: z.string().nullable(), createdAt: z.string(),
+      })),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      const rows = await ctx.db<typeof schema>().select().from(schema.gisExternalLayers)
+        .where(eq(schema.gisExternalLayers.projectId, args.projectId))
+        .orderBy(desc(schema.gisExternalLayers.id));
+      return {
+        layers: rows.map((r) => ({
+          id: r.id, layer: r.layer, sourceName: r.sourceName, sourceUrl: r.sourceUrl,
+          status: r.status, featureCount: r.featureCount,
+          bbox: safeJson<number[] | null>(r.bboxJson, null),
+          propertyKeys: safeJson<string[]>(r.propertyKeysJson, []),
+          error: r.error, lastCheckedAt: r.lastCheckedAt?.toISOString() ?? null,
+          createdAt: r.createdAt.toISOString(),
+        })),
+      };
+    },
+  }),
+
+  saveExternalGisLayer: defineAction({
+    description: "Registers an external GIS layer: fetches the public GeoJSON URL, validates it really serves a GeoJSON FeatureCollection, and stores the record with its feature count and bounding box. A URL that does not serve GeoJSON is rejected, not stored. No key or secret is stored.",
+    request: z.object({
+      projectId: z.number().int(),
+      layer: z.string().trim().min(1).max(80),
+      sourceName: z.string().trim().max(120).default(""),
+      sourceUrl: z.string().trim().min(1).max(2000),
+    }),
+    response: z.object({
+      id: z.number(), layer: z.string(), sourceName: z.string(), sourceUrl: z.string(),
+      status: z.string(), featureCount: z.number(),
+      bbox: z.array(z.number()).nullable(), propertyKeys: z.array(z.string()),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      const checked = await fetchExternalGeoJsonLayer(args.sourceUrl);
+      const db = ctx.db<typeof schema>();
+      const [row] = await db.insert(schema.gisExternalLayers).values({
+        projectId: args.projectId, workspaceKey: workspaceKeyOf(ctx),
+        layer: args.layer, sourceName: args.sourceName, sourceUrl: args.sourceUrl,
+        status: "ok", featureCount: checked.featureCount,
+        bboxJson: JSON.stringify(checked.bbox),
+        propertyKeysJson: JSON.stringify(checked.propertyKeys),
+        error: "", lastCheckedAt: new Date(),
+      }).returning();
+      if (!row) throw new Error("Couldn't store the external GIS layer.");
+      await logActivity(ctx, args.projectId, "External GIS layer registered",
+        `${args.layer} — ${args.sourceName || args.sourceUrl}`,
+        `${checked.featureCount} features in the GeoJSON feed`);
+      ctx.invalidateQueries();
+      return {
+        id: row.id, layer: row.layer, sourceName: row.sourceName, sourceUrl: row.sourceUrl,
+        status: row.status, featureCount: row.featureCount, bbox: checked.bbox,
+        propertyKeys: checked.propertyKeys,
+      };
+    },
+  }),
+
+  deleteExternalGisLayer: defineAction({
+    description: "Removes a registered external GIS layer from the project.",
+    request: z.object({ projectId: z.number().int(), layerId: z.number().int() }),
+    response: z.object({ deleted: z.boolean() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      await ctx.db<typeof schema>().delete(schema.gisExternalLayers)
+        .where(and(
+          eq(schema.gisExternalLayers.id, args.layerId),
+          eq(schema.gisExternalLayers.projectId, args.projectId),
+        ));
+      ctx.invalidateQueries();
+      return { deleted: true };
+    },
+  }),
+
+  runSolidClash: defineAction({
+    description: "Runs genuine 3D solid clash detection over the project's walls and placed model elements: oriented-box overlap in plan (separating-axis + intersection polygon) combined with height-range overlap, giving a real overlap area and volume in m³ for each finding. Wall corners meeting at a junction are recognised, not flagged. Doors and windows through walls are reported as openings needing a lintel detail, not as mistakes. Stores the run so it can be re-read and promoted to coordination topics.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      runId: z.number(),
+      findings: z.array(clashFindingShape),
+      solidsChecked: z.number(), clashesFound: z.number(), openingsFound: z.number(),
+      coverageNote: z.string(), runAt: z.string(),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      const db = ctx.db<typeof schema>();
+      const [walls, elements, rooms] = await Promise.all([
+        db.select().from(schema.walls).where(eq(schema.walls.projectId, args.projectId)).orderBy(asc(schema.walls.id)),
+        db.select().from(schema.modelElements).where(eq(schema.modelElements.projectId, args.projectId)).orderBy(asc(schema.modelElements.id)),
+        db.select().from(schema.rooms).where(eq(schema.rooms.projectId, args.projectId)),
+      ]);
+      const floorHeight = Math.max(3.1, ...rooms.map((r) => r.heightM ?? 0).filter((h) => h > 0));
+      const result = runSolidClash(
+        walls.map((w) => ({
+          id: w.id, level: w.level, name: w.name, x1M: w.x1M, y1M: w.y1M, x2M: w.x2M, y2M: w.y2M,
+          thicknessMm: w.thicknessMm, heightM: w.heightM, material: w.material, role: w.role,
+        })),
+        elements.map((e) => ({
+          id: e.id, level: e.level, name: e.name, discipline: e.discipline, elementType: e.elementType,
+          xM: e.xM, yM: e.yM, widthM: e.widthM, depthM: e.depthM, heightM: e.heightM,
+          thicknessMm: e.thicknessMm, lengthM: e.lengthM, rotationDeg: e.rotationDeg, roomId: e.roomId,
+        })),
+        floorHeight,
+      );
+      const [row] = await db.insert(schema.clashRuns).values({
+        projectId: args.projectId, findingsJson: JSON.stringify(result.findings),
+        solidsChecked: result.solidsChecked, clashesFound: result.clashesFound,
+        openingsFound: result.openingsFound, coverageNote: result.coverageNote,
+      }).returning();
+      if (!row) throw new Error("Couldn't store the clash run.");
+      await logActivity(ctx, args.projectId, "3D solid clash run",
+        `${result.clashesFound} clashes, ${result.openingsFound} openings`,
+        `${result.solidsChecked} solids checked · ${result.coverageNote}`);
+      ctx.invalidateQueries();
+      return {
+        runId: row.id, findings: result.findings,
+        solidsChecked: result.solidsChecked, clashesFound: result.clashesFound,
+        openingsFound: result.openingsFound, coverageNote: result.coverageNote,
+        runAt: row.runAt.toISOString(),
+      };
+    },
+  }),
+
+  getClashRuns: defineAction({
+    description: "Stored 3D solid-clash runs for a project, newest first.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      runs: z.array(clashRunShape),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      const rows = await ctx.db<typeof schema>().select().from(schema.clashRuns)
+        .where(eq(schema.clashRuns.projectId, args.projectId))
+        .orderBy(desc(schema.clashRuns.id)).limit(10);
+      return { runs: rows.map(shapeClashRun) };
+    },
+  }),
+
+  runFrameAnalysis: defineAction({
+    description: "Runs a preliminary 2D linear-elastic frame analysis (direct stiffness method, 3 DOF per node) on the frame you define: nodes, members with E/I/A, supports, nodal loads and member UDL/point loads. Returns reactions, member end forces, max moment/shear/deflection per member, deflection checks against L/250 and L/360 guidance limits, and an equilibrium self-check. Optional named load cases (e.g. Dead, Live) with combinations (e.g. ULS 1.35×Dead + 1.5×Live) return a worst-case envelope per member. Units: metres, kN, kNm, E in kN/m², I in m⁴, A in m². PRELIMINARY ONLY — first-order, no buckling, no dynamic or seismic actions, never certified engineering. The run is stored with its method and inputs beside its results.",
+    request: z.object({
+      projectId: z.number().int(),
+      title: z.string().trim().min(1).max(160),
+      template: z.string().trim().max(60).default("custom"),
+      frame: z.object({
+        nodes: z.array(z.object({
+          id: z.string().trim().min(1).max(40),
+          x: z.number().min(-1e4).max(1e4), y: z.number().min(-1e4).max(1e4),
+        })).min(2).max(60),
+        members: z.array(z.object({
+          id: z.string().trim().min(1).max(40), from: z.string(), to: z.string(),
+          E: z.number().positive().max(1e12), I: z.number().positive().max(1e3), A: z.number().positive().max(1e3),
+        })).min(1).max(120),
+        supports: z.array(z.object({
+          nodeId: z.string(), type: z.enum(["pin", "fixed", "rollerX", "rollerY"]),
+        })).min(1).max(60),
+        nodeLoads: z.array(z.object({
+          nodeId: z.string(),
+          fx: z.number().min(-1e6).max(1e6).optional(),
+          fy: z.number().min(-1e6).max(1e6).optional(),
+          m: z.number().min(-1e6).max(1e6).optional(),
+        })).max(120).default([]),
+        memberLoads: z.array(z.union([
+          z.object({ memberId: z.string(), kind: z.literal("udl"), w: z.number().min(-1e4).max(1e4) }),
+          z.object({ memberId: z.string(), kind: z.literal("point"), p: z.number().min(-1e6).max(1e6), at: z.number().min(0).max(1) }),
+        ])).max(240).default([]),
+      }),
+      saveAsCalcSheet: z.boolean().default(false),
+      checkedBy: z.string().trim().max(120).default(""),
+      loadCases: z.array(z.object({
+        name: z.string().trim().min(1).max(60),
+        nodeLoads: z.array(z.object({
+          nodeId: z.string(),
+          fx: z.number().min(-1e6).max(1e6).optional(),
+          fy: z.number().min(-1e6).max(1e6).optional(),
+          m: z.number().min(-1e6).max(1e6).optional(),
+        })).max(120).default([]),
+        memberLoads: z.array(z.union([
+          z.object({ memberId: z.string(), kind: z.literal("udl"), w: z.number().min(-1e4).max(1e4) }),
+          z.object({ memberId: z.string(), kind: z.literal("point"), p: z.number().min(-1e6).max(1e6), at: z.number().min(0).max(1) }),
+        ])).max(240).default([]),
+      })).max(12).default([]),
+      combinations: z.array(z.object({
+        name: z.string().trim().min(1).max(60),
+        factors: z.record(z.string(), z.number().min(-10).max(10)),
+      })).max(12).default([]),
+    }),
+    response: z.object({
+      runId: z.number(), calcSheetId: z.number().nullable(),
+      results: z.object({
+        nodes: z.array(z.object({ id: z.string(), uxMm: z.number(), uyMm: z.number(), rotationMrad: z.number() })),
+        reactions: z.array(z.object({ nodeId: z.string(), fx: z.number(), fy: z.number(), m: z.number() })),
+        members: z.array(z.object({
+          id: z.string(), axialStart: z.number(), axialEnd: z.number(),
+          shearStart: z.number(), shearEnd: z.number(),
+          momentStart: z.number(), momentEnd: z.number(),
+          maxMoment: z.number(), maxMomentAt: z.number(),
+          maxShear: z.number(), maxDeflectionMm: z.number(), maxDeflectionAt: z.number(),
+          samples: z.array(z.object({ x: z.number(), moment: z.number(), shear: z.number(), deflectionMm: z.number() })),
+        })),
+        maxDeflectionMm: z.number(),
+        deflectionChecks: z.array(z.object({
+          memberId: z.string(), spanM: z.number(), maxDeflectionMm: z.number(),
+          limitMm250: z.number(), limitMm360: z.number(),
+          ratio250: z.number().nullable(), ratio360: z.number().nullable(),
+          passes250: z.boolean(), passes360: z.boolean(),
+        })),
+        deflectionBasis: z.string(),
+        equilibrium: z.object({
+          appliedFx: z.number(), appliedFy: z.number(), reactionFx: z.number(),
+          reactionFy: z.number(), residualKN: z.number(),
+        }),
+        method: z.string(),
+      }),
+      envelope: z.object({
+        combinationNames: z.array(z.string()),
+        members: z.array(z.object({
+          id: z.string(), maxMoment: z.number(), minMoment: z.number(),
+          maxShear: z.number(), minShear: z.number(), maxDeflectionMm: z.number(),
+          governingCombination: z.string(),
+        })),
+      }).nullable(),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      const db = ctx.db<typeof schema>();
+      const frame: FrameInput = {
+        nodes: args.frame.nodes, members: args.frame.members, supports: args.frame.supports,
+        nodeLoads: args.frame.nodeLoads, memberLoads: args.frame.memberLoads,
+      };
+      const loadCases = args.loadCases ?? [];
+      const combinations = args.combinations ?? [];
+      const envelope = loadCases.length && combinations.length
+        ? analyseLoadCombinations(
+            frame,
+            loadCases.map((c): LoadCase => ({ name: c.name, nodeLoads: c.nodeLoads, memberLoads: c.memberLoads })),
+            combinations.map((c): LoadCombination => ({ name: c.name, factors: c.factors })),
+          )
+        : null;
+      // When combinations are given, the frame's own loads are the
+      // un-factored base and the cases carry the factored loads, so the
+      // reported results are the FIRST combination's run — list the
+      // design combination (e.g. ULS) first.
+      const results = envelope ? envelope.combinations[0]!.result : analyseFrame(frame);
+      const envelopeSummary = envelope
+        ? { combinationNames: envelope.combinations.map((c) => c.name), members: envelope.envelope }
+        : null;
+      const [row] = await db.insert(schema.structuralRuns).values({
+        projectId: args.projectId, title: args.title, template: args.template,
+        method: results.method, inputsJson: JSON.stringify({ ...frame, loadCases, combinations }),
+        resultsJson: JSON.stringify({ ...results, envelope: envelopeSummary }), status: "preliminary",
+        checkedBy: args.checkedBy,
+      }).returning();
+      if (!row) throw new Error("Couldn't store the analysis run.");
+      let calcSheetId: number | null = null;
+      if (args.saveAsCalcSheet) {
+        const keyResults = results.members.map((m) =>
+          [`${m.id} — max moment`, `${m.maxMoment} kNm at ${m.maxMomentAt} m`, `max shear ${m.maxShear} kN · max deflection ${m.maxDeflectionMm} mm at ${m.maxDeflectionAt} m`]);
+        const [sheet] = await db.insert(schema.calcSheets).values({
+          projectId: args.projectId, discipline: "Structural", calcType: "frame-analysis",
+          title: args.title,
+          inputs: JSON.stringify([
+            ["Frame", `${frame.nodes.length} nodes, ${frame.members.length} members, template ${args.template}`],
+            ...frame.members.map((m) => [`${m.id}`, `E ${m.E} kN/m² · I ${m.I} m⁴ · A ${m.A} m²`]),
+          ]),
+          results: JSON.stringify([
+            ["Max deflection (whole frame)", `${results.maxDeflectionMm} mm`, ""],
+            ["Equilibrium residual", `${results.equilibrium.residualKN} kN`, "Self-check: applied loads vs reactions — near zero means the solution balances"],
+            ...keyResults,
+          ]),
+          status: args.checkedBy ? "checked" : "draft",
+          checkedBy: args.checkedBy,
+          method: results.method,
+          assumptions: "First-order linear-elastic analysis. Members prismatic; supports as stated; gravity loads only; no buckling, dynamic or seismic actions.",
+          referenceText: "Direct stiffness method. Verify against the codes adopted in the project jurisdiction — this sheet names no code as satisfied.",
+        }).returning();
+        if (sheet) {
+          calcSheetId = sheet.id;
+          await db.update(schema.structuralRuns).set({ calcSheetId: sheet.id }).where(eq(schema.structuralRuns.id, row.id));
+        }
+      }
+      await logActivity(ctx, args.projectId, "Frame analysis run",
+        `${args.title} — max deflection ${results.maxDeflectionMm} mm`,
+        `Preliminary linear-elastic analysis · equilibrium residual ${results.equilibrium.residualKN} kN${envelopeSummary ? ` · envelope over ${envelopeSummary.combinationNames.join(", ")}` : ""}${calcSheetId ? " · saved as a calculation sheet" : ""}`);
+      ctx.invalidateQueries();
+      return { runId: row.id, calcSheetId, results, envelope: envelopeSummary };
+    },
+  }),
+
+  getStructuralRuns: defineAction({
+    description: "Stored preliminary structural-analysis runs for a project, newest first, with their method, inputs and results.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      runs: z.array(structuralRunShape),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      const rows = await ctx.db<typeof schema>().select().from(schema.structuralRuns)
+        .where(eq(schema.structuralRuns.projectId, args.projectId))
+        .orderBy(desc(schema.structuralRuns.id)).limit(20);
+      return {
+        runs: rows.map((r) => ({
+          id: r.id, calcSheetId: r.calcSheetId, title: r.title, template: r.template,
+          method: r.method, inputs: r.inputsJson, results: r.resultsJson,
+          status: r.status, checkedBy: r.checkedBy, createdAt: r.createdAt.toISOString(),
+        })),
+      };
     },
   }),
 
@@ -6774,17 +9364,28 @@ const RawActions = {
   }),
 
   saveView: defineAction({
-    description: "Saves a named BIM Explorer view — its search, filters and grouping.",
+    description: "Saves a named view on the project record — a BIM Explorer filter set, a Build table view, or the Studio saved view — so it follows the account across devices and sign-in. Saving a Build or Studio view under an existing name replaces that view.",
     request: z.object({
       projectId: z.number().int(),
+      surface: z.enum(["bim", "build", "studio"]).default("bim"),
       name: z.string().trim().min(1).max(80),
-      config: z.string().max(1000),
+      config: z.string().max(4000),
     }),
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
-      const [row] = await ctx.db<typeof schema>().insert(schema.savedViews).values(args).returning();
+      requireWriteAccess(ctx);
+      const db = ctx.db<typeof schema>();
+      // Build table views and the Studio saved view are kept by name:
+      // saving again under the same name replaces, never duplicates.
+      if (args.surface !== "bim") {
+        const existing = await db.select().from(schema.savedViews)
+          .where(eq(schema.savedViews.projectId, args.projectId));
+        for (const v of existing.filter((x) => x.surface === args.surface && x.name === args.name))
+          await db.delete(schema.savedViews).where(eq(schema.savedViews.id, v.id));
+      }
+      const [row] = await db.insert(schema.savedViews).values(args).returning();
       if (!row) throw new Error("Couldn't save the view.");
       ctx.invalidateQueries();
       return { id: row.id };
@@ -6792,12 +9393,13 @@ const RawActions = {
   }),
 
   deleteView: defineAction({
-    description: "Deletes a saved BIM Explorer view.",
+    description: "Deletes a saved view (BIM Explorer, Build table or Studio) from the project record.",
     request: idOnly,
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardEntity(ctx, "savedViews", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
       await ctx.db<typeof schema>().delete(schema.savedViews).where(eq(schema.savedViews.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
@@ -6854,8 +9456,9 @@ const RawActions = {
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "author_model");
       await guardEntity(ctx, "disciplineModels", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
+      await requireCapability(ctx, "author_model");
       await ctx.db<typeof schema>().delete(schema.disciplineModels).where(eq(schema.disciplineModels.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
@@ -6874,9 +9477,13 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
-      await guardEntity(ctx, "issues", args.issueId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      const issue = await guardEntity(ctx, "issues", args.issueId) as { projectId: number } | null;
+      if (issue && issue.projectId !== args.projectId)
+        throw new Error("That topic belongs to a different project.");
+      const identity = identityOf(ctx);
       const [row] = await ctx.db<typeof schema>().insert(schema.issueComments)
-        .values({ ...args, author: args.author || "Workspace owner" }).returning();
+        .values({ ...args, author: identity.kind === "user" ? identity.user.name : (args.author || "Workspace owner") }).returning();
       if (!row) throw new Error("Couldn't post the comment.");
       ctx.invalidateQueries();
       return { id: row.id };
@@ -6903,6 +9510,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
       const db = ctx.db<typeof schema>();
       const existing = await db.select().from(schema.issues).where(eq(schema.issues.projectId, args.projectId));
       const open = new Set(existing.filter((i) => i.status !== "closed").map((i) => i.sourceKey));
@@ -6937,6 +9545,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
       const db = ctx.db<typeof schema>();
       const [existing] = await db.select().from(schema.siteConstraints)
         .where(eq(schema.siteConstraints.projectId, args.projectId));
@@ -6979,6 +9588,7 @@ const RawActions = {
       requireWorkspace(ctx);
       await guardEntity(ctx, "parcels", args.id);
       if (args.projectId != null) await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { adminOnly: true });
       const db = ctx.db<typeof schema>();
       const { id, ...fields } = args;
       let rowId = id;
@@ -7000,6 +9610,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardEntity(ctx, "parcels", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
       await ctx.db<typeof schema>().delete(schema.parcels).where(eq(schema.parcels.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
@@ -7017,6 +9628,7 @@ const RawActions = {
       requireWorkspace(ctx);
       for (const id of args.ids) await guardEntity(ctx, "parcels", id);
       if (args.projectId != null) await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { adminOnly: true });
       const db = ctx.db<typeof schema>();
       for (const id of args.ids)
         await db.update(schema.parcels).set({ projectId: args.projectId }).where(eq(schema.parcels.id, id));
@@ -7038,6 +9650,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       for (const id of args.ids) await guardEntity(ctx, "parcels", id);
+      requireWriteAccess(ctx, { adminOnly: true });
       const db = ctx.db<typeof schema>();
       const all = await db.select().from(schema.parcels);
       const parts = all.filter((x) => args.ids.includes(x.id) && x.workspaceKey === workspaceKeyOf(ctx));
@@ -7089,6 +9702,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       for (const id of args.ids) await guardEntity(ctx, "parcels", id);
+      requireWriteAccess(ctx, { adminOnly: true });
       const db = ctx.db<typeof schema>();
       const all = await db.select().from(schema.parcels);
       const parts = all.filter((x) => args.ids.includes(x.id) && x.workspaceKey === workspaceKeyOf(ctx));
@@ -7133,12 +9747,24 @@ const RawActions = {
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
+      await guardEntity(ctx, "documents", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
       await requireCapability(ctx, "manage_documents");
       if (args.status === "published") await requireCapability(ctx, "issue_revisions");
-      await guardEntity(ctx, "documents", args.id);
       const db = ctx.db<typeof schema>();
       const [doc] = await db.select().from(schema.documents).where(eq(schema.documents.id, args.id));
       if (!doc) throw new Error("That document isn't on the register any more.");
+      /* Approved/published controlled information is never renamed,
+       * recategorised or re-divisioned in place — that would rewrite
+       * what was approved. Upload a new version instead. Filing moves
+       * and access changes stay available and are logged. */
+      if (doc.reviewStatus === "approved" || doc.status === "published") {
+        if (args.name !== doc.name || (args.category && args.category !== doc.category) ||
+            (args.division && args.division !== doc.division))
+          throw new Error(`${doc.docNumber || doc.name} V${doc.version} is approved controlled information: its name, category and division cannot be changed in place. Upload a new version instead.`);
+        if (args.status !== doc.status && args.status !== "superseded")
+          throw new Error(`${doc.docNumber || doc.name} V${doc.version} is approved/published and cannot be moved back to "${args.status}". Upload a new version to supersede it.`);
+      }
       await db.update(schema.documents).set({
         name: args.name, folder: args.folder, status: args.status,
         ...(args.category ? { category: args.category } : {}),
@@ -7170,15 +9796,27 @@ const RawActions = {
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      if (args.status === "approved" || args.status === "rejected")
+      await guardEntity(ctx, "documents", args.documentId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      if (args.status !== "in_review")
         await requireCapability(ctx, "approve");
       else await requireCapability(ctx, "manage_documents");
-      await guardEntity(ctx, "documents", args.documentId);
       const db = ctx.db<typeof schema>();
       const [doc] = await db.select().from(schema.documents)
         .where(eq(schema.documents.id, args.documentId));
       if (!doc) throw new Error("That document isn't on the register any more.");
-      if (args.status === "approved") await requireApproverName(ctx, doc.projectId, args.reviewer);
+      if (doc.status === "superseded")
+        throw new Error(`${doc.docNumber || doc.name} V${doc.version} has been superseded — review the current live version instead, so approval always rests on the issued record.`);
+      if (doc.status === "holding" && args.status === "approved")
+        throw new Error(`${doc.docNumber || doc.name} is still in the naming holding area. File it properly first, then approve the filed version.`);
+      const access = accessContextOf(ctx);
+      if (access?.shared && doc.accessLevel === "workspace")
+        throw new Error("That document is workspace-only and was not shared with project collaborators. Ask the owner to set its access to project team or approvers first.");
+      if (access?.shared && doc.accessLevel === "approvers" &&
+        !(await capabilityAllowed(ctx, "approve")))
+        throw new Error("That document is restricted to approvers on this project.");
+      if (args.status === "approved" || args.status === "rejected" || args.status === "changes_requested")
+        await requireApproverName(ctx, doc.projectId, args.reviewer);
       const [row] = await db.insert(schema.documentReviews).values({
         documentId: doc.id, projectId: doc.projectId, reviewer: args.reviewer,
         status: args.status, notes: args.notes,
@@ -7247,7 +9885,9 @@ const RawActions = {
       const canApprove = await capabilityAllowed(ctx, "approve");
       const role = await roleOf(ctx);
       const documents = await Promise.all(docs.map(async (d) => {
-        const restricted = d.accessLevel === "approvers" && !canApprove && role !== "Owner";
+        const restricted =
+          (d.accessLevel === "workspace" && (accessContextOf(ctx)?.shared ?? false)) ||
+          (d.accessLevel === "approvers" && !canApprove && role !== "Owner");
         return {
           id: d.id, name: d.name, category: d.category, division: d.division,
           mimeType: d.mimeType, sizeBytes: d.sizeBytes,
@@ -7342,6 +9982,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
       await guardEntity(ctx, "rfis", args.id);
       if ((args.approvalStatus === "approved" || args.approvalStatus === "rejected") && !args.approvedBy)
         throw new Error("An approval decision needs a named person. Who decided it?");
@@ -7398,10 +10039,13 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
       await guardEntity(ctx, "changeEvents", args.id);
       await guardEntity(ctx, "rfis", args.rfiId);
       if ((args.status === "approved" || args.status === "rejected" || args.status === "instructed") && !args.decidedBy)
         throw new Error("A change decision needs a named person. Who decided it?");
+      if (args.postToBoq && args.status !== "approved" && args.status !== "instructed")
+        throw new Error("Only an approved or instructed change event can post to the BOQ. Record the named decision first, then post the variation.");
       const db = ctx.db<typeof schema>();
       const { id, postToBoq, ...fields } = args;
       let rowId = id;
@@ -7515,8 +10159,9 @@ const RawActions = {
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "field_records");
       await guardEntity(ctx, "fieldRecords", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
+      await requireCapability(ctx, "field_records");
       await ctx.db<typeof schema>().delete(schema.fieldRecords).where(eq(schema.fieldRecords.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
@@ -7541,6 +10186,7 @@ const RawActions = {
       requireWorkspace(ctx);
       await requireCapability(ctx, "author_cost");
       await guardProject(ctx, args.projectId);
+      await assertBoqNotFrozen(ctx, args.projectId);
       const db = ctx.db<typeof schema>();
       const existing = await db.select().from(schema.boqItems).where(eq(schema.boqItems.projectId, args.projectId));
       const mine = existing.filter((x) => x.source === "Material model");
@@ -7647,7 +10293,7 @@ const RawActions = {
       await guardProject(ctx, args.projectId);
       const db = ctx.db<typeof schema>();
       const pid = args.projectId;
-      const [inv, thr, msg, rfqs, quotes, calcs, vals, costs, hand, readings, dir, els, proposals, revisions] =
+      const [inv, thr, msg, rfqs, quotes, calcs, vals, costs, hand, readings, dir, els, proposals, revisions, grants] =
         await Promise.all([
           db.select().from(schema.invitations).where(eq(schema.invitations.projectId, pid)).orderBy(desc(schema.invitations.id)),
           db.select().from(schema.messageThreads).where(eq(schema.messageThreads.projectId, pid)).orderBy(desc(schema.messageThreads.id)),
@@ -7663,9 +10309,14 @@ const RawActions = {
           db.select().from(schema.modelElements).where(eq(schema.modelElements.projectId, pid)).orderBy(asc(schema.modelElements.id)),
           db.select().from(schema.boqChangeProposals).where(eq(schema.boqChangeProposals.projectId, pid)).orderBy(desc(schema.boqChangeProposals.id)),
           db.select().from(schema.boqRevisions).where(eq(schema.boqRevisions.projectId, pid)).orderBy(desc(schema.boqRevisions.revision)),
+          db.select().from(schema.projectAccess).where(eq(schema.projectAccess.projectId, pid)),
         ]);
       return {
-        invitations: inv.map(stamp), threads: thr.map(stamp), messages: msg.map(stamp),
+        invitations: inv.map((i) => ({
+          ...stamp(i),
+          accessStatus: grants.find((g) => g.invitationId === i.id)?.status ?? "none" as const,
+        })),
+        threads: thr.map(stamp), messages: msg.map(stamp),
         rfqs: rfqs.map(stamp), quotes: quotes.map(stamp), calcs: calcs.map(stamp),
         valuations: vals.map(stamp), costEntries: costs.map(stamp), handover: hand.map(stamp),
         readings: readings.map(stamp),
@@ -7681,7 +10332,7 @@ const RawActions = {
   }),
 
   saveInvitation: defineAction({
-    description: "Adds or edits a tracked project invitation: internal paid-seat teamwork or free restricted external project collaboration, with explicit permissions.",
+    description: "Adds or edits a project invitation and its real access grant: internal paid-seat teamwork (seat-checked) or free restricted external project collaboration. A sent/accepted invitation generates a single-use code; the account with the invited email enters it to claim this one project at the chosen access level (registering the email alone opens nothing); draft, declined and revoked invitations grant nothing.",
     request: z.object({
       id: z.number().int().nullable().default(null),
       projectId: z.number().int(),
@@ -7695,15 +10346,43 @@ const RawActions = {
       sentDate: dateStr.nullable().default(null),
       collaboratorType: z.enum(["internal", "external"]).default("external"),
       permissions: z.string().trim().max(500).default(""),
+      accessLevel: z.enum(["viewer", "contributor", "approver", "admin"]).default("viewer"),
     }),
-    response: z.object({ id: z.number() }),
+    response: z.object({
+      id: z.number(),
+      accessStatus: z.enum(["pending", "active", "revoked", "none"]),
+      inviteCode: z.string().nullable(),
+    }),
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await requireCapability(ctx, "invite");
-      await guardProject(ctx, args.projectId);
+      const project = await guardProject(ctx, args.projectId);
       await guardEntity(ctx, "invitations", args.id);
       const db = ctx.db<typeof schema>();
       const { id, ...fields } = args;
+      fields.email = fields.email.trim().toLowerCase();
+      const granting = fields.status === "sent" || fields.status === "accepted";
+      if (granting && !fields.email)
+        throw new Error("Record their email first — the invitation code is sent to that email and claimed by the account with it. A draft invitation needs no email.");
+      // Internal invitations reserve paid seats exactly like internal
+      // members (Phase 6 block, extended): beyond the active company
+      // plan's seats they are refused. The founder workspace is exempt;
+      // external collaborators never consume a seat.
+      if (granting && fields.collaboratorType === "internal" &&
+        project.workspaceKey !== "owner") {
+        const usage = await seatUsage(ctx, project.workspaceKey);
+        const invitations = await db.select().from(schema.invitations);
+        const projectIds = new Set((await db.select().from(schema.projects)
+          .where(eq(schema.projects.workspaceKey, project.workspaceKey))).map((x) => x.id));
+        const internalInvited = invitations.filter((i) =>
+          i.id !== id && projectIds.has(i.projectId) &&
+          i.collaboratorType === "internal" &&
+          (i.status === "sent" || i.status === "accepted")).length;
+        if (usage.internalMembers + internalInvited >= usage.paidSeats)
+          throw new Error(usage.paidSeats > 0
+            ? `Seat limit reached: ${usage.internalMembers + internalInvited} internal seats are already reserved of ${usage.paidSeats} paid. Add seats on the company plan in Billing, or invite this person as an external collaborator (free, project-scoped).`
+            : "Internal invitations need a paid company seat, and no company plan is active yet. Choose a Professional Team or Business plan in Billing first — or invite this person as an external collaborator (free, project-scoped).");
+      }
       if (fields.status === "sent" && !fields.sentDate) fields.sentDate = todayStr();
       let rowId = id;
       if (id) await db.update(schema.invitations).set(fields).where(eq(schema.invitations.id, id));
@@ -7712,20 +10391,97 @@ const RawActions = {
         if (!row) throw new Error("Couldn't save the invitation.");
         rowId = row.id;
       }
+      // The grant is the login path: pending until the invited email has
+      // an account, active the moment it does, revoked with the invitation.
+      let accessStatus: "pending" | "active" | "revoked" | "none" = "none";
+      let inviteCode: string | null = null;
+      if (granting) {
+        const grantResult = await upsertGrant(ctx, {
+          projectId: args.projectId, invitationId: rowId, orgMemberId: null,
+          email: fields.email, name: fields.name,
+          collaboratorType: fields.collaboratorType,
+          accessLevel: fields.accessLevel, professionalRole: fields.role,
+          permissions: fields.permissions,
+        });
+        inviteCode = grantResult?.inviteCode ?? null;
+        const [grant] = (await db.select().from(schema.projectAccess)
+          .where(eq(schema.projectAccess.projectId, args.projectId)))
+          .filter((g) => g.invitationId === rowId);
+        accessStatus = grant?.status ?? "none";
+      } else if (fields.status === "declined" || fields.status === "revoked") {
+        await revokeGrant(ctx, { invitationId: rowId! });
+        accessStatus = "revoked";
+      }
       await logActivity(ctx, args.projectId, `Invitation ${fields.status}`, fields.name,
-        `${fields.role}${fields.organisation ? ` · ${fields.organisation}` : ""}`);
-      // An accepted invitation joins the project team, once.
+        `${fields.role} · ${fields.collaboratorType} · access ${fields.accessLevel}${accessStatus !== "none" ? ` (${accessStatus})` : ""}${fields.organisation ? ` · ${fields.organisation}` : ""}`);
+      // An accepted invitation joins the project team, once, carrying the
+      // same access level the grant enforces.
       if (fields.status === "accepted") {
         const team = await db.select().from(schema.teamMembers)
           .where(eq(schema.teamMembers.projectId, args.projectId));
-        if (!team.some((t) => t.name.toLowerCase() === fields.name.toLowerCase()))
+        const existing = team.find((t) => t.name.toLowerCase() === fields.name.toLowerCase());
+        if (!existing)
           await db.insert(schema.teamMembers).values({
             projectId: args.projectId, name: fields.name, role: fields.role,
             firm: fields.organisation, contact: fields.email, division: fields.division,
+            accessRole: fields.accessLevel,
           });
+        else if (existing.accessRole !== fields.accessLevel)
+          await db.update(schema.teamMembers).set({ accessRole: fields.accessLevel })
+            .where(eq(schema.teamMembers.id, existing.id));
       }
       ctx.invalidateQueries();
-      return { id: rowId! };
+      return { id: rowId!, accessStatus, inviteCode };
+    },
+  }),
+
+  claimProjectAccess: defineAction({
+    description: "Claims shared-project access with the single-use invitation code sent to the invited email. The signed-in account's email must match the invitation and the code must be unexpired; email matching alone never opens a project.",
+    request: z.object({ code: z.string().trim().min(4).max(40) }),
+    response: z.object({
+      claimed: z.number(),
+      projects: z.array(z.object({ id: z.number(), name: z.string() })),
+    }),
+    async handler(ctx, args) {
+      const identity = requireWorkspace(ctx);
+      if (identity.kind !== "user")
+        throw new Error("Sign in with the invited email first, then enter the invitation code.");
+      const db = ctx.db<typeof schema>();
+      const hash = await hashToken(args.code.toUpperCase().replace(/[^A-Z0-9]/g, ""));
+      const grants = await db.select().from(schema.projectAccess);
+      const email = identity.user.email.trim().toLowerCase();
+      const matches = grants.filter((g) =>
+        g.status === "pending" && g.tokenHash !== "" && g.tokenHash === hash);
+      if (!matches.length)
+        throw new Error("That invitation code doesn't match a pending invitation. Check the code, or ask the project owner to generate a new one.");
+      if (matches.some((g) => g.email.trim().toLowerCase() !== email))
+        throw new Error("That code was issued to a different email address. Sign in with the invited email to claim it.");
+      if (matches.some((g) => g.tokenExpiresAt && g.tokenExpiresAt < new Date().toISOString()))
+        throw new Error("That invitation code has expired. Ask the project owner to generate a new one.");
+      // One code may cover an internal member's projects; claiming also
+      // activates their pending grants on newer projects.
+      const orgMemberIds = new Set(matches.map((g) => g.orgMemberId).filter((x) => x != null));
+      const toActivate = grants.filter((g) =>
+        g.status === "pending" && g.email.trim().toLowerCase() === email &&
+        (matches.some((m) => m.id === g.id) ||
+          (g.orgMemberId != null && orgMemberIds.has(g.orgMemberId))));
+      for (const g of toActivate) {
+        await db.update(schema.projectAccess).set({
+          status: "active", userId: identity.user.id, tokenHash: "",
+          tokenExpiresAt: null, acceptedAt: todayStr(), updatedAt: new Date(),
+        }).where(eq(schema.projectAccess.id, g.id));
+        await logActivity(ctx, g.projectId, "Project access claimed", g.name,
+          `${g.collaboratorType} · access ${g.accessLevel} · invitation code verified`);
+      }
+      const projectRows = await db.select().from(schema.projects);
+      ctx.invalidateQueries();
+      return {
+        claimed: toActivate.length,
+        projects: toActivate.map((g) => ({
+          id: g.projectId,
+          name: projectRows.find((pr) => pr.id === g.projectId)?.name ?? "Project",
+        })),
+      };
     },
   }),
 
@@ -7744,7 +10500,10 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
-      await guardEntity(ctx, "messageThreads", args.threadId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      const thread = await guardEntity(ctx, "messageThreads", args.threadId) as { projectId: number } | null;
+      if (thread && thread.projectId !== args.projectId)
+        throw new Error("That discussion belongs to a different project.");
       const db = ctx.db<typeof schema>();
       let threadId = args.threadId;
       if (!threadId) {
@@ -7757,8 +10516,15 @@ const RawActions = {
         threadId = t.id;
         await logActivity(ctx, args.projectId, "Discussion started", args.title, args.participants);
       }
+      const identity = identityOf(ctx);
       await db.insert(schema.projectMessages)
-        .values({ threadId, projectId: args.projectId, author: args.author, body: args.body });
+        .values({
+          threadId, projectId: args.projectId,
+          author: identity.kind === "user" ? identity.user.name : args.author,
+          body: args.body,
+        });
+      await logActivity(ctx, args.projectId, "Message posted",
+        args.title || `Discussion #${threadId}`, actorName(ctx));
       ctx.invalidateQueries();
       return { threadId };
     },
@@ -7818,10 +10584,19 @@ const RawActions = {
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "author_cost");
       await guardProject(ctx, args.projectId);
+      // A supplier collaborator may submit a quotation into a round on
+      // the project shared with them — that is their job — without
+      // gaining BOQ/cost authoring. Submitting only: editing a recorded
+      // quote stays with the cost team.
+      const access = accessContextOf(ctx);
+      const supplierSubmitting = Boolean(access?.shared &&
+        access.matrixRole === "Supplier" && access.accessLevel !== "viewer" && !args.id);
+      if (!supplierSubmitting) await requireCapability(ctx, "author_cost");
       await guardEntity(ctx, "quotes", args.id);
-      await guardEntity(ctx, "quoteRequests", args.rfqId);
+      const rfqRow = await guardEntity(ctx, "quoteRequests", args.rfqId) as { projectId: number } | null;
+      if (rfqRow && rfqRow.projectId !== args.projectId)
+        throw new Error("That quotation round belongs to a different project.");
       await guardEntity(ctx, "directoryEntries", args.directoryId);
       const db = ctx.db<typeof schema>();
       const { id, ...fields } = args;
@@ -7852,8 +10627,8 @@ const RawActions = {
     response: z.object({ procurementId: z.number(), boqUpdated: z.boolean(), boqProposalId: z.number().nullable(), poNumber: z.string() }),
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "award_quotes");
       await guardEntity(ctx, "quotes", args.quoteId);
+      await requireCapability(ctx, "award_quotes");
       const db = ctx.db<typeof schema>();
       const [quote] = await db.select().from(schema.quotes).where(eq(schema.quotes.id, args.quoteId));
       if (!quote) throw new Error("That quote no longer exists.");
@@ -7960,9 +10735,12 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
       await guardEntity(ctx, "calcSheets", args.id);
       if (args.status === "checked" && !args.checkedBy)
         throw new Error("A checked calculation needs the name of the person who checked it. AI doesn't check engineering.");
+      if (args.status === "checked")
+        await requireApproverName(ctx, args.projectId, args.checkedBy);
       const db = ctx.db<typeof schema>();
       const { id, ...fields } = args;
       let rowId = id;
@@ -8073,6 +10851,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
       const db = ctx.db<typeof schema>();
       const existing = await db.select().from(schema.handoverItems)
         .where(eq(schema.handoverItems.projectId, args.projectId));
@@ -8098,10 +10877,13 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardEntity(ctx, "handoverItems", args.id);
-      await guardEntity(ctx, "documents", args.documentId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      const docRow = await guardEntity(ctx, "documents", args.documentId) as { projectId: number } | null;
       const db = ctx.db<typeof schema>();
       const [item] = await db.select().from(schema.handoverItems)
         .where(eq(schema.handoverItems.id, args.id));
+      if (docRow && item && docRow.projectId !== item.projectId)
+        throw new Error("That document belongs to a different project.");
       await db.update(schema.handoverItems).set({
         status: args.status,
         documentId: args.documentId ?? item?.documentId ?? null,
@@ -8127,6 +10909,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
       const db = ctx.db<typeof schema>();
       const [elements, rooms, assets] = await Promise.all([
         db.select().from(schema.modelElements).where(eq(schema.modelElements.projectId, args.projectId)),
@@ -8195,6 +10978,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardEntity(ctx, "assets", args.id);
+      requireWriteAccess(ctx);
       const { id, ...fields } = args;
       await ctx.db<typeof schema>().update(schema.assets).set(fields).where(eq(schema.assets.id, id));
       ctx.invalidateQueries();
@@ -8219,6 +11003,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
       await guardEntity(ctx, "meterReadings", args.id);
       const db = ctx.db<typeof schema>();
       const { id, ...fields } = args;
@@ -8254,8 +11039,12 @@ const RawActions = {
       } else {
         await guardEntity(ctx, entityByTable[args.table], id);
       }
+      requireWriteAccess(ctx, { adminOnly: true });
       switch (args.table) {
-        case "invitations": await db.delete(schema.invitations).where(eq(schema.invitations.id, id)); break;
+        case "invitations":
+          await revokeGrant(ctx, { invitationId: id });
+          await db.delete(schema.invitations).where(eq(schema.invitations.id, id));
+          break;
         case "threads":
           await db.delete(schema.projectMessages).where(eq(schema.projectMessages.threadId, id));
           await db.delete(schema.messageThreads).where(eq(schema.messageThreads.id, id)); break;
@@ -8407,10 +11196,28 @@ const RawActions = {
       const db = ctx.db<typeof schema>();
       const { id, ...fields } = args;
       if (fields.status === "paid" && !fields.paidDate) fields.paidDate = todayStr();
-      if (id) { await db.update(schema.invoices).set(fields).where(eq(schema.invoices.id, id)); ctx.invalidateQueries(); return { id }; }
+      if (id) {
+        const [before] = await db.select().from(schema.invoices).where(eq(schema.invoices.id, id));
+        if (!before) throw new Error("That invoice no longer exists.");
+        // A correction is a new version of the controlled document with
+        // an audit event — the issued record is never silently rewritten.
+        await db.update(schema.invoices).set({ ...fields,
+          docNumber: before.docNumber || before.number,
+          version: before.version + 1,
+          reviewStatus: fields.status === "paid" ? "paid" : fields.status === "void" ? "void" : "issued",
+          auditHistory: invoiceAuditAppend(before.auditHistory, "corrected", actorName(ctx),
+            `Version ${before.version + 1} · status ${fields.status} · ${fields.currency} ${fields.amount.toLocaleString()}`),
+        }).where(eq(schema.invoices.id, id));
+        ctx.invalidateQueries(); return { id };
+      }
       const existing = await db.select().from(schema.invoices);
       const number = `INV-${new Date().getUTCFullYear()}-${String(existing.length + 1).padStart(4, "0")}`;
-      const [row] = await db.insert(schema.invoices).values({ ...fields, number }).returning();
+      const [row] = await db.insert(schema.invoices).values({ ...fields, number,
+        docNumber: number, version: 1,
+        reviewStatus: fields.status === "paid" ? "paid" : fields.status === "void" ? "void" : "issued",
+        auditHistory: invoiceAuditAppend("[]", "issued", actorName(ctx),
+          `${fields.organisation} · ${fields.currency} ${fields.amount.toLocaleString()}`),
+      }).returning();
       if (!row) throw new Error("Couldn't save the invoice.");
       await logActivity(ctx, null, `Invoice ${number} ${fields.status}`, fields.organisation,
         `${fields.currency} ${fields.amount.toLocaleString()}`);
@@ -8446,19 +11253,35 @@ const RawActions = {
   }),
 
   signUp: defineAction({
-    description: "Creates a real ARCHSPHERE account with its own clean, empty workspace and signs the new user in.",
+    privileged: [hostContracts.hostEmailStatus, hostContracts.hostSendEmail],
+    description: "Creates a real ARCHSPHERE account with its own clean, empty workspace and signs the new user in. When an email provider is connected, a 6-digit verification code is emailed at once; otherwise the verification request waits for a founder-issued code.",
     request: z.object({
       name: z.string().trim().min(1, "Tell us your name.").max(120),
       email: z.string().trim().email("That email doesn't look complete.").max(200),
       password: z.string().min(8, "Use at least 8 characters for your password.").max(200),
       profession: z.string().trim().min(1, "Choose your profession.").max(80),
       organisation: z.string().trim().max(160).default(""),
+      /** Appearance chosen on the front door before sign-up; light unless
+       * the user explicitly picked otherwise. */
+      themePreference: z.enum(["light", "dark", "system"]).default("light"),
     }),
     response: z.object({
       token: z.string(),
+      sharedProjects: z.number(),
+      /** False at sign-up: the account's email is not verified yet.
+       * `emailVerificationEmailed` is true only when the configured
+       * provider accepted the verification email; otherwise the founder
+       * issues the code by hand. Nothing in the workspace is blocked by
+       * verification today; the status is shown honestly instead. */
+      emailVerified: z.boolean(),
+      emailVerificationEmailed: z.boolean(),
+      emailVerificationMessage: z.string(),
       user: z.object({
         id: z.number(), name: z.string(), email: z.string(),
         profession: z.string(), organisation: z.string(), createdAt: z.string(),
+        themePreference: z.enum(["light", "dark", "system"]),
+        tourDone: z.boolean(),
+        prefs: prefsShape,
       }),
     }),
     async handler(ctx, args) {
@@ -8472,8 +11295,33 @@ const RawActions = {
         passwordHash: await hashPassword(args.password, salt),
         passwordSalt: salt,
         profession: args.profession, organisation: args.organisation,
+        themePreference: args.themePreference,
       }).returning();
       if (!user) throw new Error("Couldn't create your account. Try again.");
+      // Email verification: with a provider connected, issue and email
+      // the code immediately. Without one — or if the provider refuses
+      // — the request stays in the founder queue and no email is ever
+      // claimed sent. A send failure keeps the issued code valid and
+      // the founder can re-issue from Administration.
+      let emailVerificationEmailed = false;
+      let emailVerificationMessage =
+        "Verify your email from Account settings. No email provider is connected yet, so the founder issues your 6-digit code and passes it to you directly.";
+      if ((await getEmailConfig(ctx)).connected) {
+        const { code } = await issueEmailCode(ctx, user.id, email);
+        try {
+          await sendVerificationEmail(ctx, email, code);
+          emailVerificationEmailed = true;
+          emailVerificationMessage =
+            "We emailed a 6-digit verification code to your address. Enter it in Account settings → Email verification; it expires in 24 hours.";
+        } catch {
+          emailVerificationMessage =
+            "Your account is ready, but the verification email could not be sent. Ask the founder to issue your code from Administration, or request another from Account settings.";
+        }
+      } else {
+        await db.insert(schema.emailVerifications).values({
+          userId: user.id, email, status: "requested",
+        }).catch(() => undefined);
+      }
       // The founder's access register reflects real accounts as they arrive.
       await db.insert(schema.accessUsers).values({
         name: user.name, email: user.email, role: user.profession,
@@ -8481,29 +11329,41 @@ const RawActions = {
         notes: "Signed up in the app; owns a separate workspace.",
       }).catch(() => undefined);
       const token = await issueSession(ctx, user.id);
+      // Phase 7: invitations sent to this email open their projects now.
+      const sharedProjects = await countClaimedGrants(ctx, user);
       ctx.invalidateQueries();
       return {
-        token,
-        user: {
-          id: user.id, name: user.name, email: user.email,
-          profession: user.profession, organisation: user.organisation,
-          createdAt: user.createdAt.toISOString(),
-        },
+        token, sharedProjects, emailVerified: false,
+        emailVerificationEmailed, emailVerificationMessage,
+        user: publicUser(user),
       };
     },
   }),
 
   signIn: defineAction({
-    description: "Signs an existing ARCHSPHERE account holder in and returns a session for their own workspace.",
+    description: "Signs an existing ARCHSPHERE account holder in and returns a session for their own workspace. When the account uses MFA, the password step returns a challenge instead of a session; when MFA is required but not set up yet, it returns a limited session that can only enrol in MFA.",
     request: z.object({
       email: z.string().trim().email("That email doesn't look complete.").max(200),
       password: z.string().min(1, "Enter your password.").max(200),
     }),
     response: z.object({
-      token: z.string(),
+      /** Null until the second factor (or enrolment) completes. */
+      token: z.string().nullable(),
+      /** True when the password passed but a TOTP/backup code is still needed. */
+      mfaRequired: z.boolean(),
+      /** True when MFA is required but not set up: `token` is a limited
+       * session that can only enrol in MFA — the workspace stays closed
+       * until enrolment completes. */
+      mfaSetupRequired: z.boolean(),
+      /** The challenge to answer with verifyMfaSignIn; null otherwise. */
+      challengeId: z.number().nullable(),
+      sharedProjects: z.number(),
       user: z.object({
         id: z.number(), name: z.string(), email: z.string(),
         profession: z.string(), organisation: z.string(), createdAt: z.string(),
+        themePreference: z.enum(["light", "dark", "system"]),
+        tourDone: z.boolean(),
+        prefs: prefsShape,
       }),
     }),
     async handler(ctx, args) {
@@ -8529,16 +11389,9 @@ const RawActions = {
         });
         throw new Error("That email and password don't match an account. Check them, or create an account.");
       }
-      const token = await issueSession(ctx, user.id);
+      const result = await completeAccountSignIn(ctx, user);
       ctx.invalidateQueries();
-      return {
-        token,
-        user: {
-          id: user.id, name: user.name, email: user.email,
-          profession: user.profession, organisation: user.organisation,
-          createdAt: user.createdAt.toISOString(),
-        },
-      };
+      return result;
     },
   }),
 
@@ -8575,6 +11428,127 @@ const RawActions = {
     },
   }),
 
+  setThemePreference: defineAction({
+    description: "Saves the signed-in account holder's appearance choice (light, dark or system) on their account so it follows them across sign-in and devices. Light is the default; it only changes on an explicit tap in Settings or on a theme switch.",
+    request: z.object({
+      themePreference: z.enum(["light", "dark", "system"]),
+    }),
+    response: z.object({
+      ok: z.boolean(),
+      themePreference: z.enum(["light", "dark", "system"]),
+    }),
+    async handler(ctx, args) {
+      const identity = identityOf(ctx);
+      if (identity.kind !== "user") throw new Error("Sign in with your account to save your appearance choice.");
+      await ctx.db<typeof schema>().update(schema.appUsers)
+        .set({ themePreference: args.themePreference })
+        .where(eq(schema.appUsers.id, identity.user.id));
+      ctx.invalidateQueries();
+      return { ok: true, themePreference: args.themePreference };
+    },
+  }),
+
+  completeTour: defineAction({
+    description: "Records that the signed-in account holder finished or skipped the first-minute guided tour, on their account, so it is shown once rather than on every device. The founder's tour state is kept on the device.",
+    request: z.object({}),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx) {
+      const identity = identityOf(ctx);
+      if (identity.kind !== "user") return { ok: true };
+      await ctx.db<typeof schema>().update(schema.appUsers)
+        .set({ tourDone: true })
+        .where(eq(schema.appUsers.id, identity.user.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  updateSettings: defineAction({
+    description: "Saves the signed-in account holder's Settings choices \u2014 language/region formatting, preferred currency, measurement units and which derived notifications they receive. Notification toggles are enforced on the server in the dashboard attention feed; language, currency and units change how the app formats dates, money and measurements, and seed new projects.",
+    request: z.object({
+      language: z.enum(["en-GB", "en-US", "fr-FR", "es-ES", "pt-PT", "ar-EG"]).optional(),
+      regionCountry: z.string().trim().max(80).optional(),
+      displayCurrency: z.string().trim().min(3).max(3).optional(),
+      units: z.enum(["metric", "imperial"]).optional(),
+      notif: z.object({
+        updates: z.boolean(), approvals: z.boolean(), decisions: z.boolean(),
+        mentions: z.boolean(), billing: z.boolean(),
+      }).optional(),
+    }),
+    response: z.object({ ok: z.boolean(), prefs: prefsShape }),
+    async handler(ctx, args) {
+      const identity = identityOf(ctx);
+      if (identity.kind !== "user") throw new Error("Sign in with your account to save settings. The founder's choices are kept on this device.");
+      const set: Partial<AppUser> = {};
+      if (args.language !== undefined) set.language = args.language;
+      if (args.regionCountry !== undefined) set.country = args.regionCountry;
+      if (args.displayCurrency !== undefined) set.billingCurrency = args.displayCurrency.toUpperCase();
+      if (args.units !== undefined) set.units = args.units;
+      if (args.notif !== undefined) {
+        set.notifUpdates = args.notif.updates;
+        set.notifApprovals = args.notif.approvals;
+        set.notifDecisions = args.notif.decisions;
+        set.notifMentions = args.notif.mentions;
+        set.notifBilling = args.notif.billing;
+      }
+      const db = ctx.db<typeof schema>();
+      if (Object.keys(set).length)
+        await db.update(schema.appUsers).set(set).where(eq(schema.appUsers.id, identity.user.id));
+      const [fresh] = await db.select().from(schema.appUsers).where(eq(schema.appUsers.id, identity.user.id));
+      ctx.invalidateQueries();
+      return { ok: true, prefs: prefsOf(fresh ?? identity.user) };
+    },
+  }),
+
+  changeEmail: defineAction({
+    privileged: [hostContracts.hostEmailStatus, hostContracts.hostSendEmail],
+    description: "Changes the signed-in account holder's email address after verifying the current password. The new address starts unverified; a verification code is emailed when a provider is connected, otherwise a founder-issued request is recorded. Other sessions are signed out.",
+    request: z.object({
+      newEmail: z.string().trim().email("That email doesn't look complete.").max(200),
+      currentPassword: z.string().min(1, "Enter your current password.").max(200),
+    }),
+    response: z.object({ ok: z.boolean(), email: z.string(), message: z.string() }),
+    async handler(ctx, args) {
+      const identity = identityOf(ctx);
+      if (identity.kind !== "user") throw new Error("Sign in with your account to change your email.");
+      const db = ctx.db<typeof schema>();
+      const candidate = await hashPassword(args.currentPassword, identity.user.passwordSalt);
+      if (!timingSafeEqual(candidate, identity.user.passwordHash))
+        throw new Error("Your current password isn't right.");
+      const email = args.newEmail.toLowerCase();
+      if (email === identity.user.email)
+        throw new Error("That is already your email address.");
+      const [existing] = await db.select().from(schema.appUsers).where(eq(schema.appUsers.email, email));
+      if (existing) throw new Error("An account with that email already exists.");
+      await db.update(schema.appUsers)
+        .set({ email, emailVerifiedAt: null })
+        .where(eq(schema.appUsers.id, identity.user.id));
+      let emailed = false;
+      if ((await getEmailConfig(ctx)).connected) {
+        const { code } = await issueEmailCode(ctx, identity.user.id, email);
+        try { await sendVerificationEmail(ctx, email, code); emailed = true; }
+        catch { emailed = false; }
+      } else {
+        await db.insert(schema.emailVerifications).values({
+          userId: identity.user.id, email, status: "requested",
+        }).catch(() => undefined);
+      }
+      const sessions = await db.select().from(schema.appSessions)
+        .where(eq(schema.appSessions.userId, identity.user.id));
+      for (const session of sessions) {
+        if (session.tokenHash !== identity.sessionTokenHash)
+          await db.delete(schema.appSessions).where(eq(schema.appSessions.id, session.id));
+      }
+      ctx.invalidateQueries();
+      return {
+        ok: true, email,
+        message: emailed
+          ? "Email changed. We emailed a 6-digit verification code to the new address — enter it below to verify it. Your other sessions were signed out."
+          : "Email changed. The new address is not verified yet — verify it below with a founder-issued code; no verification email was sent. Your other sessions were signed out.",
+      };
+    },
+  }),
+
   changePassword: defineAction({
     description: "Changes the signed-in account holder's password after verifying the current one, and revokes their other sessions.",
     request: z.object({
@@ -8607,27 +11581,56 @@ const RawActions = {
   }),
 
   /* ---------------------------------------------------------------- */
-  /* Password recovery. No email-sending service is connected, so this */
-  /* is founder-issued and labelled as such: the user requests a reset */
-  /* from the sign-in screen, the founder issues a one-time code from  */
-  /* Administration and passes it to the user directly, and the user   */
-  /* sets a new password with it. Codes are stored hashed, expire in   */
-  /* 2 hours, work once, and a new code revokes earlier unused ones.  */
+  /* Password recovery. With an email provider connected, requesting a */
+  /* reset emails a one-time code through the same sendEmail path as   */
+  /* verification codes. Until delivery is configured and proven, the  */
+  /* founder-issued route stays as the fallback: the founder issues a  */
+  /* code from Administration (also emailed when possible) and can     */
+  /* pass it directly. Codes are stored hashed, expire in 2 hours,     */
+  /* work once, and a new code revokes earlier unused ones.            */
   /* ---------------------------------------------------------------- */
 
   requestPasswordReset: defineAction({
+    privileged: [hostContracts.hostEmailStatus, hostContracts.hostSendEmail],
     description:
-      "Records a password-reset request from the sign-in screen for the founder to action. No email is sent (no email service is connected); the response never reveals whether the account exists.",
+      "Starts password recovery from the sign-in screen. When an email provider is connected, a one-time reset code is issued and emailed to the account address; otherwise the request is recorded for the founder to issue and pass directly. The response never reveals whether the account exists.",
     request: z.object({
       email: z.string().trim().email("That email doesn't look complete.").max(200),
     }),
-    response: z.object({ message: z.string() }),
+    response: z.object({
+      message: z.string(),
+      /** Delivery route from configuration only — never from whether
+       * this email has an account, so it cannot enumerate accounts. */
+      delivery: z.enum(["email", "founder"]),
+    }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const email = args.email.toLowerCase();
+      const config = await getEmailConfig(ctx);
       const [user] = await db.select().from(schema.appUsers)
         .where(eq(schema.appUsers.email, email));
-      if (user) {
+      if (user && config.connected) {
+        // Self-service re-issue is throttled: one emailed code every
+        // five minutes per account. The generic response is identical
+        // whether a fresh code went out or the last one still stands.
+        const recent = await db.select().from(schema.passwordResets)
+          .where(and(
+            eq(schema.passwordResets.userId, user.id),
+            eq(schema.passwordResets.status, "issued"),
+          )).orderBy(desc(schema.passwordResets.id));
+        const last = recent[0];
+        if (!last || Date.now() - last.createdAt.getTime() > 5 * 60_000) {
+          const { code } = await issuePasswordResetCode(ctx, user, "self");
+          try {
+            await sendPasswordResetEmail(ctx, email, code);
+          } catch {
+            // The code stays valid and visible in Administration as an
+            // issued code; the founder can re-issue and hand it over.
+            // The response stays generic either way.
+          }
+          ctx.invalidateQueries();
+        }
+      } else if (user) {
         const recent = await db.select().from(schema.passwordResets)
           .where(and(
             eq(schema.passwordResets.userId, user.id),
@@ -8642,9 +11645,15 @@ const RawActions = {
           ctx.invalidateQueries();
         }
       }
-      return {
-        message: "If that email has an ARCHSPHERE account, a reset request is now recorded for the founder. ARCHSPHERE has no email service connected yet, so the founder will pass you a one-time reset code directly — enter it below with a new password once you have it.",
-      };
+      return config.connected
+        ? {
+            delivery: "email" as const,
+            message: "If that email has an ARCHSPHERE account, a one-time reset code has been emailed to it. Enter the code below with a new password — it expires in 2 hours and works once. Check your spam folder if it is not in your inbox.",
+          }
+        : {
+            delivery: "founder" as const,
+            message: "If that email has an ARCHSPHERE account, a reset request is now recorded for the founder. No email provider is connected yet, so the founder will pass you a one-time reset code directly — enter it below with a new password once you have it.",
+          };
     },
   }),
 
@@ -8677,12 +11686,15 @@ const RawActions = {
   }),
 
   issuePasswordReset: defineAction({
+    privileged: [hostContracts.hostEmailStatus, hostContracts.hostSendEmail],
     description:
-      "Founder only: issues a one-time password-reset code for an account email, revoking any earlier unused codes. The code is returned once, to pass to the user directly; only its hash is stored. Expires in 2 hours.",
+      "Founder only: issues a one-time password-reset code for an account email, revoking any earlier unused codes. When an email provider is connected the code is emailed at once (emailed: true); the code is still returned once as the hand-delivery fallback. Only its hash is stored. Expires in 2 hours.",
     request: z.object({
       email: z.string().trim().email("That email doesn't look complete.").max(200),
     }),
-    response: z.object({ code: z.string(), email: z.string(), expiresAt: z.string() }),
+    response: z.object({
+      code: z.string(), email: z.string(), expiresAt: z.string(), emailed: z.boolean(),
+    }),
     async handler(ctx, args) {
       requirePlatformOwner(ctx);
       const db = ctx.db<typeof schema>();
@@ -8690,28 +11702,25 @@ const RawActions = {
       const [user] = await db.select().from(schema.appUsers)
         .where(eq(schema.appUsers.email, email));
       if (!user) throw new Error("No ARCHSPHERE account uses that email, so there is nothing to reset.");
-      await db.update(schema.passwordResets).set({ status: "revoked" })
-        .where(and(
-          eq(schema.passwordResets.userId, user.id),
-          inArray(schema.passwordResets.status, ["requested", "issued"]),
-        ));
-      const code = randomHex(16);
-      const expiresAt = new Date(Date.now() + 2 * 3_600_000);
-      await db.insert(schema.passwordResets).values({
-        userId: user.id, email, status: "issued", requestedBy: "founder",
-        tokenHash: await hashToken(code), expiresAt,
-      });
+      const { code, expiresAt } = await issuePasswordResetCode(ctx, user, "founder");
+      let emailed = false;
+      if ((await getEmailConfig(ctx)).connected) {
+        try {
+          await sendPasswordResetEmail(ctx, email, code);
+          emailed = true;
+        } catch { emailed = false; }
+      }
       ctx.invalidateQueries();
-      return { code, email, expiresAt: expiresAt.toISOString() };
+      return { code, email, expiresAt: expiresAt.toISOString(), emailed };
     },
   }),
 
   resetPassword: defineAction({
     description:
-      "Sets a new password using a founder-issued one-time reset code (hashed at rest, 2-hour expiry, single use) and signs out every existing session for that account.",
+      "Sets a new password using an emailed or founder-issued one-time reset code (hashed at rest, 2-hour expiry, single use) and signs out every existing session for that account.",
     request: z.object({
       email: z.string().trim().email("That email doesn't look complete.").max(200),
-      code: z.string().trim().min(8, "Enter the reset code the founder gave you.").max(200),
+      code: z.string().trim().min(8, "Enter the reset code from your email or the founder.").max(200),
       newPassword: z.string().min(8, "Use at least 8 characters for your new password.").max(200),
     }),
     response: z.object({ message: z.string() }),
@@ -8721,7 +11730,7 @@ const RawActions = {
       const [user] = await db.select().from(schema.appUsers)
         .where(eq(schema.appUsers.email, email));
       const fail = () => {
-        throw new Error("That reset code isn't valid for this email — it may have expired (codes last 2 hours), already been used, or been replaced by a newer code. Ask the founder to issue a fresh one.");
+        throw new Error("That reset code isn't valid for this email — it may have expired (codes last 2 hours), already been used, or been replaced by a newer code. Request a fresh code.");
       };
       if (!user) fail();
       const rows = await db.select().from(schema.passwordResets)
@@ -8743,6 +11752,1045 @@ const RawActions = {
       await db.delete(schema.appSessions).where(eq(schema.appSessions.userId, user!.id));
       ctx.invalidateQueries();
       return { message: "Password reset. Sign in with your new password — your workspace is exactly as you left it." };
+    },
+  }),
+
+  /* ---------------------------------------------------------------- */
+  /* MFA — TOTP authenticator-app codes + backup codes (item 9).      */
+  /* Enforced for accounts the founder marks MFA-required and for     */
+  /* accounts holding an active admin grant; optional for everyone    */
+  /* else. Recovery mirrors password recovery: founder-issued code,   */
+  /* passed directly, switches MFA off and signs out every session.   */
+  /* ---------------------------------------------------------------- */
+
+  getAccountSecurity: defineAction({
+    description: "The signed-in account's own security state: MFA on/off/required and why, backup codes left, email verification state, and which sign-in providers are linked.",
+    request: z.object({}),
+    response: z.object({
+      mfaEnabled: z.boolean(), mfaRequired: z.boolean(), mfaRequiredReason: z.string(),
+      backupCodesRemaining: z.number(),
+      emailVerified: z.boolean(), emailVerifiedAt: z.string().nullable(),
+      emailVerificationPending: z.boolean(),
+      authProvider: z.enum(["password", "google", "apple"]),
+      googleLinked: z.boolean(), appleLinked: z.boolean(),
+    }),
+    async handler(ctx) {
+      const identity = requireUser(ctx);
+      const db = ctx.db<typeof schema>();
+      const user = identity.user;
+      const required = await mfaRequiredFor(ctx, user);
+      const [codes, verifications] = await Promise.all([
+        db.select().from(schema.mfaBackupCodes)
+          .where(eq(schema.mfaBackupCodes.userId, user.id)),
+        db.select().from(schema.emailVerifications)
+          .where(eq(schema.emailVerifications.userId, user.id)),
+      ]);
+      const pending = verifications.some((v) =>
+        (v.status === "requested" || v.status === "issued") &&
+        (!v.expiresAt || v.expiresAt.getTime() > Date.now()));
+      return {
+        mfaEnabled: user.mfaEnabled, mfaRequired: required.required,
+        mfaRequiredReason: required.reason,
+        backupCodesRemaining: codes.filter((c) => !c.usedAt).length,
+        emailVerified: Boolean(user.emailVerifiedAt),
+        emailVerifiedAt: user.emailVerifiedAt ? user.emailVerifiedAt.toISOString() : null,
+        emailVerificationPending: !user.emailVerifiedAt && pending,
+        authProvider: user.authProvider,
+        googleLinked: Boolean(user.googleSubject),
+        appleLinked: Boolean(user.appleSubject),
+      };
+    },
+  }),
+
+  startMfaEnrolment: defineAction({
+    description: "Starts MFA enrolment for the signed-in account: creates a fresh authenticator secret (not enabled until a code verifies) and returns the otpauth link and the secret for manual entry.",
+    request: z.object({}),
+    response: z.object({ otpauthUrl: z.string(), secret: z.string() }),
+    async handler(ctx) {
+      const identity = requireMfaCapable(ctx);
+      const db = ctx.db<typeof schema>();
+      if (identity.user.mfaEnabled)
+        throw new Error("Two-factor authentication is already on for this account. Turn it off first if you want to set up a different authenticator.");
+      const secret = generateTotpSecret();
+      await db.delete(schema.mfaSecrets).where(eq(schema.mfaSecrets.userId, identity.user.id));
+      await db.insert(schema.mfaSecrets).values({
+        userId: identity.user.id, secret,
+      });
+      ctx.invalidateQueries();
+      return { otpauthUrl: otpauthUrl(secret, identity.user.email), secret };
+    },
+  }),
+
+  confirmMfaEnrolment: defineAction({
+    description: "Completes MFA enrolment with a 6-digit code from the authenticator app: switches MFA on, issues 10 single-use backup codes (returned once — they are never shown again), and upgrades a limited MFA-setup session to a full workspace session.",
+    request: z.object({ code: z.string().trim().min(6, "Enter the 6-digit code from your authenticator app.").max(12) }),
+    response: z.object({ backupCodes: z.array(z.string()) }),
+    async handler(ctx, args) {
+      const identity = requireMfaCapable(ctx);
+      const db = ctx.db<typeof schema>();
+      if (identity.user.mfaEnabled)
+        throw new Error("Two-factor authentication is already on for this account.");
+      const [row] = await db.select().from(schema.mfaSecrets)
+        .where(eq(schema.mfaSecrets.userId, identity.user.id));
+      if (!row || row.confirmedAt)
+        throw new Error("No authenticator set-up is waiting. Start the set-up again.");
+      if (!await verifyTotp(row.secret, args.code))
+        throw new Error("That code didn't match. Check the time on your phone is right and try the code your authenticator app shows now.");
+      const codes = generateBackupCodes(10);
+      await db.update(schema.mfaSecrets)
+        .set({ confirmedAt: new Date() })
+        .where(eq(schema.mfaSecrets.id, row.id));
+      await db.delete(schema.mfaBackupCodes).where(eq(schema.mfaBackupCodes.userId, identity.user.id));
+      for (const code of codes) {
+        await db.insert(schema.mfaBackupCodes).values({
+          userId: identity.user.id,
+          codeHash: await hashToken(normaliseBackupCode(code)),
+        });
+      }
+      await db.update(schema.appUsers).set({ mfaEnabled: true })
+        .where(eq(schema.appUsers.id, identity.user.id));
+      if (identity.mfaSetupOnly) {
+        // The limited session that brought the user here now opens the
+        // workspace: same token, upgraded scope.
+        await db.update(schema.appSessions).set({ scope: "full" })
+          .where(eq(schema.appSessions.tokenHash, identity.sessionTokenHash));
+      }
+      ctx.invalidateQueries();
+      return { backupCodes: codes };
+    },
+  }),
+
+  verifyMfaSignIn: defineAction({
+    description: "Second step of a sign-in: exchanges a live MFA challenge for a full session using a 6-digit authenticator code or a single-use backup code. Five wrong codes kills the challenge.",
+    request: z.object({
+      challengeId: z.number().int(),
+      code: z.string().trim().min(6, "Enter the code from your authenticator app, or a backup code.").max(20),
+    }),
+    response: z.object({
+      token: z.string(),
+      sharedProjects: z.number(),
+      user: z.object({
+        id: z.number(), name: z.string(), email: z.string(),
+        profession: z.string(), organisation: z.string(), createdAt: z.string(),
+        themePreference: z.enum(["light", "dark", "system"]),
+        tourDone: z.boolean(),
+        prefs: prefsShape,
+      }),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const [challenge] = await db.select().from(schema.mfaChallenges)
+        .where(eq(schema.mfaChallenges.id, args.challengeId));
+      if (!challenge || challenge.usedAt || challenge.expiresAt.getTime() <= Date.now())
+        throw new Error("That two-factor step has expired. Sign in again with your password.");
+      if (challenge.attempts >= 5) {
+        await db.update(schema.mfaChallenges).set({ usedAt: new Date() })
+          .where(eq(schema.mfaChallenges.id, challenge.id));
+        throw new Error("Too many wrong codes for this step. Sign in again with your password.");
+      }
+      const [user] = await db.select().from(schema.appUsers)
+        .where(eq(schema.appUsers.id, challenge.userId));
+      if (!user || !user.mfaEnabled)
+        throw new Error("That two-factor step is no longer valid. Sign in again with your password.");
+      const clean = args.code.trim().replace(/[\s-]/g, "");
+      let ok = false;
+      let usedBackupId: number | null = null;
+      if (/^\d{6}$/.test(clean)) {
+        const [secret] = await db.select().from(schema.mfaSecrets)
+          .where(eq(schema.mfaSecrets.userId, user.id));
+        ok = secret !== undefined && secret.confirmedAt !== null
+          && await verifyTotp(secret.secret, clean);
+      } else {
+        // A backup code: single use, stored hashed, case and dashes ignored.
+        const rows = await db.select().from(schema.mfaBackupCodes)
+          .where(eq(schema.mfaBackupCodes.userId, user.id));
+        const candidate = await hashToken(normaliseBackupCode(args.code));
+        const match = rows.find((r) => !r.usedAt && timingSafeEqual(candidate, r.codeHash));
+        if (match) { ok = true; usedBackupId = match.id; }
+      }
+      if (!ok) {
+        await db.update(schema.mfaChallenges)
+          .set({ attempts: challenge.attempts + 1 })
+          .where(eq(schema.mfaChallenges.id, challenge.id));
+        const left = 5 - (challenge.attempts + 1);
+        throw new Error(left > 0
+          ? `That code didn't match. ${left} attempt${left === 1 ? "" : "s"} left on this step — then you'll need to sign in again.`
+          : "That code didn't match, and this step is now closed. Sign in again with your password.");
+      }
+      await db.update(schema.mfaChallenges).set({ usedAt: new Date() })
+        .where(eq(schema.mfaChallenges.id, challenge.id));
+      if (usedBackupId != null) {
+        await db.update(schema.mfaBackupCodes).set({ usedAt: new Date() })
+          .where(eq(schema.mfaBackupCodes.id, usedBackupId));
+      }
+      const token = await issueSession(ctx, user.id);
+      const sharedProjects = await countClaimedGrants(ctx, user);
+      ctx.invalidateQueries();
+      return {
+        token, sharedProjects,
+        user: {
+          id: user.id, name: user.name, email: user.email,
+          profession: user.profession, organisation: user.organisation,
+          createdAt: user.createdAt.toISOString(),
+          themePreference: user.themePreference,
+          tourDone: user.tourDone,
+          prefs: prefsOf(user),
+        },
+      };
+    },
+  }),
+
+  disableMfa: defineAction({
+    description: "Switches MFA off for the signed-in account after verifying the current password and a current authenticator or backup code. The secret and all backup codes are deleted and other sessions are signed out.",
+    request: z.object({
+      password: z.string().min(1, "Enter your current password.").max(200),
+      code: z.string().trim().min(6, "Enter the code from your authenticator app, or a backup code.").max(20),
+    }),
+    response: ok,
+    async handler(ctx, args) {
+      const identity = requireUser(ctx);
+      const db = ctx.db<typeof schema>();
+      if (!identity.user.mfaEnabled)
+        throw new Error("Two-factor authentication is already off for this account.");
+      const candidate = await hashPassword(args.password, identity.user.passwordSalt);
+      if (!timingSafeEqual(candidate, identity.user.passwordHash))
+        throw new Error("Your current password isn't right.");
+      const clean = args.code.trim().replace(/[\s-]/g, "");
+      let okCode = false;
+      if (/^\d{6}$/.test(clean)) {
+        const [secret] = await db.select().from(schema.mfaSecrets)
+          .where(eq(schema.mfaSecrets.userId, identity.user.id));
+        okCode = secret !== undefined && secret.confirmedAt !== null
+          && await verifyTotp(secret.secret, clean);
+      } else {
+        const rows = await db.select().from(schema.mfaBackupCodes)
+          .where(eq(schema.mfaBackupCodes.userId, identity.user.id));
+        const hash = await hashToken(normaliseBackupCode(args.code));
+        okCode = rows.some((r) => !r.usedAt && timingSafeEqual(hash, r.codeHash));
+      }
+      if (!okCode)
+        throw new Error("That code didn't match your authenticator or your backup codes.");
+      const required = await mfaRequiredFor(ctx, identity.user);
+      if (required.required)
+        throw new Error(`Two-factor authentication can't be switched off for this account: ${required.reason}`);
+      // This session stays: the user just proved who they are with
+      // password + code. Every other session is signed out.
+      await disableMfaForUser(ctx, identity.user.id, identity.sessionTokenHash);
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  regenerateBackupCodes: defineAction({
+    description: "Replaces all backup codes with a fresh set of 10 (returned once). The old codes stop working immediately. Requires a current authenticator code.",
+    request: z.object({ code: z.string().trim().min(6, "Enter the 6-digit code from your authenticator app.").max(12) }),
+    response: z.object({ backupCodes: z.array(z.string()) }),
+    async handler(ctx, args) {
+      const identity = requireUser(ctx);
+      const db = ctx.db<typeof schema>();
+      if (!identity.user.mfaEnabled)
+        throw new Error("Two-factor authentication is off for this account — there are no backup codes to replace.");
+      const [secret] = await db.select().from(schema.mfaSecrets)
+        .where(eq(schema.mfaSecrets.userId, identity.user.id));
+      if (!secret?.confirmedAt || !await verifyTotp(secret.secret, args.code))
+        throw new Error("That code didn't match your authenticator app.");
+      const codes = generateBackupCodes(10);
+      await db.delete(schema.mfaBackupCodes).where(eq(schema.mfaBackupCodes.userId, identity.user.id));
+      for (const code of codes) {
+        await db.insert(schema.mfaBackupCodes).values({
+          userId: identity.user.id,
+          codeHash: await hashToken(normaliseBackupCode(code)),
+        });
+      }
+      ctx.invalidateQueries();
+      return { backupCodes: codes };
+    },
+  }),
+
+  setMfaRequired: defineAction({
+    description: "Founder only: marks an account as one that must use MFA (or lifts the requirement). Turning it on signs that account out everywhere — their next sign-in enrols them before the workspace opens.",
+    request: z.object({
+      email: z.string().trim().email("That email doesn't look complete.").max(200),
+      required: z.boolean(),
+    }),
+    response: z.object({ email: z.string(), mfaRequired: z.boolean(), sessionsRevoked: z.number() }),
+    async handler(ctx, args) {
+      requirePlatformOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const email = args.email.toLowerCase();
+      const [user] = await db.select().from(schema.appUsers).where(eq(schema.appUsers.email, email));
+      if (!user) throw new Error("No ARCHSPHERE account uses that email.");
+      await db.update(schema.appUsers).set({ mfaRequired: args.required })
+        .where(eq(schema.appUsers.id, user.id));
+      let revoked = 0;
+      if (args.required) {
+        const sessions = await db.select().from(schema.appSessions)
+          .where(eq(schema.appSessions.userId, user.id));
+        revoked = sessions.length;
+        await db.delete(schema.appSessions).where(eq(schema.appSessions.userId, user.id));
+      }
+      ctx.invalidateQueries();
+      return { email, mfaRequired: args.required, sessionsRevoked: revoked };
+    },
+  }),
+
+  getAccountSecurityOverview: defineAction({
+    description: "Founder only: every account's MFA and email-verification state, so the founder can see who still needs to enrol and who is unverified.",
+    request: z.object({}),
+    response: z.object({
+      accounts: z.array(z.object({
+        id: z.number(), name: z.string(), email: z.string(),
+        mfaEnabled: z.boolean(), mfaRequired: z.boolean(), mfaRequiredReason: z.string(),
+        backupCodesRemaining: z.number(),
+        emailVerified: z.boolean(), emailVerifiedAt: z.string().nullable(),
+      })),
+    }),
+    async handler(ctx) {
+      requirePlatformOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const [users, codes] = await Promise.all([
+        db.select().from(schema.appUsers),
+        db.select().from(schema.mfaBackupCodes),
+      ]);
+      const accounts = [];
+      for (const user of users) {
+        const required = await mfaRequiredFor(ctx, user);
+        accounts.push({
+          id: user.id, name: user.name, email: user.email,
+          mfaEnabled: user.mfaEnabled, mfaRequired: required.required,
+          mfaRequiredReason: required.reason,
+          backupCodesRemaining: codes.filter((c) => c.userId === user.id && !c.usedAt).length,
+          emailVerified: Boolean(user.emailVerifiedAt),
+          emailVerifiedAt: user.emailVerifiedAt ? user.emailVerifiedAt.toISOString() : null,
+        });
+      }
+      return { accounts };
+    },
+  }),
+
+  requestMfaRecovery: defineAction({
+    description: "Records an MFA recovery request (lost authenticator and lost backup codes) for the founder to action. No email is sent; the response never reveals whether the account exists.",
+    request: z.object({
+      email: z.string().trim().email("That email doesn't look complete.").max(200),
+    }),
+    response: z.object({ message: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const email = args.email.toLowerCase();
+      const [user] = await db.select().from(schema.appUsers).where(eq(schema.appUsers.email, email));
+      if (user && user.mfaEnabled) {
+        const recent = await db.select().from(schema.mfaRecoveryRequests)
+          .where(and(
+            eq(schema.mfaRecoveryRequests.userId, user.id),
+            eq(schema.mfaRecoveryRequests.status, "requested"),
+          )).orderBy(desc(schema.mfaRecoveryRequests.id));
+        const last = recent[0];
+        if (!last || Date.now() - last.createdAt.getTime() > 3_600_000) {
+          await db.insert(schema.mfaRecoveryRequests).values({
+            userId: user.id, email, status: "requested", requestedBy: "self",
+          });
+          ctx.invalidateQueries();
+        }
+      }
+      return {
+        message: "If that email has an ARCHSPHERE account with two-factor authentication on, a recovery request is now recorded for the founder. For safety the founder passes the one-time recovery code to you directly — using it switches two-factor authentication off and signs out every session, and you set it up again on your next sign-in if your account requires it.",
+      };
+    },
+  }),
+
+  getMfaRecoveryRequests: defineAction({
+    description: "Founder only: MFA recovery requests waiting to be actioned, and codes currently issued (codes themselves are never shown again — only their expiry).",
+    request: z.object({}),
+    response: z.object({
+      requests: z.array(z.object({
+        id: z.number(), email: z.string(), status: z.string(),
+        requestedBy: z.string(), expiresAt: z.string().nullable(), createdAt: z.string(),
+      })),
+    }),
+    async handler(ctx) {
+      requirePlatformOwner(ctx);
+      const rows = await ctx.db<typeof schema>().select().from(schema.mfaRecoveryRequests)
+        .where(inArray(schema.mfaRecoveryRequests.status, ["requested", "issued"]))
+        .orderBy(desc(schema.mfaRecoveryRequests.id));
+      const now = Date.now();
+      return {
+        requests: rows
+          .filter((r) => r.status === "requested" || (r.expiresAt && r.expiresAt.getTime() > now))
+          .map((r) => ({
+            id: r.id, email: r.email, status: r.status, requestedBy: r.requestedBy,
+            expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
+            createdAt: r.createdAt.toISOString(),
+          })),
+      };
+    },
+  }),
+
+  issueMfaRecovery: defineAction({
+    description: "Founder only: issues a one-time MFA recovery code for an account email, revoking any earlier unused codes. The code is returned once, to pass to the user directly; only its hash is stored. Expires in 2 hours.",
+    request: z.object({
+      email: z.string().trim().email("That email doesn't look complete.").max(200),
+    }),
+    response: z.object({ code: z.string(), email: z.string(), expiresAt: z.string() }),
+    async handler(ctx, args) {
+      requirePlatformOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const email = args.email.toLowerCase();
+      const [user] = await db.select().from(schema.appUsers).where(eq(schema.appUsers.email, email));
+      if (!user) throw new Error("No ARCHSPHERE account uses that email, so there is nothing to recover.");
+      if (!user.mfaEnabled) throw new Error("Two-factor authentication is already off for that account — there is nothing to recover.");
+      await db.update(schema.mfaRecoveryRequests).set({ status: "revoked" })
+        .where(and(
+          eq(schema.mfaRecoveryRequests.userId, user.id),
+          inArray(schema.mfaRecoveryRequests.status, ["requested", "issued"]),
+        ));
+      const code = randomHex(16);
+      const expiresAt = new Date(Date.now() + 2 * 3_600_000);
+      await db.insert(schema.mfaRecoveryRequests).values({
+        userId: user.id, email, status: "issued", requestedBy: "founder",
+        tokenHash: await hashToken(code), expiresAt,
+      });
+      ctx.invalidateQueries();
+      return { code, email, expiresAt: expiresAt.toISOString() };
+    },
+  }),
+
+  recoverMfa: defineAction({
+    description: "Switches MFA off using a founder-issued one-time recovery code (hashed at rest, 2-hour expiry, single use) and signs out every existing session for that account.",
+    request: z.object({
+      email: z.string().trim().email("That email doesn't look complete.").max(200),
+      code: z.string().trim().min(8, "Enter the recovery code the founder gave you.").max(200),
+    }),
+    response: z.object({ message: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const email = args.email.toLowerCase();
+      const [user] = await db.select().from(schema.appUsers).where(eq(schema.appUsers.email, email));
+      const fail = () => {
+        throw new Error("That recovery code isn't valid for this email — it may have expired (codes last 2 hours), already been used, or been replaced by a newer code. Ask the founder to issue a fresh one.");
+      };
+      if (!user) fail();
+      const rows = await db.select().from(schema.mfaRecoveryRequests)
+        .where(and(
+          eq(schema.mfaRecoveryRequests.userId, user!.id),
+          eq(schema.mfaRecoveryRequests.status, "issued"),
+        )).orderBy(desc(schema.mfaRecoveryRequests.id));
+      const candidate = await hashToken(args.code.trim());
+      const match = rows.find((r) => r.tokenHash && timingSafeEqual(candidate, r.tokenHash)
+        && r.expiresAt && r.expiresAt.getTime() > Date.now());
+      if (!match) fail();
+      await db.update(schema.mfaRecoveryRequests)
+        .set({ status: "used", usedAt: new Date() })
+        .where(eq(schema.mfaRecoveryRequests.id, match!.id));
+      await disableMfaForUser(ctx, user!.id);
+      ctx.invalidateQueries();
+      return { message: "Two-factor authentication is switched off for this account and every session was signed out. Sign in with your password — if your account requires two-factor authentication, you'll set it up again before your workspace opens." };
+    },
+  }),
+
+  /* ---------------------------------------------------------------- */
+  /* Email verification + provider setup. The mailer is built and     */
+  /* sends through Resend (recommended) or SendGrid once deployment   */
+  /* secrets are set; until then codes stay founder-issued and no     */
+  /* email is ever claimed sent. getEmailDeliveryStatus and           */
+  /* getAuthProviderSetup name exactly what the founder must supply.  */
+  /* ---------------------------------------------------------------- */
+
+  getEmailDeliveryStatus: defineAction({
+    privileged: [hostContracts.hostEmailStatus],
+    description: "States plainly whether ARCHSPHERE can send email right now, from which sender, what is still missing, and the exact founder steps to connect Resend. Derived from the live host configuration, never hardcoded: connected is true only when provider, sender and API key are all present and usable.",
+    request: z.object({}),
+    response: z.object({
+      connected: z.boolean(), provider: z.string().nullable(),
+      from: z.string().nullable(), missing: z.array(z.string()),
+      interim: z.string(), needed: z.object({
+        providers: z.array(z.string()),
+        config: z.array(z.string()),
+        steps: z.array(z.string()),
+      }),
+    }),
+    async handler(ctx) {
+      requireWorkspace(ctx);
+      const config = await getEmailConfig(ctx);
+      const providers = [
+        "Resend (recommended: one API key, HTTP API, no SMTP server to run)",
+        "SendGrid (API key, HTTP API) — supported by the same mailer",
+      ];
+      const configLines = [
+        "ARCHSPHERE_EMAIL_PROVIDER=resend",
+        "RESEND_API_KEY — created in Resend, stored only as a deployment secret (for example a Vercel environment variable), never in chat, client code or the app database",
+        "ARCHSPHERE_EMAIL_FROM=ARCHSPHERE <no-reply@auth.your-domain.example> — the address must be on a domain verified in Resend",
+        ...(config.missing.length ? [`Still missing right now: ${config.missing.join("; ")}`] : []),
+      ];
+      if (config.connected) {
+        return {
+          connected: true,
+          provider: config.provider,
+          from: config.from,
+          missing: [],
+          interim: `Email is connected through ${config.provider} (from ${config.from}). Sign-up verification codes and forgot-password reset codes are emailed automatically; if an email does not arrive, the founder can still issue a code and pass it directly.`,
+          needed: {
+            providers,
+            config: configLines,
+            steps: [
+              "1. In Administration, send the email delivery test to a real inbox you control and confirm it arrives.",
+              "2. Sign up a test account and confirm the 6-digit verification code arrives by email.",
+              "3. Use “Forgot your password?” for that account and confirm the reset code arrives and sets a new password.",
+              "4. Keep the founder-issued fallback in Administration until those three checks pass on the live deployment.",
+            ],
+          },
+        };
+      }
+      return {
+        connected: false,
+        provider: config.provider,
+        from: config.from,
+        missing: config.missing,
+        interim: config.blockedReason
+          ? `${config.blockedReason} Until email is connected, verification and reset codes are issued by the founder from Administration and passed to the user directly.`
+          : "No email is sent yet. Until a provider is connected, verification and reset codes are issued by the founder from Administration and passed to the user directly.",
+        needed: {
+          providers,
+          config: configLines,
+          steps: [
+            "1. Create a Resend account (resend.com) with the founder email and verify that account.",
+            "2. In Resend → Domains, add a sending subdomain you control (for example auth.your-domain.example), add the DKIM/SPF DNS records Resend shows at your DNS host, and wait until Resend marks the domain Verified. A vercel.app address cannot be verified — this needs a domain you own.",
+            "3. In Resend → API Keys, create a sending API key for ARCHSPHERE. Copy it once into the deployment secret store only — do not paste it into chat or the app.",
+            "4. In the deployment (for example Vercel → Project → Settings → Environment Variables, Production), set ARCHSPHERE_EMAIL_PROVIDER=resend, RESEND_API_KEY to that key, and ARCHSPHERE_EMAIL_FROM=ARCHSPHERE <no-reply@auth.your-domain.example>, then redeploy.",
+            "5. Open Administration and confirm this status reports connected, send the delivery test to a real inbox, then test sign-up verification and forgot-password end to end before relying on email alone.",
+          ],
+        },
+      };
+    },
+  }),
+
+  sendEmailDeliveryTest: defineAction({
+    privileged: [hostContracts.hostEmailStatus, hostContracts.hostSendEmail],
+    description: "Founder only: sends one real test email through the configured provider to an address the founder controls, proving the same sending path verification and reset codes use. Refuses plainly when no provider is connected.",
+    request: z.object({
+      email: z.string().trim().email("That email doesn't look complete.").max(200),
+    }),
+    response: z.object({
+      provider: z.string(), id: z.string().nullable(), message: z.string(),
+    }),
+    async handler(ctx, args) {
+      requirePlatformOwner(ctx);
+      const config = await getEmailConfig(ctx);
+      if (!config.connected)
+        throw new Error(`No email provider is connected yet (${config.missing.join("; ")}). No test email was sent.`);
+      const sent = await sendEmail(ctx, emailDeliveryTestEmail(args.email.toLowerCase()));
+      return {
+        provider: sent.provider,
+        id: sent.id,
+        message: `Test email accepted by ${sent.provider} for ${args.email.toLowerCase()}. Confirm it arrives in that inbox (and check spam) — provider acceptance alone is not inbox delivery.`,
+      };
+    },
+  }),
+
+  getAuthProviderStatus: defineAction({
+    privileged: [hostContracts.hostAuthProviderStatus],
+    description: "Public sign-in provider status: whether email delivery, Google sign-in and Apple sign-in are actually configured. The sign-in screen renders a Google or Apple button only when that provider reports configured here.",
+    request: z.object({}),
+    response: z.object({
+      emailConnected: z.boolean(),
+      emailProvider: z.string().nullable(),
+      googleConfigured: z.boolean(),
+      appleConfigured: z.boolean(),
+    }),
+    async handler(ctx) {
+      const config = await getAuthProviderConfig(ctx);
+      return {
+        emailConnected: config.email.connected,
+        emailProvider: config.email.provider,
+        googleConfigured: config.google.configured,
+        appleConfigured: config.apple.configured,
+      };
+    },
+  }),
+
+  getAuthProviderSetup: defineAction({
+    privileged: [hostContracts.hostAuthProviderStatus],
+    description: "Founder only: exact email, Google and Apple configuration state — what is connected, which deployment secrets or registrations are still missing, the redirect URIs in use, and the step-by-step setup for each provider. Secret values are never returned.",
+    request: z.object({}),
+    response: z.object({
+      email: z.object({
+        connected: z.boolean(), provider: z.string().nullable(),
+        from: z.string().nullable(), missing: z.array(z.string()),
+        steps: z.array(z.string()),
+      }),
+      google: z.object({
+        configured: z.boolean(), missing: z.array(z.string()),
+        redirectUri: z.string().nullable(), steps: z.array(z.string()),
+      }),
+      apple: z.object({
+        configured: z.boolean(), missing: z.array(z.string()),
+        redirectUri: z.string().nullable(), steps: z.array(z.string()),
+      }),
+    }),
+    async handler(ctx) {
+      requirePlatformOwner(ctx);
+      const config = await getAuthProviderConfig(ctx);
+      return {
+        email: {
+          connected: config.email.connected,
+          provider: config.email.provider,
+          from: config.email.from,
+          missing: config.email.missing,
+          steps: [
+            "Create a Resend account and verify it.",
+            "Resend → Domains: add a sending subdomain on a domain you own, add the DKIM/SPF DNS records shown, wait for Verified.",
+            "Resend → API Keys: create a sending key; store it only as the RESEND_API_KEY deployment secret.",
+            "Set ARCHSPHERE_EMAIL_PROVIDER=resend and ARCHSPHERE_EMAIL_FROM=ARCHSPHERE <no-reply@auth.your-domain.example> in the deployment, then redeploy.",
+            "Send the Administration delivery test to a real inbox, then test sign-up verification and forgot-password before relying on email alone.",
+          ],
+        },
+        google: {
+          configured: config.google.configured,
+          missing: config.google.missing,
+          redirectUri: config.google.redirectUri,
+          steps: [
+            "Google Cloud Console: create or choose the ARCHSPHERE project and configure the OAuth consent screen (app name, support email, authorised domain).",
+            "APIs & Services → Credentials → Create credentials → OAuth client ID → Web application.",
+            "Add the authorised redirect URI exactly as GOOGLE_OAUTH_REDIRECT_URI will be set — for the public deployment use https://your-domain.example/auth/callback (no query string, no fragment). The deployment must serve the ARCHSPHERE app at that path so the returned code and state reach the sign-in screen.",
+            "Store GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET and GOOGLE_OAUTH_REDIRECT_URI as deployment secrets (the secret never goes in chat, client code or the database), then redeploy.",
+            "Confirm this panel reports Google configured, sign in with a test Google account, and confirm MFA still applies to an MFA account.",
+          ],
+        },
+        apple: {
+          configured: config.apple.configured,
+          missing: config.apple.missing,
+          redirectUri: config.apple.redirectUri,
+          steps: [
+            "Enrol in the Apple Developer Program (paid) if the founder account is not already enrolled.",
+            "Certificates, Identifiers & Profiles: create a primary App ID with Sign in with Apple enabled, then a Services ID associated with it; register the public domain and the exact Return URL that APPLE_REDIRECT_URI will use (https://your-domain.example/auth/callback).",
+            "Keys: create a Sign in with Apple key, download the .p8 file once, and note its Key ID and your Team ID. The .p8 contents go only into the APPLE_PRIVATE_KEY deployment secret.",
+            "Store APPLE_SERVICE_ID, APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY and APPLE_REDIRECT_URI as deployment secrets, then redeploy. Apple posts the result (form_post) to the Return URL, so that endpoint must accept the POST and hand code, state and the first-time user name back to the app sign-in screen.",
+            "Confirm this panel reports Apple configured, sign in with a test Apple account (including Hide My Email), and confirm MFA still applies to an MFA account.",
+          ],
+        },
+      };
+    },
+  }),
+
+  requestEmailVerification: defineAction({
+    privileged: [hostContracts.hostEmailStatus, hostContracts.hostSendEmail],
+    description: "Records that the signed-in account wants its email verified. When an email provider is connected, a 6-digit code is issued and emailed at once; until then no email is sent — the request waits for the founder to issue a code and pass it directly.",
+    request: z.object({}),
+    response: z.object({ message: z.string(), emailed: z.boolean() }),
+    async handler(ctx) {
+      const identity = requireUser(ctx);
+      const db = ctx.db<typeof schema>();
+      if (identity.user.emailVerifiedAt)
+        return { message: "That email is already verified.", emailed: false };
+      const config = await getEmailConfig(ctx);
+      if (config.connected) {
+        // Rate-limit self-service re-issue to one code an hour: a fresh
+        // code is only issued when the last *issued* code is older than
+        // an hour. A "requested" row (sign-up, no code sent yet) is not
+        // a sent code and never throttles.
+        const recent = await db.select().from(schema.emailVerifications)
+          .where(and(
+            eq(schema.emailVerifications.userId, identity.user.id),
+            eq(schema.emailVerifications.status, "issued"),
+          )).orderBy(desc(schema.emailVerifications.id));
+        const last = recent[0];
+        if (last && Date.now() - last.createdAt.getTime() <= 3_600_000)
+          return { message: "A verification code was already sent to your email within the last hour — check your inbox (and spam folder) before asking for another.", emailed: false };
+        const { code } = await issueEmailCode(ctx, identity.user.id, identity.user.email);
+        try {
+          await sendVerificationEmail(ctx, identity.user.email, code);
+        } catch {
+          // A send failure never consumes the code: it stays valid for
+          // 24 hours and the founder can still pass it directly.
+          return { message: "The email provider did not accept the verification email, so no email was sent. Your code is still valid for 24 hours — ask the founder to pass it to you directly from Administration.", emailed: false };
+        }
+        ctx.invalidateQueries();
+        return { message: "Verification email sent — enter the 6-digit code from your inbox (it expires in 24 hours and works once). Check your spam folder if it is not there.", emailed: true };
+      }
+      const recent = await db.select().from(schema.emailVerifications)
+        .where(and(
+          eq(schema.emailVerifications.userId, identity.user.id),
+          inArray(schema.emailVerifications.status, ["requested", "issued"]),
+        )).orderBy(desc(schema.emailVerifications.id));
+      const last = recent[0];
+      if (!last || Date.now() - last.createdAt.getTime() > 3_600_000) {
+        await db.insert(schema.emailVerifications).values({
+          userId: identity.user.id, email: identity.user.email, status: "requested",
+        });
+        ctx.invalidateQueries();
+      }
+      return {
+        message: "Verification requested. ARCHSPHERE has no email service connected yet, so no verification email can be sent — ask the founder to issue your 6-digit code from Administration and pass it to you directly, then enter it below. Codes expire in 24 hours and work once.",
+        emailed: false,
+      };
+    },
+  }),
+
+  verifyEmail: defineAction({
+    description: "Verifies the signed-in account's email with a 6-digit emailed or founder-issued code (hashed at rest, 24-hour expiry, single use).",
+    request: z.object({ code: z.string().trim().min(6, "Enter the 6-digit verification code.").max(12) }),
+    response: z.object({ verified: z.boolean(), message: z.string() }),
+    async handler(ctx, args) {
+      const identity = requireUser(ctx);
+      const db = ctx.db<typeof schema>();
+      if (identity.user.emailVerifiedAt)
+        return { verified: true, message: "That email is already verified." };
+      const clean = args.code.trim().replace(/[\s-]/g, "");
+      if (!/^\d{6}$/.test(clean))
+        throw new Error("Enter the 6-digit code from your email or the founder.");
+      const rows = await db.select().from(schema.emailVerifications)
+        .where(and(
+          eq(schema.emailVerifications.userId, identity.user.id),
+          eq(schema.emailVerifications.status, "issued"),
+        )).orderBy(desc(schema.emailVerifications.id));
+      const candidate = await hashToken(clean);
+      const match = rows.find((r) => r.codeHash && timingSafeEqual(candidate, r.codeHash)
+        && r.expiresAt && r.expiresAt.getTime() > Date.now());
+      if (!match)
+        throw new Error("That code didn't match — it may have expired (codes last 24 hours), already been used, or been replaced by a newer code. Ask the founder for a fresh one.");
+      await db.update(schema.emailVerifications)
+        .set({ status: "verified", usedAt: new Date() })
+        .where(eq(schema.emailVerifications.id, match.id));
+      await db.update(schema.emailVerifications).set({ status: "revoked" })
+        .where(and(
+          eq(schema.emailVerifications.userId, identity.user.id),
+          eq(schema.emailVerifications.status, "issued"),
+        ));
+      await db.update(schema.appUsers).set({ emailVerifiedAt: new Date() })
+        .where(eq(schema.appUsers.id, identity.user.id));
+      ctx.invalidateQueries();
+      return { verified: true, message: "Email verified. This address is now confirmed for your account." };
+    },
+  }),
+
+  getEmailVerificationQueue: defineAction({
+    description: "Founder only: email verification requests waiting for a code, and codes currently issued (codes themselves are never shown again — only their expiry).",
+    request: z.object({}),
+    response: z.object({
+      requests: z.array(z.object({
+        id: z.number(), email: z.string(), status: z.string(),
+        expiresAt: z.string().nullable(), createdAt: z.string(),
+      })),
+    }),
+    async handler(ctx) {
+      requirePlatformOwner(ctx);
+      const rows = await ctx.db<typeof schema>().select().from(schema.emailVerifications)
+        .where(inArray(schema.emailVerifications.status, ["requested", "issued"]))
+        .orderBy(desc(schema.emailVerifications.id));
+      const now = Date.now();
+      return {
+        requests: rows
+          .filter((r) => r.status === "requested" || (r.expiresAt && r.expiresAt.getTime() > now))
+          .map((r) => ({
+            id: r.id, email: r.email, status: r.status,
+            expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
+            createdAt: r.createdAt.toISOString(),
+          })),
+      };
+    },
+  }),
+
+  issueEmailVerificationCode: defineAction({
+    privileged: [hostContracts.hostEmailStatus, hostContracts.hostSendEmail],
+    description: "Founder only: issues a 6-digit email verification code for an account email, revoking any earlier unused codes. When an email provider is connected the code is emailed at once (emailed: true); otherwise it is returned once, to pass to the user directly. Only its hash is stored. Expires in 24 hours.",
+    request: z.object({
+      email: z.string().trim().email("That email doesn't look complete.").max(200),
+    }),
+    response: z.object({ code: z.string(), email: z.string(), expiresAt: z.string(), emailed: z.boolean() }),
+    async handler(ctx, args) {
+      requirePlatformOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const email = args.email.toLowerCase();
+      const [user] = await db.select().from(schema.appUsers).where(eq(schema.appUsers.email, email));
+      if (!user) throw new Error("No ARCHSPHERE account uses that email, so there is nothing to verify.");
+      if (user.emailVerifiedAt) throw new Error("That email is already verified.");
+      const { code, expiresAt } = await issueEmailCode(ctx, user.id, email);
+      // If a provider is connected, email the code. A send failure never
+      // consumes the code — it stays valid and the founder passes it
+      // directly instead, exactly as before.
+      let emailed = false;
+      if ((await getEmailConfig(ctx)).connected) {
+        try {
+          await sendVerificationEmail(ctx, email, code);
+          emailed = true;
+        } catch { emailed = false; }
+      }
+      ctx.invalidateQueries();
+      return { code, email, expiresAt: expiresAt.toISOString(), emailed };
+    },
+  }),
+
+  /* ---------------------------------------------------------------- */
+  /* Google / Apple sign-in. Buttons render only when the provider is */
+  /* configured in deployment secrets. Authorization-code flow with   */
+  /* single-use hashed state + nonce (PKCE for Google); the code is   */
+  /* exchanged and the ID token signature/claims verified host-side.  */
+  /* Accounts match by stable provider subject first, then by a       */
+  /* provider-verified email; an unverified email never links to an   */
+  /* existing password account. MFA applies exactly as for password   */
+  /* sign-in, and existing sessions are never invalidated.            */
+  /* ---------------------------------------------------------------- */
+
+  startOAuthSignIn: defineAction({
+    privileged: [hostContracts.hostAuthProviderStatus, hostContracts.hostOAuthAuthorizationUrl],
+    description: "Starts Google or Apple sign-in (or linking that provider to the signed-in account): creates a single-use state and nonce, plus a PKCE verifier for Google, and returns the provider authorization URL. Refuses when the provider is not configured.",
+    request: z.object({
+      provider: z.enum(["google", "apple"]),
+      intent: z.enum(["signin", "link"]).default("signin"),
+      mode: z.enum(["signup", "signin"]).default("signin"),
+      profession: z.string().trim().max(80).default(""),
+      organisation: z.string().trim().max(160).default(""),
+      themePreference: z.enum(["light", "dark", "system"]).default("light"),
+    }),
+    response: z.object({
+      provider: z.enum(["google", "apple"]),
+      authorizationUrl: z.string(),
+      state: z.string(),
+      /** PKCE verifier for Google, held only by the browser that
+       * started the flow; empty for Apple. */
+      codeVerifier: z.string(),
+    }),
+    async handler(ctx, args) {
+      const config = await getAuthProviderConfig(ctx);
+      const providerConfig = args.provider === "google" ? config.google : config.apple;
+      if (!providerConfig.configured)
+        throw new Error(`${args.provider === "google" ? "Google" : "Apple"} sign-in is not configured yet (${providerConfig.missing.join("; ")}).`);
+      let linkUserId: number | null = null;
+      if (args.intent === "link") {
+        const identity = requireUser(ctx);
+        const already = args.provider === "google"
+          ? identity.user.googleSubject
+          : identity.user.appleSubject;
+        if (already)
+          throw new Error(`${args.provider === "google" ? "Google" : "Apple"} is already linked to this account.`);
+        linkUserId = identity.user.id;
+      }
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.oauthStates)
+        .where(lt(schema.oauthStates.expiresAt, new Date()))
+        .catch(() => undefined);
+      const state = `${args.provider}.${randomBase64Url(32)}`;
+      const nonce = randomBase64Url(24);
+      const codeVerifier = args.provider === "google" ? randomBase64Url(48) : "";
+      const [row] = await db.insert(schema.oauthStates).values({
+        provider: args.provider,
+        intent: args.intent,
+        userId: linkUserId,
+        stateHash: await hashToken(state),
+        nonceHash: await hashToken(nonce),
+        codeVerifierHash: codeVerifier ? await hashToken(codeVerifier) : "",
+        mode: args.mode,
+        profession: args.profession,
+        organisation: args.organisation,
+        themePreference: args.themePreference,
+        expiresAt: new Date(Date.now() + 10 * 60_000),
+      }).returning();
+      if (!row) throw new Error("Couldn't start sign-in. Try again.");
+      try {
+        const { authorizationUrl } = await oauthAuthorizationUrl(ctx, {
+          provider: args.provider,
+          state,
+          nonce,
+          ...(codeVerifier ? { codeChallenge: await pkceChallenge(codeVerifier) } : {}),
+        });
+        return { provider: args.provider, authorizationUrl, state, codeVerifier };
+      } catch (e) {
+        await db.delete(schema.oauthStates).where(eq(schema.oauthStates.id, row.id))
+          .catch(() => undefined);
+        throw e;
+      }
+    },
+  }),
+
+  completeOAuthSignIn: defineAction({
+    privileged: [hostContracts.hostOAuthExchange],
+    description: "Completes Google or Apple sign-in from the provider callback code and state: consumes the single-use state, exchanges the code and verifies the ID token host-side, then signs into the matching account (creating or linking it when safe) with the same MFA rules as password sign-in.",
+    request: z.object({
+      provider: z.enum(["google", "apple"]),
+      code: z.string().trim().min(1).max(4000),
+      state: z.string().trim().min(16).max(300),
+      codeVerifier: z.string().trim().max(300).default(""),
+      /** Apple sends the name once, in the form_post `user` field. It
+       * is display data only — identity always comes from the
+       * verified ID token subject and email claims. */
+      providerName: z.string().trim().max(120).default(""),
+    }),
+    response: z.object({
+      token: z.string().nullable(),
+      mfaRequired: z.boolean(),
+      mfaSetupRequired: z.boolean(),
+      challengeId: z.number().nullable(),
+      sharedProjects: z.number(),
+      provider: z.enum(["google", "apple"]),
+      accountCreated: z.boolean(),
+      accountLinked: z.boolean(),
+      message: z.string(),
+      user: z.object({
+        id: z.number(), name: z.string(), email: z.string(),
+        profession: z.string(), organisation: z.string(), createdAt: z.string(),
+        themePreference: z.enum(["light", "dark", "system"]),
+        tourDone: z.boolean(),
+        prefs: prefsShape,
+      }),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const providerLabel = args.provider === "google" ? "Google" : "Apple";
+      const [stateRow] = await db.select().from(schema.oauthStates)
+        .where(eq(schema.oauthStates.stateHash, await hashToken(args.state)));
+      if (!stateRow || stateRow.provider !== args.provider || stateRow.usedAt
+        || stateRow.expiresAt.getTime() <= Date.now())
+        throw new Error(`That ${providerLabel} sign-in has expired or was already used. Start again from the sign-in screen.`);
+      // Consume the state before the exchange so a code/state pair can
+      // never be replayed, even if the exchange then fails.
+      await db.update(schema.oauthStates).set({ usedAt: new Date() })
+        .where(eq(schema.oauthStates.id, stateRow.id));
+      if (args.provider === "google") {
+        if (!args.codeVerifier
+          || !timingSafeEqual(await hashToken(args.codeVerifier), stateRow.codeVerifierHash))
+          throw new Error("That Google sign-in could not be verified in this browser. Start again from the sign-in screen.");
+      }
+      const identity = await exchangeOAuthCode(ctx, {
+        provider: args.provider,
+        code: args.code,
+        ...(args.codeVerifier ? { codeVerifier: args.codeVerifier } : {}),
+      });
+      if (!identity.nonce
+        || !timingSafeEqual(await hashToken(identity.nonce), stateRow.nonceHash))
+        throw new Error(`That ${providerLabel} sign-in could not be verified. Start again from the sign-in screen.`);
+
+      const subjectColumn = args.provider === "google"
+        ? schema.appUsers.googleSubject
+        : schema.appUsers.appleSubject;
+      const linkFields = (user: AppUser) => args.provider === "google"
+        ? {
+            googleSubject: identity.subject,
+            googleLinkedAt: new Date(),
+            ...(identity.emailVerified && identity.email === user.email && !user.emailVerifiedAt
+              ? { emailVerifiedAt: new Date() }
+              : {}),
+          }
+        : {
+            appleSubject: identity.subject,
+            appleLinkedAt: new Date(),
+            ...(identity.emailVerified && identity.email === user.email && !user.emailVerifiedAt
+              ? { emailVerifiedAt: new Date() }
+              : {}),
+          };
+      const [subjectUser] = await db.select().from(schema.appUsers)
+        .where(eq(subjectColumn, identity.subject));
+
+      if (stateRow.intent === "link") {
+        const caller = requireUser(ctx);
+        if (stateRow.userId !== caller.user.id)
+          throw new Error("That linking request belongs to a different signed-in account. Start again from Account settings.");
+        if (subjectUser && subjectUser.id !== caller.user.id)
+          throw new Error(`That ${providerLabel} account is already linked to a different ARCHSPHERE account.`);
+        if (!subjectUser) {
+          await db.update(schema.appUsers).set(linkFields(caller.user))
+            .where(eq(schema.appUsers.id, caller.user.id));
+        }
+        const [fresh] = await db.select().from(schema.appUsers)
+          .where(eq(schema.appUsers.id, caller.user.id));
+        ctx.invalidateQueries();
+        return {
+          token: null, mfaRequired: false, mfaSetupRequired: false,
+          challengeId: null, sharedProjects: 0,
+          provider: args.provider, accountCreated: false, accountLinked: true,
+          message: `${providerLabel} is now linked to your account. You can sign in with ${providerLabel} or your password.`,
+          user: publicUser(fresh ?? caller.user),
+        };
+      }
+
+      let user = subjectUser;
+      let accountCreated = false;
+      let accountLinked = false;
+      if (!user) {
+        if (!identity.email)
+          throw new Error(`${providerLabel} did not share an email address, so ARCHSPHERE cannot create or match an account. Sign in with email and password, then link ${providerLabel} from Account settings.`);
+        const [emailUser] = await db.select().from(schema.appUsers)
+          .where(eq(schema.appUsers.email, identity.email));
+        if (emailUser) {
+          if (!identity.emailVerified)
+            throw new Error(`An ARCHSPHERE account already uses that email, but ${providerLabel} did not verify it. Sign in with your password first, then link ${providerLabel} from Account settings.`);
+          await db.update(schema.appUsers).set(linkFields(emailUser))
+            .where(eq(schema.appUsers.id, emailUser.id));
+          const [fresh] = await db.select().from(schema.appUsers)
+            .where(eq(schema.appUsers.id, emailUser.id));
+          user = fresh ?? emailUser;
+          accountLinked = true;
+        } else {
+          const salt = randomHex(16);
+          const displayName = (args.providerName || identity.name
+            || identity.email.split("@")[0] || `${providerLabel} user`).slice(0, 120);
+          try {
+            const [created] = await db.insert(schema.appUsers).values({
+              name: displayName,
+              email: identity.email,
+              // Unusable random password: OAuth accounts set a real one
+              // through forgot-password whenever they want password
+              // sign-in too. Existing hashes/sessions are untouched.
+              passwordHash: await hashPassword(randomHex(32), salt),
+              passwordSalt: salt,
+              authProvider: args.provider,
+              ...(args.provider === "google"
+                ? { googleSubject: identity.subject, googleLinkedAt: new Date() }
+                : { appleSubject: identity.subject, appleLinkedAt: new Date() }),
+              profession: stateRow.profession || "Other professional",
+              organisation: stateRow.organisation,
+              themePreference: stateRow.themePreference,
+              emailVerifiedAt: identity.emailVerified ? new Date() : null,
+            }).returning();
+            user = created;
+            accountCreated = true;
+          } catch {
+            // A concurrent first sign-in created it: match by subject,
+            // then by verified email, rather than failing the user.
+            const [racedSubject] = await db.select().from(schema.appUsers)
+              .where(eq(subjectColumn, identity.subject));
+            const [racedEmail] = identity.emailVerified
+              ? await db.select().from(schema.appUsers)
+                  .where(eq(schema.appUsers.email, identity.email))
+              : [undefined];
+            user = racedSubject ?? racedEmail;
+            if (user && !racedSubject) {
+              await db.update(schema.appUsers).set(linkFields(user))
+                .where(eq(schema.appUsers.id, user.id));
+              accountLinked = true;
+            }
+          }
+          if (!user) throw new Error(`Couldn't create your account from ${providerLabel} sign-in. Try again.`);
+          if (accountCreated) {
+            await db.insert(schema.accessUsers).values({
+              name: user.name, email: user.email, role: user.profession,
+              organisation: user.organisation, status: "active",
+              notes: `Signed up with ${providerLabel}; owns a separate workspace.`,
+            }).catch(() => undefined);
+            if (!identity.emailVerified) {
+              await db.insert(schema.emailVerifications).values({
+                userId: user.id, email: user.email, status: "requested",
+              }).catch(() => undefined);
+            }
+          }
+        }
+      } else if (identity.emailVerified && identity.email === user.email && !user.emailVerifiedAt) {
+        await db.update(schema.appUsers).set({ emailVerifiedAt: new Date() })
+          .where(eq(schema.appUsers.id, user.id));
+        user = { ...user, emailVerifiedAt: new Date() };
+      }
+
+      const result = await completeAccountSignIn(ctx, user);
+      ctx.invalidateQueries();
+      return {
+        ...result,
+        provider: args.provider,
+        accountCreated,
+        accountLinked,
+        message: accountCreated
+          ? `Welcome to ARCHSPHERE — your account was created with ${providerLabel}.`
+          : accountLinked
+            ? `${providerLabel} is now linked to your existing ARCHSPHERE account.`
+            : `Signed in with ${providerLabel}.`,
+      };
     },
   }),
 
@@ -8774,12 +12822,15 @@ const RawActions = {
         decision: z.string(), rationale: z.string(),
         status: z.enum(["proposed", "approved", "rejected", "superseded"]),
         decidedBy: z.string(), decidedAt: z.string().nullable(), createdAt: z.string(),
+        responsiblePerson: z.string(), relatedDocuments: z.string(), consequences: z.string(),
       })),
       risks: z.array(z.object({
         id: z.number(), division: z.string(), title: z.string(),
-        category: z.enum(["technical", "financial", "schedule", "compliance", "operational"]),
+        category: z.enum(["budget", "schedule", "design", "procurement", "material", "site",
+          "quality", "compliance", "technical", "financial", "operational"]),
         likelihood: z.number(), impact: z.number(), score: z.number(),
-        owner: z.string(), mitigation: z.string(),
+        owner: z.string(), explanation: z.string(), mitigation: z.string(),
+        scoreFactors: z.array(z.string()), scoreLimitation: z.string(),
         status: z.enum(["open", "monitoring", "mitigated", "closed"]),
         reviewDate: z.string().nullable(), createdAt: z.string(),
       })),
@@ -8830,6 +12881,29 @@ const RawActions = {
         detail: "", tab: "connected", actor: "", division: "intelligence", entity: "",
         previousValue: "", newValue: "", approvalStatus: "", ...e,
       });
+      /* One event, one entry: activity rows that merely echo a
+       * structured record (impact event, proposal, decision, document,
+       * review, field record, award, project creation) are dropped in
+       * favour of the structured entry, which carries who/what/before/
+       * after/approval. Activity-only history (deletions, filing moves,
+       * risk updates) stays. */
+      const proposalApprovalIds = new Set(r.proposals.map((c) => c.approvalId).filter((x) => x != null));
+      const proposalDecisionIds = new Set(r.proposals.map((c) => c.decisionId).filter((x) => x != null));
+      const echoesStructured = (a: (typeof r.activity)[number]) =>
+        a.action === "Change propagated" ||
+        a.action === "Created project" || a.action === "Created project from parcels" ||
+        a.action === "Material quantities synced to the BOQ" ||
+        a.entityType === "change-proposal" || a.entityType === "decision" ||
+        a.action.startsWith("Decision ") ||
+        (a.entityType === "document" &&
+          /uploaded|revision uploaded|held for naming|approved|changes requested|rejected|in review/i.test(a.action)) ||
+        ["Inspection recorded", "Daily log filed", "Punch item raised", "Submittal recorded"].includes(a.action) ||
+        a.action === "Quotation awarded" ||
+        a.action === "Recorded revision" || a.action === "Updated revision" ||
+        a.action.startsWith("Submittal ") ||
+        a.action.startsWith("Change event ") ||
+        /^RFI-\d+ (raised|updated)$/.test(a.action) ||
+        /^Valuation \d+ /.test(a.action);
       const timeline: TimelineEntry[] = [
         entry({
           key: "project-created", date: p.createdAt.toISOString(), kind: "Project created",
@@ -8837,7 +12911,7 @@ const RawActions = {
           detail: `${p.type}${[p.location, p.country].filter(Boolean).length ? ` · ${[p.location, p.country].filter(Boolean).join(", ")}` : ""}${p.budget ? ` · budget ${p.currency} ${p.budget.toLocaleString()}` : ""}`,
           newValue: p.status.replace("_", " "),
         }),
-        ...r.activity.map((a) => entry({
+        ...r.activity.filter((a) => !echoesStructured(a)).map((a) => entry({
           key: `activity-${a.id}`, date: a.createdAt.toISOString(), kind: a.action,
           title: a.entity || a.action, detail: a.detail, actor: a.actor,
           division: a.division || "intelligence", entity: a.entity,
@@ -8865,10 +12939,14 @@ const RawActions = {
             ? `pending${c.requestedFrom ? ` — waiting on ${c.requestedFrom}` : " named approval"}`
             : `${c.status}${c.decidedBy ? ` by ${c.decidedBy}` : ""}`,
         })),
-        ...r.decisions.map((d) => entry({
+        ...r.decisions.filter((d) => !proposalDecisionIds.has(d.id)).map((d) => entry({
           key: `decision-${d.id}`, date: (d.decidedAt ?? d.createdAt).toISOString(),
           kind: `Decision · ${d.status}`, title: d.title,
-          detail: d.decision || d.rationale || d.context, tab: "connected",
+          detail: [d.decision || d.rationale || d.context,
+            d.responsiblePerson ? `Responsible: ${d.responsiblePerson}` : "",
+            d.relatedDocuments ? `Documents: ${d.relatedDocuments}` : "",
+            d.consequences ? `Consequences: ${d.consequences}` : ""].filter(Boolean).join(" · "),
+          tab: "connected",
           division: d.division, actor: d.decidedBy || "Awaiting a named approver",
           approvalStatus: d.status,
         })),
@@ -8898,7 +12976,7 @@ const RawActions = {
             actor: x.reviewer, approvalStatus: `${x.status.replace("_", " ")} by ${x.reviewer}`,
           });
         }),
-        ...r.appr.map((a) => entry({
+        ...r.appr.filter((a) => !proposalApprovalIds.has(a.id)).map((a) => entry({
           key: `appr-${a.id}`, date: (a.decidedAt ?? a.createdAt).toISOString(),
           kind: `Approval · ${a.status.replace("_", " ")}`,
           title: a.title, detail: a.decisionNotes, tab: "record", division: a.division,
@@ -8971,10 +13049,19 @@ const RawActions = {
           detail: x.notes, tab: "build", division: "build",
           actor: x.reviewer || x.submittedBy, approvalStatus: x.status.replace("_", " "),
         })),
+        ...r.schedule.filter((s) => s.milestone || s.progress >= 100).map((s) => entry({
+          key: `milestone-${s.id}`, date: `${s.endDate}T12:00:00.000Z`,
+          kind: s.progress >= 100 ? "Construction milestone · complete" : "Construction milestone",
+          title: s.name,
+          detail: `${s.startDate} → ${s.endDate} · ${s.progress}% progress${s.baselineEnd && s.baselineEnd !== s.endDate ? ` · baseline finish ${s.baselineEnd}` : ""}`,
+          tab: "build", division: "build", actor: s.assignee,
+          newValue: `${s.progress}%`, approvalStatus: s.progress >= 100 ? "complete" : "in progress",
+        })),
         ...r.hand.map((h) => entry({
           key: `hand-${h.id}`, date: h.createdAt.toISOString(),
           kind: `Handover · ${h.status}`, title: h.title,
           detail: h.notes, tab: "twin", division: "twin",
+          actor: h.responsible, entity: h.category,
           approvalStatus: h.status,
         })),
         ...r.maintenance.map((m) => entry({
@@ -9054,7 +13141,7 @@ const RawActions = {
         ["Analyse the site", r.site?.sourceName ? `Source: ${r.site.sourceName}${r.site.sourceDate ? ` (${r.site.sourceDate})` : ""} · confidence ${r.site.confidence}` : "Site facts need a named, dated source", !!r.site?.sourceName, "site"],
         ["Assess feasibility", r.site?.expectedValue || r.site?.buildCostPerM2 ? "Feasibility inputs recorded" : "No feasibility appraisal yet", !!(r.site?.expectedValue || r.site?.buildCostPerM2), "site"],
         ["Apply the planning context", p.jurisdiction ? `${p.jurisdiction}, ${p.country} · ${standardRows.filter((s) => s.country.toLowerCase() === p.country.toLowerCase()).length} standards on file` : "Jurisdiction not recorded", !!p.jurisdiction, "connected"],
-        ["Develop the concept", r.notes.length ? `${r.notes.length} notes and briefs on record` : "No concept record yet", r.notes.length > 0, "studio"],
+        ["Develop the concept", r.notes.length || r.rooms.length ? `${r.notes.length} notes and briefs · ${r.rooms.length} modelled spaces on record` : "No concept record yet", r.notes.length > 0 || r.rooms.length > 0, "studio"],
         ["Create and edit the model", r.rooms.length ? `${r.rooms.length} spaces/components · ${gfa.toFixed(0)} m² modelled plan area · ${r.elements.length} elements` : "No spaces/components modelled", r.rooms.length > 0, "studio"],
         ["Generate documentation", r.revs.length ? `${r.revs.length} revisions in the register` : "Nothing issued yet", r.revs.length > 0, "record"],
         ["Coordinate engineering", r.checks.length ? `${r.checks.filter((c) => c.status === "pass").length}/${applicableChecks.length} checks passed · ${r.calcs.length} calc sheets` : "Checks register empty", r.checks.length > 0, "engineering"],
@@ -9064,7 +13151,7 @@ const RawActions = {
         ["Request and compare quotations", r.rfqs.length ? `${r.rfqs.length} rounds · ${r.quotes.length} supplier quotes` : "No quotation rounds", r.rfqs.length > 0, "connect"],
         ["Create a procurement order", r.proc.length ? `${r.proc.length} procurement items` : "Nothing ordered", r.proc.length > 0, "build"],
         ["Manage construction progress", programme != null ? `Programme ${programme}% · ${r.field.length} field records` : "No programme", programme != null, "build"],
-        ["Record inspections and approvals", r.appr.length || r.field.some((f) => f.kind === "inspection") ? `${r.appr.length} approvals · ${r.field.filter((f) => f.kind === "inspection").length} inspections` : "None recorded", r.appr.length > 0, "record"],
+        ["Record inspections and approvals", r.appr.length || r.field.some((f) => f.kind === "inspection") ? `${r.appr.length} approvals · ${r.field.filter((f) => f.kind === "inspection").length} inspections` : "None recorded", r.appr.length > 0 || r.field.some((f) => f.kind === "inspection"), "record"],
         ["Produce the as-built handover", r.hand.length ? `${r.hand.filter((h) => h.status === "received").length} of ${r.hand.length} received` : "Handover checklist empty", r.hand.length > 0, "twin"],
         ["Transfer into Twin", r.assets.length ? `${r.assets.length} assets registered` : "No assets yet", r.assets.length > 0, "twin"],
         ["Track operations and maintenance", r.maintenance.length || r.readings.length ? `${r.maintenance.length} maintenance logs · ${r.readings.length} meter readings` : "No operational history yet", r.maintenance.length + r.readings.length > 0, "twin"],
@@ -9080,11 +13167,21 @@ const RawActions = {
           decidedBy: d.decidedBy,
           decidedAt: d.decidedAt ? d.decidedAt.toISOString() : null,
           createdAt: d.createdAt.toISOString(),
+          responsiblePerson: d.responsiblePerson,
+          relatedDocuments: d.relatedDocuments, consequences: d.consequences,
         })),
         risks: r.risks.map((x) => ({
           id: x.id, division: x.division, title: x.title, category: x.category,
           likelihood: x.likelihood, impact: x.impact, score: x.likelihood * x.impact,
-          owner: x.owner, mitigation: x.mitigation, status: x.status,
+          owner: x.owner, explanation: x.explanation, mitigation: x.mitigation, status: x.status,
+          scoreFactors: [
+            `Likelihood ${x.likelihood}/5 × impact ${x.impact}/5 = ${x.likelihood * x.impact}`,
+            x.owner ? `Owner recorded: ${x.owner}` : "No owner recorded — the score carries no accountability yet",
+            x.mitigation ? "Recommended action recorded" : "No recommended action recorded",
+            x.reviewDate ? `Review date ${x.reviewDate}` : "No review date recorded",
+            `Status: ${x.status}`,
+          ],
+          scoreLimitation: "The score is a recorded judgement aid from the likelihood and impact entered above — not a prediction, not a probability, and not a certified assessment. Re-score it when the explanation changes.",
           reviewDate: x.reviewDate, createdAt: x.createdAt.toISOString(),
         })).sort((a, b) => b.score - a.score),
         standards: standardRows.map((s) => ({
@@ -9121,12 +13218,16 @@ const RawActions = {
       rationale: z.string().trim().max(2000).default(""),
       status: z.enum(["proposed", "approved", "rejected", "superseded"]).default("proposed"),
       decidedBy: z.string().trim().max(120).default(""),
+      responsiblePerson: z.string().trim().max(160).default(""),
+      relatedDocuments: z.string().trim().max(1000).default(""),
+      consequences: z.string().trim().max(2000).default(""),
     }),
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       requireWorkspace(ctx);
       if (args.status === "approved" || args.status === "rejected") await requireCapability(ctx, "approve");
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
       await guardEntity(ctx, "decisions", args.id);
       if (["approved", "rejected"].includes(args.status) && !args.decidedBy.trim())
         throw new Error("A decision is approved or rejected by a named person. Add who decided.");
@@ -9146,7 +13247,12 @@ const RawActions = {
         rowId = row.id;
       }
       await logActivity(ctx, args.projectId, `Decision ${args.status}`, args.title,
-        args.decidedBy ? `Decided by ${args.decidedBy}` : "Awaiting a named approver");
+        [args.decidedBy ? `Decided by ${args.decidedBy}` : "Awaiting a named approver",
+         args.responsiblePerson ? `responsible: ${args.responsiblePerson}` : "",
+         args.relatedDocuments ? `documents: ${args.relatedDocuments}` : "",
+         args.consequences ? `consequences: ${args.consequences}` : ""].filter(Boolean).join(" · "),
+        { division: args.division, entityType: "decision", entityId: rowId,
+          approvalStatus: args.decidedBy ? `${args.status} by ${args.decidedBy}` : args.status });
       if (args.status === "approved")
         await recordImpact(ctx, args.projectId, {
           origin: args.division, entityType: "decision", entityId: rowId,
@@ -9171,6 +13277,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardEntity(ctx, "decisions", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
       await ctx.db<typeof schema>().delete(schema.decisions).where(eq(schema.decisions.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
@@ -9185,10 +13292,12 @@ const RawActions = {
       projectId: z.number().int(),
       division: z.string().trim().min(1).max(30).default("intelligence"),
       title: z.string().trim().min(1).max(200),
-      category: z.enum(["technical", "financial", "schedule", "compliance", "operational"]).default("technical"),
+      category: z.enum(["budget", "schedule", "design", "procurement", "material", "site",
+        "quality", "compliance", "technical", "financial", "operational"]).default("technical"),
       likelihood: z.number().int().min(1).max(5).default(3),
       impact: z.number().int().min(1).max(5).default(3),
       owner: z.string().trim().max(120).default(""),
+      explanation: z.string().trim().max(2000).default(""),
       mitigation: z.string().trim().max(2000).default(""),
       status: z.enum(["open", "monitoring", "mitigated", "closed"]).default("open"),
       reviewDate: dateStr.nullable().default(null),
@@ -9197,6 +13306,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
       await guardEntity(ctx, "risks", args.id);
       const db = ctx.db<typeof schema>();
       const { id, ...fields } = args;
@@ -9208,7 +13318,8 @@ const RawActions = {
         rowId = row.id;
       }
       await logActivity(ctx, args.projectId, "Risk register updated", args.title,
-        `Score ${args.likelihood}×${args.impact} · ${args.status}${args.owner ? ` · owner ${args.owner}` : " · no owner"}`);
+        `Score ${args.likelihood}×${args.impact} · ${args.status}${args.owner ? ` · owner ${args.owner}` : " · no owner"}`,
+        { division: args.division, entityType: "risk", entityId: rowId });
       ctx.invalidateQueries();
       return { id: rowId! };
     },
@@ -9221,6 +13332,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardEntity(ctx, "risks", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
       await ctx.db<typeof schema>().delete(schema.risks).where(eq(schema.risks.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
@@ -9300,6 +13412,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
       await guardEntity(ctx, "submittals", args.id);
       if (["approved", "rejected", "resubmit"].includes(args.status) && !args.reviewer.trim())
         throw new Error("Name the reviewer who decided this submittal.");
@@ -9326,6 +13439,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardEntity(ctx, "submittals", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
       await ctx.db<typeof schema>().delete(schema.submittals).where(eq(schema.submittals.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
@@ -9488,6 +13602,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
       const db = ctx.db<typeof schema>();
       const [approval] = await db.insert(schema.approvals).values({
         projectId: args.projectId, division: "studio", title: args.title,
@@ -9596,8 +13711,30 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       const project = await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
       if (args.targetKind === "element") await guardEntity(ctx, "modelElements", args.targetId);
       if (args.targetKind === "room") await guardEntity(ctx, "rooms", args.targetId);
+      /* Phase 4 integrity: a proposal that names a model target is
+       * re-simulated on the server. Title, starting value, impact
+       * report and priced cost come from the records — a client cannot
+       * attach a fabricated impact or cost to a real change. Manual
+       * proposals (no model target) carry no simulated cost at all. */
+      if ((args.targetKind === "element" || args.targetKind === "room") && args.targetId != null && args.field && args.toValue) {
+        const records = await loadProjectRecords(ctx, args.projectId);
+        const sim = simulateChange(project, records, {
+          targetKind: args.targetKind, targetId: args.targetId,
+          field: args.field, fromValue: "", toValue: args.toValue,
+        });
+        args = {
+          ...args, title: sim.title, targetLabel: sim.targetLabel,
+          fromValue: sim.fromValue, unit: sim.unit,
+          impactSummary: JSON.stringify(sim.sections),
+          costImpact: sim.costImpact,
+          description: args.description || sim.sections.map((s) => `${s.area}: ${s.lines.join(" ")}`).join("\n"),
+        };
+      } else if (args.targetKind === "manual") {
+        args = { ...args, costImpact: null, impactSummary: "[]" };
+      }
       const db = ctx.db<typeof schema>();
       const [approval] = await db.insert(schema.approvals).values({
         projectId: args.projectId, division: "studio", title: args.title,
@@ -9665,8 +13802,8 @@ const RawActions = {
     response: z.object({ status: z.string(), applied: z.boolean(), note: z.string() }),
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "approve");
       await guardEntity(ctx, "changeProposals", args.id);
+      await requireCapability(ctx, "approve");
       const db = ctx.db<typeof schema>();
       const [proposal] = await db.select().from(schema.changeProposals)
         .where(eq(schema.changeProposals.id, args.id));
@@ -9754,7 +13891,12 @@ const RawActions = {
             `The recorded ${proposal.field} is now ${String(current ?? "blank")}, not ${proposal.fromValue} as proposed. Re-simulate against the current record — applying a stale proposal would silently overwrite newer work.`,
           );
         const set: Record<string, unknown> = {};
-        if (numericFields[proposal.field]) set[proposal.field] = Number(proposal.toValue);
+        if (numericFields[proposal.field]) {
+          const n = Number(proposal.toValue);
+          if (!Number.isFinite(n) || n <= 0)
+            throw new Error(`The proposed ${proposal.field} value "${proposal.toValue}" is not a positive number, so it cannot be applied to the model. Re-simulate the change.`);
+          set[proposal.field] = n;
+        }
         else if (textFields.has(proposal.field)) set[proposal.field] = proposal.toValue;
         else throw new Error(`"${proposal.field}" is not an applicable model property.`);
         await db.update(schema.modelElements).set(set)
@@ -9771,8 +13913,12 @@ const RawActions = {
             `The recorded ${proposal.field} is now ${String(current ?? "blank")}, not ${proposal.fromValue} as proposed. Re-simulate against the current record.`,
           );
         const set: Record<string, unknown> = {};
-        if (numericFields[proposal.field] || proposal.field === "heightM")
-          set[proposal.field] = Number(proposal.toValue);
+        if (numericFields[proposal.field] || proposal.field === "heightM") {
+          const n = Number(proposal.toValue);
+          if (!Number.isFinite(n) || n <= 0)
+            throw new Error(`The proposed ${proposal.field} value "${proposal.toValue}" is not a positive number, so it cannot be applied to the model. Re-simulate the change.`);
+          set[proposal.field] = n;
+        }
         else if (textFields.has(proposal.field)) set[proposal.field] = proposal.toValue;
         else throw new Error(`"${proposal.field}" is not an applicable room property.`);
         await db.update(schema.rooms).set(set).where(eq(schema.rooms.id, room.id));
@@ -9863,8 +14009,9 @@ const RawActions = {
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "author_model");
       await guardEntity(ctx, "elementLinks", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
+      await requireCapability(ctx, "author_model");
       await ctx.db<typeof schema>().delete(schema.elementLinks)
         .where(eq(schema.elementLinks.id, args.id));
       ctx.invalidateQueries();
@@ -9894,6 +14041,8 @@ const RawActions = {
       commissions: z.array(z.object({ key: z.string(), label: z.string(), min: z.number(), max: z.number() })),
       regions: z.array(z.object({ name: z.string(), currency: z.string(), note: z.string() })),
       illustrative: z.array(z.object({ label: z.string(), monthly: z.number() })),
+      extraCredits: z.object({ priced: z.boolean(), note: z.string() }),
+      regionalPricing: z.object({ published: z.boolean(), note: z.string() }),
     }),
     async handler() {
       return {
@@ -9905,6 +14054,132 @@ const RawActions = {
         commissions: Object.entries(COMMISSION_RANGES).map(([key, v]) => ({ key, ...v })),
         regions: REGIONS,
         illustrative: ILLUSTRATIVE_REVENUE,
+        extraCredits: {
+          priced: false,
+          note: "Extra AI, rendering and processing credits are not yet priced. No top-up price is published, so none is charged or invoiced — a request is recorded and answered when pricing is published.",
+        },
+        regionalPricing: {
+          published: false,
+          note: "No regional price list is published yet. Billing stays in NGN at the launch catalogue prices; no currency conversion is invented.",
+        },
+      };
+    },
+  }),
+
+  /* ---------------------------------------------------------------- */
+  /* Item 8 — regional non-NGN pricing. The catalogue price is       */
+  /* always NGN. A price in another currency is shown only from a    */
+  /* fresh, dated, real rate — and is labelled indicative, because   */
+  /* billing stays in NGN. With no fresh rate the currency is shown  */
+  /* as not yet published. No conversion is ever invented.           */
+  /* ---------------------------------------------------------------- */
+
+  getRegionalPricing: defineAction({
+    description: "Multi-currency view of the NGN plan catalogue: each plan's monthly and annual price converted at the latest fresh exchange rate, with the rate's source and date — or clearly labelled not yet published where no fresh rate exists. Converted figures are indicative only; billing stays in NGN.",
+    request: z.object({}),
+    response: z.object({
+      baseCurrency: z.string(),
+      ratesAvailable: z.boolean(),
+      rateSource: z.string(), rateSourceDate: z.string(), rateFetchedAt: z.string(),
+      currencies: z.array(z.object({
+        currency: z.string(), published: z.boolean(), rate: z.number().nullable(),
+        note: z.string(),
+        plans: z.array(z.object({
+          key: z.string(), name: z.string(), monthly: z.number().nullable(), annual: z.number().nullable(),
+        })),
+      })),
+    }),
+    async handler(ctx) {
+      requireWorkspace(ctx);
+      const { fresh, source, sourceDate, fetchedAt, anyFresh } = await freshRates(ctx);
+      const currencies = (DISPLAY_CURRENCIES as readonly string[]).map((currency) => {
+        const row = fresh.get(currency);
+        const rate = row?.rate ?? null;
+        const plans = PLANS.map((p) => {
+          const monthlyNgn = p.monthlyPrice == null ? null : p.monthlyPrice * (p.perSeat ? p.minSeats : 1);
+          const annualNgn = p.monthlyPrice == null ? null : planAmount(p, "annual", p.minSeats);
+          return {
+            key: p.key, name: p.name,
+            monthly: monthlyNgn == null ? null : convertFromNgn(monthlyNgn, rate),
+            annual: annualNgn == null ? null : convertFromNgn(annualNgn, rate),
+          };
+        });
+        return {
+          currency, published: rate != null, rate,
+          note: rate != null && row
+            ? rateNote(rate, currency, row.sourceDate, row.source)
+            : `No fresh ${currency} rate on record — the ${currency} price is not yet published. Billing stays in NGN.`,
+          plans,
+        };
+      });
+      return {
+        baseCurrency: RATE_BASE, ratesAvailable: anyFresh,
+        rateSource: source, rateSourceDate: sourceDate, rateFetchedAt: fetchedAt,
+        currencies,
+      };
+    },
+  }),
+
+  refreshExchangeRates: defineAction({
+    description: "Founder only: fetches live NGN exchange rates from the named public rate source (ExchangeRate-API, no key) and stores them with source and date. History is preserved. If the source cannot be reached, nothing is stored and no rate is invented.",
+    request: z.object({}),
+    response: z.object({
+      ok: z.boolean(), source: z.string(), sourceDate: z.string(),
+      currencies: z.number(), message: z.string(),
+    }),
+    async handler(ctx) {
+      requirePlatformOwner(ctx);
+      const live = await fetchLiveRates();
+      const db = ctx.db<typeof schema>();
+      const now = new Date();
+      const entries = Object.entries(live.rates);
+      await db.insert(schema.exchangeRates).values(entries.map(([currency, rate]) => ({
+        baseCurrency: RATE_BASE, currency, rate,
+        source: live.source, sourceDate: live.sourceDate, fetchedAt: now,
+      })));
+      await logActivity(ctx, null, "Exchange rates refreshed",
+        `${live.source} · ${live.sourceDate}`,
+        `${entries.length} currencies stored; USD ${live.rates.USD ?? "?"} per ₦1`);
+      ctx.invalidateQueries();
+      return {
+        ok: true, source: live.source, sourceDate: live.sourceDate,
+        currencies: entries.length,
+        message: `${entries.length} exchange rates refreshed from ${live.source} (rates of ${live.sourceDate}). Converted prices are indicative — billing stays in NGN.`,
+      };
+    },
+  }),
+
+  listExchangeRates: defineAction({
+    description: "Latest stored exchange rate per currency with source, source date and fetch time, plus whether each is still fresh (24 hours). An empty list means no rate has ever been fetched — nothing is shown as a conversion until one is.",
+    request: z.object({}),
+    response: z.object({
+      rates: z.array(z.object({
+        currency: z.string(), rate: z.number(), source: z.string(),
+        sourceDate: z.string(), fetchedAt: z.string(), fresh: z.boolean(),
+      })),
+      source: z.string(), sourceDate: z.string(),
+    }),
+    async handler(ctx) {
+      requireWorkspace(ctx);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.exchangeRates)
+        .where(eq(schema.exchangeRates.baseCurrency, RATE_BASE))
+        .orderBy(desc(schema.exchangeRates.fetchedAt));
+      const byCurrency = new Map<string, typeof rows[number]>();
+      for (const row of rows) if (!byCurrency.has(row.currency)) byCurrency.set(row.currency, row);
+      const now = new Date();
+      const rates = [...byCurrency.values()]
+        .sort((a, b) => a.currency.localeCompare(b.currency))
+        .map((r) => ({
+          currency: r.currency, rate: r.rate, source: r.source,
+          sourceDate: r.sourceDate, fetchedAt: r.fetchedAt.toISOString(),
+          fresh: isRateFresh(r.fetchedAt, now),
+        }));
+      const latest = rates[0];
+      return {
+        rates,
+        source: latest?.source ?? "",
+        sourceDate: latest?.sourceDate ?? "",
       };
     },
   }),
@@ -9938,7 +14213,9 @@ const RawActions = {
       externalCollaborators: z.array(z.object({
         id: z.number(), projectId: z.number(), projectName: z.string(), name: z.string(),
         email: z.string(), role: z.string(), status: z.string(), permissions: z.string(),
+        accessLevel: z.string(), accessStatus: z.string(),
       })),
+      ownProjects: z.array(z.object({ id: z.number(), name: z.string() })),
       today: z.string(),
     }),
     async handler(ctx) {
@@ -9946,7 +14223,7 @@ const RawActions = {
       const db = ctx.db<typeof schema>();
       const wk = identity.workspaceKey;
       const ent = await entitlements(ctx);
-      const [subs, invs, events, orgs, members, projects, docs, invitations, providerRows, attempts] = await Promise.all([
+      const [subs, invs, events, orgs, members, projects, docs, invitations, providerRows, attempts, grants] = await Promise.all([
         db.select().from(schema.subscriptions).orderBy(desc(schema.subscriptions.id)),
         db.select().from(schema.invoices).orderBy(desc(schema.invoices.id)),
         db.select().from(schema.billingEvents).orderBy(desc(schema.billingEvents.id)),
@@ -9957,6 +14234,7 @@ const RawActions = {
         db.select().from(schema.invitations).orderBy(desc(schema.invitations.id)),
         db.select().from(schema.paymentProviderConfigs),
         db.select().from(schema.paymentAttempts).orderBy(desc(schema.paymentAttempts.id)),
+        db.select().from(schema.projectAccess),
       ]);
       const myProjects = projects.filter((p) => p.workspaceKey === wk);
       const myIds = new Set(myProjects.map((p) => p.id));
@@ -9988,7 +14266,10 @@ const RawActions = {
             id: i.id, projectId: i.projectId,
             projectName: myProjects.find((p) => p.id === i.projectId)?.name ?? "",
             name: i.name, email: i.email, role: i.role, status: i.status, permissions: i.permissions,
+            accessLevel: i.accessLevel,
+            accessStatus: grants.find((g) => g.invitationId === i.id)?.status ?? "none",
           })),
+        ownProjects: myProjects.map((p) => ({ id: p.id, name: p.name })),
         today: todayStr(),
       };
     },
@@ -10015,6 +14296,11 @@ const RawActions = {
       if (plan.monthlyPrice == null)
         throw new Error("Enterprise is custom-quoted. Send a pricing request and ARCHSPHERE will scope it with you.");
       const seats = plan.perSeat ? Math.max(args.seats, plan.minSeats) : 1;
+      if (plan.category === "company" && identity.kind !== "owner") {
+        const usage = await seatUsage(ctx, identity.workspaceKey);
+        if (usage.internalMembers > seats)
+          throw new Error(`Your organisation already has ${usage.internalMembers} internal members reserving seats, so a ${seats}-seat plan cannot cover them. Choose at least ${usage.internalMembers} seats, or remove members first. External collaborators never need a paid seat.`);
+      }
       const amount = planAmount(plan, args.billingCycle, seats);
       const wk = identity.workspaceKey;
       const orgName = args.organisation
@@ -10101,6 +14387,12 @@ const RawActions = {
       } else {
         const seats = args.action === "set_seats"
           ? (plan.perSeat ? Math.max(args.seats, plan.minSeats) : 1) : sub.seats;
+        if (args.action === "set_seats" && plan.category === "company"
+          && identity.kind !== "owner") {
+          const usage = await seatUsage(ctx, identity.workspaceKey);
+          if (usage.internalMembers > seats)
+            throw new Error(`Seats cannot drop to ${seats} while ${usage.internalMembers} internal members reserve seats. Remove members first, then reduce seats.`);
+        }
         const cycle = args.action === "set_cycle" ? args.billingCycle : sub.billingCycle;
         const amount = planAmount(plan, cycle, seats);
         await db.update(schema.subscriptions)
@@ -10122,7 +14414,7 @@ const RawActions = {
   }),
 
   requestCredits: defineAction({
-    description: "Requests additional AI, rendering or processing credits. The price is confirmed on an invoice before any charge; normal viewing and collaboration never need credits.",
+    description: "Records a request for additional AI, rendering or processing credits. Extra credits are not yet priced — no price is published, charged or invoiced; the request is answered when pricing is published. Normal viewing and collaboration never need credits.",
     request: z.object({
       kind: z.enum(["ai", "rendering", "processing"]).default("ai"),
       credits: z.number().int().min(10).max(1000000),
@@ -10131,10 +14423,10 @@ const RawActions = {
     response: z.object({ ok: z.boolean(), message: z.string() }),
     async handler(ctx, args) {
       const identity = requireWorkspace(ctx);
-      await billingEvent(ctx, identity.workspaceKey, "Credit top-up requested",
-        `${args.credits.toLocaleString()} ${args.kind} credits${args.note ? ` — ${args.note}` : ""}. Price to be confirmed on invoice before payment.`, null);
+      await billingEvent(ctx, identity.workspaceKey, "Extra credits requested (not yet priced)",
+        `${args.credits.toLocaleString()} ${args.kind} credits${args.note ? ` — ${args.note}` : ""}. Extra credits are not yet priced: no charge and no invoice until a price is published.`, null);
       ctx.invalidateQueries();
-      return { ok: true, message: "Request recorded. You'll see the exact price on an invoice before paying — nothing is charged now." };
+      return { ok: true, message: "Request recorded. Extra credits are not yet priced, so nothing is charged and no invoice is issued — ARCHSPHERE will answer this request when credit pricing is published." };
     },
   }),
 
@@ -10165,7 +14457,7 @@ const RawActions = {
   }),
 
   saveOrgMember: defineAction({
-    description: "Adds or updates a company member. Internal members hold paid seats; external collaborators get free, limited, project-scoped access only.",
+    description: "Adds or updates a company member. Internal members reserve paid seats and are hard-blocked beyond the active company plan's seats (founder exempt); external collaborators get free, limited, project-scoped access only.",
     request: z.object({
       id: z.number().int().nullable().default(null),
       name: z.string().trim().min(1).max(160),
@@ -10176,14 +14468,28 @@ const RawActions = {
       permissions: z.string().trim().max(500).default(""),
       status: z.enum(["invited", "active", "removed"]).default("invited"),
     }),
-    response: z.object({ id: z.number(), seatWarning: z.string() }),
+    response: z.object({
+      id: z.number(), seatWarning: z.string(), inviteCode: z.string().nullable(),
+    }),
     async handler(ctx, args) {
       const identity = requireWorkspace(ctx);
       const db = ctx.db<typeof schema>();
       const [org] = (await db.select().from(schema.organisations))
         .filter((o) => o.workspaceKey === identity.workspaceKey);
       if (!org) throw new Error("Create your company workspace first, then add members.");
-      if (args.projectId != null) await guardProject(ctx, args.projectId);
+      if (args.memberType === "internal" && args.status === "active" && !args.email.trim())
+        throw new Error("Record the internal member's email — project access is claimed with a code sent to that email, never by name alone.");
+      if (args.memberType === "external" && args.status !== "removed") {
+        if (args.projectId == null)
+          throw new Error("External collaborators are project-scoped: choose the one project they may open. They never receive the whole company workspace.");
+        if (!args.email.trim())
+          throw new Error("Record the external collaborator's email — the invitation code is sent to that email and claimed by the account with it.");
+      }
+      if (args.projectId != null) {
+        const project = await guardProject(ctx, args.projectId);
+        if (project.workspaceKey !== identity.workspaceKey)
+          throw new Error("External collaborators can only be scoped to a project in your own workspace.");
+      }
       const fields = {
         organisationId: org.id, workspaceKey: identity.workspaceKey,
         name: args.name, email: args.email, role: args.role,
@@ -10191,26 +14497,86 @@ const RawActions = {
         projectId: args.memberType === "external" ? args.projectId : null,
         permissions: args.permissions, status: args.status,
       };
+      // Hard seat block (Phase 6): an internal member reserves a paid
+      // seat. Adding one beyond the active company plan's seats is
+      // refused, not warned about. Edits that do not increase the
+      // internal count stay allowed so an over-limit legacy record can
+      // be corrected. The founder is exempt; external collaborators
+      // are project-scoped and never consume a seat.
+      const before = await seatUsage(ctx, identity.workspaceKey);
+      let existingRow: typeof schema.organisationMembers.$inferSelect | undefined;
+      if (args.id) {
+        [existingRow] = await db.select().from(schema.organisationMembers)
+          .where(eq(schema.organisationMembers.id, args.id));
+        if (!existingRow || existingRow.workspaceKey !== identity.workspaceKey)
+          throw new Error("That member isn't in your workspace.");
+      }
+      const wasInternal = Boolean(existingRow
+        && existingRow.memberType === "internal" && existingRow.status !== "removed");
+      const willBeInternal = args.memberType === "internal" && args.status !== "removed";
+      const resulting = before.internalMembers + (willBeInternal && !wasInternal ? 1 : 0)
+        - (!willBeInternal && wasInternal ? 1 : 0);
+      if (identity.kind !== "owner" && resulting > before.paidSeats
+        && resulting > before.internalMembers)
+        throw new Error(before.paidSeats > 0
+          ? `Seat limit reached: ${before.internalMembers} of ${before.paidSeats} paid seats are reserved. Add seats on your company plan in Billing, or add this person as an external collaborator (free, project-scoped).`
+          : "Internal members need a paid company seat, and no company plan is active yet. Choose a Professional Team or Business plan in Billing first — or add this person as an external collaborator (free, project-scoped).");
       let id = args.id;
       if (id) {
-        const [row] = await db.select().from(schema.organisationMembers)
-          .where(eq(schema.organisationMembers.id, id));
-        if (!row || row.workspaceKey !== identity.workspaceKey) throw new Error("That member isn't in your workspace.");
         await db.update(schema.organisationMembers).set(fields).where(eq(schema.organisationMembers.id, id));
       } else {
         const [row] = await db.insert(schema.organisationMembers).values(fields).returning();
         if (!row) throw new Error("Couldn't add that member.");
         id = row.id;
       }
-      const members = (await db.select().from(schema.organisationMembers))
-        .filter((m) => m.organisationId === org.id && m.memberType === "internal" && m.status !== "removed");
-      const sub = (await db.select().from(schema.subscriptions))
-        .find((s) => s.workspaceKey === identity.workspaceKey && s.category === "company" && s.status === "active");
-      const seatWarning = sub && members.length > sub.seats
-        ? `${members.length} internal members but ${sub.seats} paid seats — add seats in Billing before everyone can work.`
-        : "";
+      // Grants are claimed with a single-use code sent to the member's
+      // email — never by email matching alone. External members get one
+      // project; active internal members get the organisation's projects
+      // under one code. A member who already claimed keeps access when
+      // re-saved; invited/removed internal members hold none.
+      let inviteCode: string | null = null;
+      if (args.memberType === "external" && args.status !== "removed" && args.projectId != null) {
+        const result = await upsertGrant(ctx, {
+          projectId: args.projectId, invitationId: null, orgMemberId: id,
+          email: args.email, name: args.name, collaboratorType: "external",
+          accessLevel: accessLevelForMatrixRole(args.role),
+          professionalRole: args.role, permissions: args.permissions,
+        });
+        inviteCode = result?.inviteCode ?? null;
+      } else if (args.memberType === "internal" && args.status === "active" && args.email.trim()) {
+        const ownProjects = await db.select().from(schema.projects)
+          .where(eq(schema.projects.workspaceKey, identity.workspaceKey));
+        const priorGrants = (await db.select().from(schema.projectAccess))
+          .filter((g) => g.orgMemberId === id && g.status === "active" && g.userId != null &&
+            g.email.trim().toLowerCase() === args.email.trim().toLowerCase());
+        const claimedUserId = priorGrants[0]?.userId ?? null;
+        const code = newInviteCode();
+        const sharedCode = claimedUserId ? undefined : {
+          code, hash: await hashToken(code.replace(/-/g, "")),
+          expiresAt: new Date(Date.now() + 14 * 86_400_000).toISOString(),
+        };
+        for (const project of ownProjects) {
+          const result = await upsertGrant(ctx, {
+            projectId: project.id, invitationId: null, orgMemberId: id,
+            email: args.email, name: args.name, collaboratorType: "internal",
+            accessLevel: accessLevelForMatrixRole(args.role),
+            professionalRole: args.role, permissions: args.permissions,
+            sharedCode, activateUserId: claimedUserId,
+          });
+          inviteCode = result?.inviteCode ?? inviteCode;
+        }
+        if (!ownProjects.length) inviteCode = null;
+      } else {
+        await revokeGrant(ctx, { orgMemberId: id! });
+      }
+      await logActivity(ctx, args.memberType === "external" ? args.projectId : null,
+        `Organisation member ${args.status}`, args.name,
+        `${args.memberType} · ${args.role || "no role recorded"}`);
+      const seatWarning = identity.kind === "owner"
+        ? "Founder workspace — seat limits do not apply."
+        : `${resulting} of ${before.paidSeats} paid seats reserved. External collaborators never consume a seat.`;
       ctx.invalidateQueries();
-      return { id, seatWarning };
+      return { id, seatWarning, inviteCode };
     },
   }),
 
@@ -10224,7 +14590,10 @@ const RawActions = {
       const [row] = await db.select().from(schema.organisationMembers)
         .where(eq(schema.organisationMembers.id, args.id));
       if (!row || row.workspaceKey !== identity.workspaceKey) throw new Error("That member isn't in your workspace.");
+      await revokeGrant(ctx, { orgMemberId: args.id });
       await db.delete(schema.organisationMembers).where(eq(schema.organisationMembers.id, args.id));
+      await logActivity(ctx, row.projectId, "Organisation member removed", row.name,
+        `${row.memberType} · project access revoked`);
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -10435,6 +14804,7 @@ const RawActions = {
   }),
 
   verifyPaymentAttempt: defineAction({
+    privileged: [hostContracts.hostProviderApiBases],
     description: "Founder only: verifies one checkout attempt directly with Paystack or Flutterwave using a secret key supplied for this single call (never stored). Activates the plan and issues the receipt only if the provider confirms success with the exact amount, currency and reference.",
     request: z.object({
       reference: z.string().trim().min(1).max(120),
@@ -10452,7 +14822,7 @@ const RawActions = {
       const [inv] = await db.select().from(schema.invoices)
         .where(eq(schema.invoices.id, attempt.invoiceId));
       if (!inv) throw new Error("The invoice for this attempt no longer exists.");
-      const result = await verifyWithProvider({
+      const result = await verifyWithProvider(ctx, {
         provider: attempt.provider, secretKey: args.secretKey,
         reference: attempt.reference,
         providerTransactionId: attempt.providerTransactionId,
@@ -10538,9 +14908,11 @@ const RawActions = {
         specification: z.string(), unit: z.string(), price: z.number(),
         priceLow: z.number().nullable(), priceHigh: z.number().nullable(), currency: z.string(),
         country: z.string(), countryCode: z.string(), region: z.string(), city: z.string(),
-        supplier: z.string(), availability: z.string(), deliveryLocation: z.string(),
+        supplier: z.string(), supplierLocation: z.string(),
+        availability: z.string(), deliveryLocation: z.string(),
         deliveryCharge: z.number().nullable(), source: z.string(), sourceType: z.string(),
-        verificationStatus: z.string(), priceDate: z.string(), recordedBy: z.string(),
+        verificationStatus: z.string(), priceDate: z.string(),
+        lastConfirmedDate: z.string().nullable(), recordedBy: z.string(),
         ageDays: z.number(), stale: z.boolean(), createdAt: z.string(),
       })),
       indicators: z.array(z.object({
@@ -10562,7 +14934,10 @@ const RawActions = {
          * expenditure estimate is arithmetic, not a unit conversion guess. */
         unitMatchedLines: z.number(), estimatedExpenditure: z.number().nullable(),
         deliveryCharge: z.number().nullable(), costDelta: z.number().nullable(),
-        supplier: z.string(), verificationStatus: z.string(),
+        supplier: z.string(), supplierLocation: z.string(),
+        verificationStatus: z.string(), stale: z.boolean(),
+        lastConfirmedDate: z.string().nullable(), priceCurrency: z.string(),
+        currencyMatches: z.boolean(),
       })),
       categories: z.array(z.object({
         id: z.number(), name: z.string(), note: z.string(), createdAt: z.string(),
@@ -10582,7 +14957,28 @@ const RawActions = {
         priceDate: z.string(), observations: z.number(), availability: z.string(),
         supplier: z.string(), verificationStatus: z.string(),
       })),
-      feed: z.object({ connected: z.boolean(), note: z.string() }),
+      feed: z.object({
+        connected: z.boolean(), note: z.string(),
+        feeds: z.array(z.object({
+          id: z.number(), name: z.string(), supplierName: z.string(), endpointUrl: z.string(),
+          format: z.string(), enabled: z.boolean(), status: z.string(), lastRunAt: z.string(),
+          lastError: z.string(),
+          mapping: z.object({
+            materialColumn: z.string(), priceColumn: z.string(), currencyColumn: z.string(),
+            currencyFixed: z.string(), dateColumn: z.string(), unitColumn: z.string(),
+            countryFixed: z.string(), countryCodeFixed: z.string(),
+          }),
+          lastRun: z.object({
+            id: z.number(), status: z.string(), rowsFetched: z.number(), rowsAccepted: z.number(),
+            rowsRejected: z.number(), error: z.string(), finishedAt: z.string(),
+          }).nullable(),
+        })),
+        runs: z.array(z.object({
+          id: z.number(), feedId: z.number(), status: z.string(), rowsFetched: z.number(),
+          rowsAccepted: z.number(), rowsRejected: z.number(), error: z.string(),
+          startedAt: z.string(), finishedAt: z.string(),
+        })),
+      }),
       materials: z.array(z.string()), indicatorNames: z.array(z.string()), today: z.string(),
     }),
     async handler(ctx) {
@@ -10592,7 +14988,7 @@ const RawActions = {
       const [mine, indicators, requests, myProjects, localCategories, alertRows] = await Promise.all([
         db.select().from(schema.materialPrices)
           .where(eq(schema.materialPrices.workspaceKey, wk))
-          .orderBy(desc(schema.materialPrices.priceDate)),
+          .orderBy(desc(schema.materialPrices.priceDate), desc(schema.materialPrices.id)),
         db.select().from(schema.economicIndicators)
           .where(eq(schema.economicIndicators.workspaceKey, wk))
           .orderBy(desc(schema.economicIndicators.sourceDate)),
@@ -10618,7 +15014,9 @@ const RawActions = {
         priceDate: string; sourceType: string; note: string;
         unitMatchedLines: number; estimatedExpenditure: number | null;
         deliveryCharge: number | null; costDelta: number | null;
-        supplier: string; verificationStatus: string;
+        supplier: string; supplierLocation: string; verificationStatus: string;
+        stale: boolean; lastConfirmedDate: string | null;
+        priceCurrency: string; currencyMatches: boolean;
       }[] = [];
       for (const project of myProjects) {
         const lines = boq.filter((b) => b.projectId === project.id);
@@ -10641,7 +15039,12 @@ const RawActions = {
           if (!latest) continue;
           const unitMatched = matched.filter(
             (b) => b.unit.trim().toLowerCase() === latest.unit.trim().toLowerCase());
-          const estimated = unitMatched.length
+          // A price in another currency is never compared against this
+          // project's BOQ as if it were the same money — no conversion
+          // is invented. The exposure is shown, the estimate is not.
+          const currencyMatches = latest.currency.trim().toUpperCase()
+            === project.currency.trim().toUpperCase();
+          const estimated = currencyMatches && unitMatched.length
             ? unitMatched.reduce((sum, b) => sum + b.quantity * latest.price, 0)
               + (latest.deliveryCharge ?? 0)
             : null;
@@ -10651,13 +15054,19 @@ const RawActions = {
             boqValue: matched.reduce((s, b) => s + b.quantity * b.rate, 0),
             latestPrice: latest.price, latestUnit: latest.unit, priceDate: latest.priceDate,
             sourceType: latest.sourceType,
-            note: "Recorded market price exists for this material. Your approved BOQ is never changed automatically — review and approve any re-pricing.",
+            note: currencyMatches
+              ? "Recorded market price exists for this material. Your approved BOQ is never changed automatically — review and approve any re-pricing."
+              : `The latest recorded price is in ${latest.currency}, but this project is priced in ${project.currency}. No conversion is invented, so no cost estimate is shown — record a ${project.currency} price to price the exposure.`,
             unitMatchedLines: unitMatched.length,
             estimatedExpenditure: estimated,
             deliveryCharge: latest.deliveryCharge,
             costDelta: estimated == null ? null
               : estimated - unitMatched.reduce((sum, b) => sum + b.quantity * b.rate, 0),
-            supplier: latest.supplier, verificationStatus: latest.verificationStatus,
+            supplier: latest.supplier, supplierLocation: latest.supplierLocation,
+            verificationStatus: latest.verificationStatus,
+            stale: daysBetween(latest.lastConfirmedDate ?? latest.priceDate, today) > 30,
+            lastConfirmedDate: latest.lastConfirmedDate,
+            priceCurrency: latest.currency, currencyMatches,
           });
         }
       }
@@ -10709,16 +15118,14 @@ const RawActions = {
       ])];
       return {
         prices: mine.map((p) => ({
-          ...stamp(p), ageDays: daysBetween(p.priceDate, today),
-          stale: daysBetween(p.priceDate, today) > 30,
+          ...stamp(p),
+          ageDays: daysBetween(p.lastConfirmedDate ?? p.priceDate, today),
+          stale: daysBetween(p.lastConfirmedDate ?? p.priceDate, today) > 30,
         })),
         indicators: indicators.map(stamp),
         requests: requests.map(stamp),
         exposure, categories: localCategories.map(stamp), alerts, regional,
-        feed: {
-          connected: false,
-          note: "No live supplier or market-data feed is connected yet. Every price here was recorded from a named source — a quotation, verified submission, survey or permitted publication — and the ledger stays empty until sourced records are added.",
-        },
+        feed: await supplierFeedStatus(ctx),
         materials, indicatorNames: ECONOMIC_INDICATORS, today,
       };
     },
@@ -10741,6 +15148,7 @@ const RawActions = {
       region: z.string().trim().max(100).default(""),
       city: z.string().trim().max(100).default(""),
       supplier: z.string().trim().max(160).default(""),
+      supplierLocation: z.string().trim().max(160).default(""),
       availability: z.string().trim().max(100).default(""),
       deliveryLocation: z.string().trim().max(160).default(""),
       deliveryCharge: z.number().nonnegative().max(1e12).nullable().default(null),
@@ -10748,12 +15156,21 @@ const RawActions = {
       sourceType: z.enum(["verified_quotation", "supplier_submitted", "estimated_regional", "historical", "unverified"]).default("unverified"),
       verificationStatus: z.enum(["verified", "pending", "unverified", "stale"]).default("unverified"),
       priceDate: dateStr,
+      lastConfirmedDate: dateStr.nullable().default(null),
     }),
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       const identity = requireWorkspace(ctx);
-      if (args.sourceType === "verified_quotation" && args.verificationStatus !== "verified")
-        throw new Error("A verified quotation must carry verified status — or record it as supplier-submitted/unverified.");
+      // Trust control (Phase 1): a direct save can never mark its own
+      // price verified or stale, and can never claim a verified
+      // quotation. Those states are earned only through the
+      // supplier-submission workflow, where a named verifier who did
+      // not submit the price decides (decideSupplierSubmission).
+      // Direct saves cap at pending/unverified.
+      if (args.verificationStatus === "verified" || args.verificationStatus === "stale")
+        throw new Error("A price you record yourself starts unverified or pending — only a named independent verifier can mark it verified, through the supplier-submission workflow.");
+      if (args.sourceType === "verified_quotation")
+        throw new Error("A verified quotation can only enter the ledger through the supplier-submission workflow, where a named verifier checks it. Record this as supplier-submitted, estimated or unverified instead.");
       const [row] = await ctx.db<typeof schema>().insert(schema.materialPrices).values({
         ...args, workspaceKey: identity.workspaceKey, recordedBy: actorName(ctx),
       }).returning();
@@ -10951,6 +15368,8 @@ const RawActions = {
         && (!price.country || !project.country
           || price.country.toLowerCase() === project.country.toLowerCase()));
       if (!latest) throw new Error(`No recorded ${args.material} price for this project's country yet.`);
+      if (latest.currency.trim().toUpperCase() !== project.currency.trim().toUpperCase())
+        throw new Error(`The latest recorded ${args.material} price is in ${latest.currency}, but this project is priced in ${project.currency}. No conversion is invented — record a ${project.currency} price before re-pricing the BOQ.`);
       const lines = (await db.select().from(schema.boqItems)
         .where(eq(schema.boqItems.projectId, args.projectId)))
         .filter((line) => materialCategoryFor(`${line.section} ${line.description}`) === args.material);
@@ -11007,6 +15426,7 @@ const RawActions = {
     async handler(ctx, args) {
       requireWorkspace(ctx);
       await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
       const db = ctx.db<typeof schema>();
       const existing = await db.select().from(schema.issues)
         .where(eq(schema.issues.projectId, args.projectId));
@@ -11085,6 +15505,7 @@ const RawActions = {
     async handler(ctx, args) {
       const identity = requireWorkspace(ctx);
       if (args.projectId != null) await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { adminOnly: true });
       const range = COMMISSION_RANGES[args.category];
       if (args.commissionPct < range.min || args.commissionPct > range.max)
         throw new Error(`${range.label} commission is ${range.min}–${range.max}%. ${args.commissionPct}% is outside the published range.`);
@@ -11319,8 +15740,9 @@ const RawActions = {
     response: z.object({ roomCount: z.number(), elementCount: z.number() }),
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "author_model");
       await guardEntity(ctx, "planSnapshots", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
+      await requireCapability(ctx, "author_model");
       const db = ctx.db<typeof schema>();
       const [snap] = await db.select().from(schema.planSnapshots)
         .where(eq(schema.planSnapshots.id, args.id));
@@ -11376,14 +15798,96 @@ const RawActions = {
     },
   }),
 
+  compareModelRevisions: defineAction({
+    description: "Compares two saved Studio plan snapshots, or a snapshot against the current live plan: spaces and elements added, removed or changed, with modelled-area movement. Read-only; nothing is restored.",
+    request: z.object({
+      projectId: z.number().int(),
+      snapshotAId: z.number().int(),
+      snapshotBId: z.number().int().nullable().default(null),
+    }),
+    response: z.object({
+      aLabel: z.string(), bLabel: z.string(),
+      aRooms: z.number(), bRooms: z.number(), aElements: z.number(), bElements: z.number(),
+      aArea: z.number(), bArea: z.number(),
+      addedRooms: z.array(z.string()), removedRooms: z.array(z.string()), changedRooms: z.array(z.string()),
+      addedElements: z.array(z.string()), removedElements: z.array(z.string()),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      await guardEntity(ctx, "planSnapshots", args.snapshotAId);
+      await guardEntity(ctx, "planSnapshots", args.snapshotBId);
+      const db = ctx.db<typeof schema>();
+      type SnapRoom = { name: string; floor: number; width: number; length: number; x: number; y: number };
+      type SnapEl = { name: string; elementType: string; level: number };
+      const loadSnap = async (id: number) => {
+        const [snap] = await db.select().from(schema.planSnapshots).where(eq(schema.planSnapshots.id, id));
+        if (!snap || snap.projectId !== args.projectId) throw new Error("That snapshot does not belong to this project.");
+        let parsed: { rooms?: Record<string, unknown>[]; elements?: Record<string, unknown>[] } = {};
+        try { parsed = JSON.parse(snap.data) as typeof parsed; } catch { parsed = {}; }
+        return {
+          label: snap.name,
+          rooms: (parsed.rooms ?? []).map((r): SnapRoom => ({
+            name: String(r.name ?? "Space"), floor: Number(r.floor ?? 0),
+            width: Number(r.width ?? 0), length: Number(r.length ?? 0),
+            x: Number(r.x ?? 0), y: Number(r.y ?? 0),
+          })),
+          elements: (parsed.elements ?? []).map((e): SnapEl => ({
+            name: String(e.name ?? "Element"), elementType: String(e.elementType ?? "Element"),
+            level: Number(e.level ?? 0),
+          })),
+        };
+      };
+      const a = await loadSnap(args.snapshotAId);
+      const b = args.snapshotBId != null ? await loadSnap(args.snapshotBId) : await (async () => {
+        const [rooms, elements] = await Promise.all([
+          db.select().from(schema.rooms).where(eq(schema.rooms.projectId, args.projectId)),
+          db.select().from(schema.modelElements).where(eq(schema.modelElements.projectId, args.projectId)),
+        ]);
+        return {
+          label: "Current live plan",
+          rooms: rooms.map((r): SnapRoom => ({ name: r.name, floor: r.floor, width: r.width, length: r.length, x: r.x, y: r.y })),
+          elements: elements.map((e): SnapEl => ({ name: e.name, elementType: e.elementType, level: e.level })),
+        };
+      })();
+      const roomKey = (r: SnapRoom) => `${r.floor}:${r.name.toLowerCase()}`;
+      const aRooms = new Map(a.rooms.map((r) => [roomKey(r), r]));
+      const bRooms = new Map(b.rooms.map((r) => [roomKey(r), r]));
+      const addedRooms = b.rooms.filter((r) => !aRooms.has(roomKey(r))).map((r) => r.name).slice(0, 40);
+      const removedRooms = a.rooms.filter((r) => !bRooms.has(roomKey(r))).map((r) => r.name).slice(0, 40);
+      const changedRooms = b.rooms.flatMap((r) => {
+        const before = aRooms.get(roomKey(r));
+        if (!before) return [];
+        const moved = Math.abs(before.x - r.x) > 0.01 || Math.abs(before.y - r.y) > 0.01;
+        const resized = Math.abs(before.width - r.width) > 0.01 || Math.abs(before.length - r.length) > 0.01;
+        if (!moved && !resized) return [];
+        return [`${r.name}: ${before.width}x${before.length} m at ${before.x},${before.y} -> ${r.width}x${r.length} m at ${r.x},${r.y}`];
+      }).slice(0, 40);
+      const elKey = (e: SnapEl) => `${e.level}:${e.elementType.toLowerCase()}:${e.name.toLowerCase()}`;
+      const aEls = new Set(a.elements.map(elKey));
+      const bEls = new Set(b.elements.map(elKey));
+      const area = (rooms: SnapRoom[]) => Math.round(rooms.reduce((sum, r) => sum + r.width * r.length, 0) * 10) / 10;
+      return {
+        aLabel: a.label, bLabel: b.label,
+        aRooms: a.rooms.length, bRooms: b.rooms.length,
+        aElements: a.elements.length, bElements: b.elements.length,
+        aArea: area(a.rooms), bArea: area(b.rooms),
+        addedRooms, removedRooms, changedRooms,
+        addedElements: b.elements.filter((e) => !aEls.has(elKey(e))).map((e) => e.name).slice(0, 40),
+        removedElements: a.elements.filter((e) => !bEls.has(elKey(e))).map((e) => e.name).slice(0, 40),
+      };
+    },
+  }),
+
   deletePlanSnapshot: defineAction({
     description: "Deletes a saved Studio plan snapshot. The live plan is untouched.",
     request: idOnly,
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "author_model");
       await guardEntity(ctx, "planSnapshots", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
+      await requireCapability(ctx, "author_model");
       await ctx.db<typeof schema>().delete(schema.planSnapshots)
         .where(eq(schema.planSnapshots.id, args.id));
       ctx.invalidateQueries();
@@ -11402,6 +15906,8 @@ const RawActions = {
       newRate: z.number().nonnegative().max(1e12).nullable().default(null),
       source: z.string().trim().max(300).default(""),
       proposedBy: z.string().trim().max(160).default(""),
+      section: z.string().trim().max(80).default(""),
+      unit: z.string().trim().max(20).default(""),
     }),
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
@@ -11411,6 +15917,8 @@ const RawActions = {
       await guardEntity(ctx, "boqItems", args.boqItemId);
       if (args.newQuantity == null && args.newRate == null)
         throw new Error("A proposal needs a new quantity, a new rate, or both.");
+      if (args.boqItemId == null && (args.newQuantity == null || args.newRate == null))
+        throw new Error("A new variation line needs both a quantity and a rate, so approval can create the line it priced.");
       const db = ctx.db<typeof schema>();
       const [line] = args.boqItemId
         ? await db.select().from(schema.boqItems).where(eq(schema.boqItems.id, args.boqItemId))
@@ -11425,6 +15933,8 @@ const RawActions = {
         oldRate: line?.rate ?? null,
         newRate: args.newRate ?? line?.rate ?? null,
         source: args.source,
+        section: args.section || line?.section || "Variations",
+        unit: args.unit || line?.unit || "sum",
         proposedBy: args.proposedBy || actorName(ctx),
       }).returning();
       if (!row) throw new Error("Couldn't record the proposal.");
@@ -11445,8 +15955,8 @@ const RawActions = {
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      await requireCapability(ctx, "approve");
       await guardEntity(ctx, "boqChangeProposals", args.id);
+      await requireCapability(ctx, "approve");
       const db = ctx.db<typeof schema>();
       const [proposal] = await db.select().from(schema.boqChangeProposals)
         .where(eq(schema.boqChangeProposals.id, args.id));
@@ -11478,6 +15988,35 @@ const RawActions = {
           items: [
             { division: "build", area: "BOQ total, budget & cashflow", state: "updated",
               effect: "The approved change is in every money view. Freeze a BOQ revision to issue it." },
+            { division: "intelligence", area: "Agents & health", state: "updated",
+              effect: "Cost agent and health already read the approved figures." },
+          ],
+        });
+      } else if (args.decision === "approved" && !proposal.boqItemId) {
+        // New variation line: approval creates exactly the line the
+        // proposal priced — nothing enters the approved budget without
+        // this named decision.
+        if (proposal.newQuantity == null || proposal.newRate == null)
+          throw new Error("This proposal has no BOQ line and no quantity/rate pair to create one from. Reject it and raise a complete variation proposal.");
+        const [item] = await db.insert(schema.boqItems).values({
+          projectId: proposal.projectId,
+          section: proposal.section || "Variations",
+          description: proposal.title.slice(0, 200),
+          unit: proposal.unit || "sum",
+          quantity: proposal.newQuantity, rate: proposal.newRate,
+          source: proposal.source || "Approved variation proposal",
+          sourceDate: todayStr(), confidence: "high" as const, updatedAt: new Date(),
+        }).returning();
+        if (!item) throw new Error("Couldn't create the approved variation line.");
+        await db.update(schema.boqChangeProposals).set({ boqItemId: item.id })
+          .where(eq(schema.boqChangeProposals.id, proposal.id));
+        await recordImpact(ctx, proposal.projectId, {
+          origin: "build", entityType: "boq", entityId: item.id,
+          title: `Variation line approved by ${args.decidedBy} — ${item.description}: ${project.currency} ${(item.quantity * item.rate).toLocaleString()} added to the BOQ`,
+          detail: proposal.reason || proposal.title,
+          items: [
+            { division: "build", area: "BOQ total, budget & cashflow", state: "updated",
+              effect: "The approved variation is in every money view. Freeze a BOQ revision to issue it." },
             { division: "intelligence", area: "Agents & health", state: "updated",
               effect: "Cost agent and health already read the approved figures." },
           ],
@@ -11547,7 +16086,7 @@ const RawActions = {
   }),
 
   getSupplierSubmissions: defineAction({
-    description: "Supplier submission queue: prices/products submitted with a source, awaiting a named verifier. A workspace sees its own submissions; the founder sees the platform queue. No live supplier feed is connected — submissions are manual.",
+    description: "Supplier submission queue: prices/products submitted with a source, awaiting a named verifier. A workspace sees its own submissions; the founder sees the platform queue. Feed-ingested rows arrive here too, with the feed as their source — nothing enters the ledger unverified.",
     request: z.object({}),
     response: z.object({
       submissions: z.array(supplierSubmissionShape),
@@ -11558,12 +16097,12 @@ const RawActions = {
       const identity = requireWorkspace(ctx);
       const rows = await ctx.db<typeof schema>().select().from(schema.supplierSubmissions)
         .orderBy(desc(schema.supplierSubmissions.id));
-      const visible = identity.kind === "owner"
+      const visible = (await isIndependentVerifier(ctx))
         ? rows
         : rows.filter((r) => r.workspaceKey === identity.workspaceKey);
       return {
         submissions: visible.slice(0, 200).map((r) => shapeSubmission(r, identity.workspaceKey)),
-        feedConnected: false,
+        feedConnected: (await supplierFeedStatus(ctx)).connected,
         isFounder: identity.kind === "owner",
       };
     },
@@ -11589,6 +16128,8 @@ const RawActions = {
       city: z.string().trim().max(100).default(""),
       availability: z.string().trim().max(120).default(""),
       delivery: z.string().trim().max(200).default(""),
+      supplierLocation: z.string().trim().max(160).default(""),
+      deliveryCharge: z.number().nonnegative().max(1e12).nullable().default(null),
       source: z.string().trim().min(1, "Name the source — a quotation, price list or survey.").max(240),
       sourceDate: dateStr,
       notes: z.string().trim().max(1000).default(""),
@@ -11616,7 +16157,8 @@ const RawActions = {
         return { id, message: "Submission updated and back in the verification queue. It enters the ledger only after a named verifier approves it." };
       }
       const [row] = await db.insert(schema.supplierSubmissions)
-        .values({ ...fields, workspaceKey: identity.workspaceKey, status: "submitted" })
+        .values({ ...fields, workspaceKey: identity.workspaceKey, status: "submitted",
+          submittedByAccount: actorName(ctx) })
         .returning();
       if (!row) throw new Error("Couldn't record that submission.");
       await logActivity(ctx, null, "Supplier submission received",
@@ -11643,11 +16185,16 @@ const RawActions = {
         .where(eq(schema.supplierSubmissions.id, args.id));
       if (!sub) throw new Error("That submission no longer exists.");
       const own = sub.workspaceKey === identity.workspaceKey;
-      if (!own && identity.kind !== "owner")
+      if (!own && !(await isIndependentVerifier(ctx)))
         throw new Error("That submission isn't in your workspace.");
       if (identity.kind !== "owner") await requireCapability(ctx, "supplier_catalogue");
       if (args.verifierName.trim().toLowerCase() === sub.submittedBy.trim().toLowerCase())
         throw new Error("The verifier cannot be the person who submitted it. Name an independent checker.");
+      // The same account cannot verify its own submission by typing a
+      // different verifier name — verification is a different person,
+      // checked against the submitting account, not the typed name.
+      if (sub.submittedByAccount && sub.submittedByAccount === actorName(ctx))
+        throw new Error("You submitted this, so you cannot verify it — not even under another name. Verification must come from the founder or an appointed independent verifier.");
       if (sub.status === "verified")
         throw new Error("That submission is already verified and in the ledger. Submit a fresh price instead of re-deciding history.");
       let materialPriceId: number | null = sub.materialPriceId;
@@ -11659,9 +16206,12 @@ const RawActions = {
           specification: sub.specification, unit: sub.unit, price: sub.price,
           currency: sub.currency, country: sub.country, countryCode: sub.countryCode,
           region: sub.region, city: sub.city, supplier: sub.supplierName,
+          supplierLocation: sub.supplierLocation,
           availability: sub.availability, deliveryLocation: sub.delivery,
+          deliveryCharge: sub.deliveryCharge,
           source: sub.source, sourceType: "supplier_submitted",
           verificationStatus: "verified", priceDate: sub.sourceDate,
+          lastConfirmedDate: todayStr(),
           recordedBy: `Verified by ${args.verifierName} (submitted by ${sub.submittedBy})`,
         }).returning();
         materialPriceId = price?.id ?? null;
@@ -11719,6 +16269,233 @@ const RawActions = {
       await db.delete(schema.supplierSubmissions).where(eq(schema.supplierSubmissions.id, args.id));
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+
+  /* ---------------------------------------------------------------- */
+  /* Item 6 — live supplier feeds. A feed is a supplier's public      */
+  /* JSON/CSV price list at a URL. Registering one does not connect   */
+  /* it: it counts as connected only after a run succeeds, and its    */
+  /* rows land as submissions for a named verifier — never straight   */
+  /* into the ledger. No API key or secret is ever stored.            */
+  /* ---------------------------------------------------------------- */
+
+  getSupplierFeeds: defineAction({
+    description: "Registered supplier price feeds, their status and run history, and the live feed status. With no feed registered — or none whose run succeeded — the feed is NOT CONNECTED and the ledger stays empty of feed prices.",
+    request: z.object({}),
+    response: z.object({
+      status: z.object({
+        connected: z.boolean(), note: z.string(),
+        feeds: z.array(z.object({
+          id: z.number(), name: z.string(), supplierName: z.string(), endpointUrl: z.string(),
+          format: z.string(), enabled: z.boolean(), status: z.string(), lastRunAt: z.string(),
+          lastError: z.string(),
+          mapping: z.object({
+            materialColumn: z.string(), priceColumn: z.string(), currencyColumn: z.string(),
+            currencyFixed: z.string(), dateColumn: z.string(), unitColumn: z.string(),
+            countryFixed: z.string(), countryCodeFixed: z.string(),
+          }),
+          lastRun: z.object({
+            id: z.number(), status: z.string(), rowsFetched: z.number(), rowsAccepted: z.number(),
+            rowsRejected: z.number(), error: z.string(), finishedAt: z.string(),
+          }).nullable(),
+        })),
+        runs: z.array(z.object({
+          id: z.number(), feedId: z.number(), status: z.string(), rowsFetched: z.number(),
+          rowsAccepted: z.number(), rowsRejected: z.number(), error: z.string(),
+          startedAt: z.string(), finishedAt: z.string(),
+        })),
+      }),
+      formatDoc: z.string(),
+      isFounder: z.boolean(),
+      /** One real public list verified end to end, offered as a one-click fill — not auto-registered. */
+      preset: z.object({
+        name: z.string(), supplierName: z.string(), endpointUrl: z.string(), format: z.string(),
+        mapping: z.object({
+          materialColumn: z.string(), priceColumn: z.string(), currencyColumn: z.string(),
+          currencyFixed: z.string(), dateColumn: z.string(), unitColumn: z.string(),
+          countryFixed: z.string(), countryCodeFixed: z.string(),
+        }),
+      }),
+    }),
+    async handler(ctx) {
+      const identity = requireWorkspace(ctx);
+      return {
+        status: await supplierFeedStatus(ctx),
+        formatDoc: FEED_FORMAT_DOC,
+        isFounder: identity.kind === "owner",
+        preset: US_DOT_BENCHMARK_FEED,
+      };
+    },
+  }),
+
+  saveSupplierFeed: defineAction({
+    description: "Founder only: registers (or updates) a supplier price feed — name, supplier, public endpoint URL and format (JSON or CSV), plus an optional column mapping for lists that do not use ARCHSPHERE's column names (a currency column or one fixed 3-letter currency; same for country). Registering does not connect it; it counts as connected only after a run succeeds. No key or secret is accepted or stored.",
+    request: z.object({
+      id: z.number().int().nullable().default(null),
+      name: z.string().trim().min(1, "Name the feed.").max(120),
+      supplierName: z.string().trim().max(160).default(""),
+      endpointUrl: z.string().trim().min(1, "Paste the feed URL.").max(500),
+      format: z.enum(["json", "csv"]).default("json"),
+      enabled: z.boolean().default(true),
+      materialColumn: z.string().trim().max(60).default(""),
+      priceColumn: z.string().trim().max(60).default(""),
+      currencyColumn: z.string().trim().max(60).default(""),
+      currencyFixed: z.string().trim().max(8).default(""),
+      dateColumn: z.string().trim().max(60).default(""),
+      unitColumn: z.string().trim().max(60).default(""),
+      countryFixed: z.string().trim().max(100).default(""),
+      countryCodeFixed: z.string().trim().max(8).default(""),
+    }),
+    response: z.object({ id: z.number(), message: z.string() }),
+    async handler(ctx, args) {
+      requirePlatformOwner(ctx);
+      let url: URL;
+      try {
+        url = new URL(args.endpointUrl);
+      } catch {
+        throw new Error("That endpoint is not a valid web address.");
+      }
+      if (url.protocol !== "http:" && url.protocol !== "https:")
+        throw new Error("A feed endpoint must be an http(s) URL.");
+      if (/api[_-]?key|secret|token|password/i.test(args.endpointUrl))
+        throw new Error("Do not put a key or secret in a feed URL. Feeds are public-URL only — a supplier list that needs a key stays on manual submissions.");
+      const mapping = normalizeFeedMapping(args);
+      const db = ctx.db<typeof schema>();
+      const { id, ...rest } = args;
+      const fields = { ...rest, ...mapping };
+      if (id) {
+        const [existing] = await db.select().from(schema.supplierFeeds)
+          .where(eq(schema.supplierFeeds.id, id));
+        if (!existing) throw new Error("That feed no longer exists.");
+        await db.update(schema.supplierFeeds).set({
+          ...fields, status: fields.enabled ? existing.status : "disabled", updatedAt: new Date(),
+        }).where(eq(schema.supplierFeeds.id, id));
+        ctx.invalidateQueries();
+        return { id, message: `Feed "${fields.name}" updated. It is ${existing.status === "active" && fields.enabled ? "connected" : "not connected until a run succeeds"}.` };
+      }
+      const [row] = await db.insert(schema.supplierFeeds).values({
+        ...fields, workspaceKey: "owner", status: "not_connected", createdBy: actorName(ctx),
+      }).returning();
+      if (!row) throw new Error("Couldn't register that feed.");
+      ctx.invalidateQueries();
+      return { id: row.id, message: `Feed "${fields.name}" registered. It is NOT CONNECTED until you run it and a run succeeds — run it below.` };
+    },
+  }),
+
+  deleteSupplierFeed: defineAction({
+    description: "Founder only: deletes a registered supplier feed and its run history. Prices it already submitted stay in the verification queue with their source recorded.",
+    request: idOnly,
+    response: ok,
+    async handler(ctx, args) {
+      requirePlatformOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const [feed] = await db.select().from(schema.supplierFeeds)
+        .where(eq(schema.supplierFeeds.id, args.id));
+      if (!feed) throw new Error("That feed no longer exists.");
+      await db.delete(schema.supplierFeedRuns).where(eq(schema.supplierFeedRuns.feedId, args.id));
+      await db.delete(schema.supplierFeeds).where(eq(schema.supplierFeeds.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  runSupplierFeed: defineAction({
+    description: "Founder only: fetches one registered supplier feed now, validates every row, and writes accepted rows as supplier submissions with the feed as their source. Rejected rows are listed with reasons. Nothing enters the price ledger — a named verifier still approves each submission.",
+    request: z.object({ id: z.number().int() }),
+    response: z.object({
+      runId: z.number(), status: z.string(),
+      rowsFetched: z.number(), rowsAccepted: z.number(), rowsRejected: z.number(),
+      rejected: z.array(z.object({ row: z.number(), reason: z.string() })),
+      error: z.string(), message: z.string(),
+    }),
+    async handler(ctx, args) {
+      requirePlatformOwner(ctx);
+      const db = ctx.db<typeof schema>();
+      const [feed] = await db.select().from(schema.supplierFeeds)
+        .where(eq(schema.supplierFeeds.id, args.id));
+      if (!feed) throw new Error("That feed no longer exists.");
+      if (!feed.enabled) throw new Error(`Feed "${feed.name}" is disabled. Enable it first.`);
+      const [run] = await db.insert(schema.supplierFeedRuns).values({
+        feedId: feed.id, workspaceKey: "owner", status: "running",
+      }).returning();
+      if (!run) throw new Error("Couldn't start that feed run.");
+      const finish = async (status: "success" | "partial" | "failed", counts: {
+        rowsFetched: number; rowsAccepted: number; rowsRejected: number;
+      }, error: string, rejected: { row: number; reason: string }[]) => {
+        await db.update(schema.supplierFeedRuns).set({
+          status, ...counts, error, finishedAt: new Date(),
+          detail: JSON.stringify(rejected.slice(0, 50)),
+        }).where(eq(schema.supplierFeedRuns.id, run.id));
+        await db.update(schema.supplierFeeds).set({
+          status: status === "failed" ? "error" : "active",
+          lastRunAt: new Date(), lastError: error, updatedAt: new Date(),
+        }).where(eq(schema.supplierFeeds.id, feed.id));
+        ctx.invalidateQueries();
+        return {
+          runId: run.id, status, ...counts, rejected: rejected.slice(0, 50), error,
+          message: status === "failed"
+            ? `Feed "${feed.name}" failed: ${error || "the feed could not be read"}. No prices were added.`
+            : status === "partial"
+              ? `Feed "${feed.name}" ran with ${counts.rowsRejected} rejected row${counts.rowsRejected === 1 ? "" : "s"}: ${counts.rowsAccepted} price${counts.rowsAccepted === 1 ? "" : "s"} accepted into the verification queue.`
+              : `Feed "${feed.name}" ran: ${counts.rowsAccepted} price${counts.rowsAccepted === 1 ? "" : "s"} accepted into the verification queue. A named verifier still approves each one before it reaches the ledger.`,
+        };
+      };
+      let body: string;
+      try {
+        body = await fetchFeedBody(feed.endpointUrl);
+      } catch (e) {
+        return finish("failed", { rowsFetched: 0, rowsAccepted: 0, rowsRejected: 0 },
+          e instanceof Error ? e.message : "The feed could not be read.", []);
+      }
+      const { rows, rejected } = parseFeedBody(body, feed.format, mappingFromFeed(feed));
+      if (!rows.length && !rejected.length)
+        return finish("failed", { rowsFetched: 0, rowsAccepted: 0, rowsRejected: 0 },
+          "The feed returned no prices.", []);
+      const source = `${feed.name} · ${feed.endpointUrl}`;
+      let accepted = 0;
+      for (const row of rows as FeedRow[]) {
+        const [existing] = await db.select().from(schema.supplierSubmissions)
+          .where(and(
+            eq(schema.supplierSubmissions.source, source),
+            eq(schema.supplierSubmissions.material, row.material),
+            eq(schema.supplierSubmissions.sourceDate, row.priceDate),
+            eq(schema.supplierSubmissions.price, row.price),
+            // Same price in another place is a different price: a feed
+            // that covers many states must not dedupe across regions.
+            eq(schema.supplierSubmissions.region, row.region),
+            eq(schema.supplierSubmissions.countryCode, row.countryCode),
+            eq(schema.supplierSubmissions.unit, row.unit),
+          ));
+        if (existing) continue; // same feed, material, date and price — already queued
+        await db.insert(schema.supplierSubmissions).values({
+          workspaceKey: "owner", kind: "price",
+          supplierName: row.supplier || feed.supplierName || feed.name,
+          submittedBy: `Feed: ${feed.name}`,
+          material: row.material, productName: row.productName, brand: row.brand,
+          specification: row.specification, unit: row.unit, price: row.price,
+          currency: row.currency, country: row.country, countryCode: row.countryCode,
+          region: row.region, city: row.city, availability: row.availability,
+          delivery: "", supplierLocation: "",
+          deliveryCharge: row.deliveryCharge,
+          source, sourceDate: row.priceDate, notes: "",
+          status: "submitted", submittedByAccount: `feed:${feed.id}`,
+        });
+        accepted++;
+      }
+      const status = rejected.some((r) => r.row === 0)
+        ? "failed" // the feed itself could not be read (bad body, missing column)
+        : rejected.length === 0
+          ? "success"
+          : "partial"; // the feed is fine; some rows were rejected, or all were already queued
+      return finish(status,
+        { rowsFetched: rows.length + rejected.length, rowsAccepted: accepted, rowsRejected: rejected.length },
+        status === "failed"
+          ? (rejected.find((r) => r.row === 0)?.reason ?? "The feed could not be read.")
+          : accepted === 0 && rejected.length
+            ? "No new prices were accepted — every row was already queued or was rejected. See the reasons below."
+            : "",
+        rejected);
     },
   }),
 
@@ -11809,12 +16586,13 @@ const RawActions = {
     async handler(ctx) {
       const identity = requireWorkspace(ctx);
       const db = ctx.db<typeof schema>();
-      const [settings, readiness, snapshots, submissions] = await Promise.all([
+      const [settings, readiness, snapshots, submissions, feedStatus] = await Promise.all([
         db.select().from(schema.integrationSettings),
         paymentReadiness(ctx),
         db.select().from(schema.weatherSnapshots),
         db.select().from(schema.supplierSubmissions)
           .where(eq(schema.supplierSubmissions.workspaceKey, identity.workspaceKey)),
+        supplierFeedStatus(ctx),
       ]);
       const ownProjectIds = new Set((await db.select().from(schema.projects)
         .where(eq(schema.projects.workspaceKey, identity.workspaceKey))).map((p) => p.id));
@@ -11836,8 +16614,10 @@ const RawActions = {
             evidence = ownSnapshots.length
               ? `${ownSnapshots.length} cached weather/climate snapshot${ownSnapshots.length === 1 ? "" : "s"} for your projects, latest fetched ${(ownSnapshots.map((s) => s.forecastFetchedAt?.getTime() ?? 0).sort((a, b) => b - a)[0] ? new Date(Math.max(...ownSnapshots.map((s) => s.forecastFetchedAt?.getTime() ?? 0))).toISOString().slice(0, 10) : "—")}.`
               : "No project coordinates fetched yet — open Site on a project with coordinates to load live weather.";
-          if (item.key === "supplier-feed")
-            evidence = `${submissions.length} manual submission${submissions.length === 1 ? "" : "s"} in your workspace, ${submissions.filter((s) => s.status === "verified").length} verified. No feed is connected.`;
+          if (item.key === "supplier-feed") {
+            status = feedStatus.connected ? "partially_working" : "not_connected";
+            evidence = `${submissions.length} manual submission${submissions.length === 1 ? "" : "s"} in your workspace, ${submissions.filter((s) => s.status === "verified").length} verified. ${feedStatus.note}`;
+          }
           if (item.key === "ifc" || item.key === "bcf")
             evidence = "Exchange runs from Engineering → Coordination topics / Export IFC4 on a project.";
           return {
@@ -11873,6 +16653,7 @@ const RawActions = {
   }),
 
   getProductionHealth: defineAction({
+    privileged: [hostContracts.hostEmailStatus, hostContracts.hostAuthProviderStatus],
     description: "Founder-only production monitoring: recent failed/slow actions by category (AI, auth, database, file, project, integration, payment), measured timings with averages and slowest runs, a live database response measurement, the security checklist with evidence, and system status. Messages are sanitised; no secrets or other users' content are exposed.",
     request: z.object({}),
     response: z.object({
@@ -11962,10 +16743,13 @@ const RawActions = {
         .filter((t) => t.slowestMs >= SLOW_MS)
         .map((t) => ({ action: t.action, runs: t.samples, slowestMs: t.slowestMs, averageMs: t.averageMs }));
       const pendingResets = resets.filter((r) => r.status === "requested").length;
+      const [emailConfig, authProviders] = await Promise.all([
+        getEmailConfig(ctx), getAuthProviderConfig(ctx),
+      ]);
       const security = [
         { item: "Session handling", status: "partially_working",
           evidence: `Sessions expire after ${SESSION_DAYS} days, rotate daily in use, only a SHA-256 hash is stored server-side, sign-out/password change revoke, expired sessions purge on schedule. ${sessions.filter((s) => s.expiresAt.getTime() > Date.now()).length} active session(s) now.`,
-          limitation: "The token is held in browser local storage (no httpOnly-cookie channel for action calls in this runtime), so page-context script could read it. MFA is not implemented." },
+          limitation: "The token is held in browser local storage (no httpOnly-cookie channel for action calls in this runtime), so page-context script could read it. MFA (TOTP + backup codes) applies to password, Google and Apple sign-in alike — see Account settings." },
         { item: "Server-side permission checks", status: "working",
           evidence: "Every action resolves identity on the server; workspace guards stop cross-account record access by id; the capability matrix gates writes for organisation-mapped roles; Administration, payment connection and this panel are founder-only.",
           limitation: "Shared-project login for invited team members is still roadmap; a team member's access role currently gates approval naming." },
@@ -11979,14 +16763,19 @@ const RawActions = {
           evidence: "Sign-in pauses after 8 failed attempts for one account in 15 minutes (hashed subject, no address stored in monitoring); AI use is bounded by plan credits; provider verification times out at 20s.",
           limitation: "No general per-IP/API rate limit in the app layer; that belongs to the hosting edge (Vercel) and is not configured from here." },
         { item: "Password recovery", status: "partially_working",
-          evidence: `Founder-issued one-time codes: hashed at rest, 2-hour expiry, single use, issuing revokes earlier codes, reset revokes all sessions. ${pendingResets} request(s) waiting now.`,
-          limitation: "No email service is connected, so there is no automatic reset email; codes are passed to the user directly." },
+          evidence: `${emailConfig.connected ? `Reset codes email automatically via ${emailConfig.provider}, with founder issue as fallback` : "Founder-issued one-time codes until an email provider is connected"}: hashed at rest, 2-hour expiry, single use, issuing revokes earlier codes, reset revokes all sessions. ${pendingResets} request(s) waiting now.`,
+          limitation: emailConfig.connected
+            ? "Delivery is proven only when a test code arrives in a real inbox; founder hand-delivery stays available."
+            : "No email provider is connected yet, so there is no automatic reset email; codes are passed to the user directly. Administration names the exact Resend steps and deployment secrets." },
+        { item: "Google & Apple sign-in", status: authProviders.google.configured || authProviders.apple.configured ? "partially_working" : "implemented_not_verified",
+          evidence: `Authorization-code flows, single-use state/nonce${" "}(Google also PKCE), host-side ID-token verification, verified-email matching and the same MFA path as password sign-in. Google ${authProviders.google.configured ? "configured" : "not configured"}; Apple ${authProviders.apple.configured ? "configured" : "not configured"}; ${users.filter((u) => u.googleSubject).length} Google-linked and ${users.filter((u) => u.appleSubject).length} Apple-linked account(s). Buttons render only for configured providers.`,
+          limitation: "Real provider sign-in needs the founder's Google Cloud OAuth client and Apple Developer Service ID/key registered with the exact public callback URL as deployment secrets; until then no connection is claimed." },
         { item: "Audit logging", status: "working",
           evidence: `${auditCount.length} activity/timeline entries recorded (actor, action, entity, previous → new, approval status), plus ${events.length} sanitised monitoring events. Exports and permission changes are themselves logged.`,
           limitation: "Monitoring keeps 90 days; the project timeline is kept with the project record." },
         { item: "Passwords at rest", status: "working",
           evidence: "Salted PBKDF2 (120,000 iterations, SHA-256), timing-safe comparison, sign-in hashes either way so timing does not reveal whether an account exists.",
-          limitation: "No breached-password screening or MFA yet." },
+          limitation: "No breached-password screening yet. MFA applies across password, Google and Apple sign-in." },
       ];
       return {
         checkedAt: new Date().toISOString(),
@@ -12019,6 +16808,7 @@ const RawActions = {
   }),
 
   runAcceptanceChecks: defineAction({
+    privileged: [hostContracts.hostEmailStatus],
     description: "Founder only: runs the acceptance framework against live records — accounts/sessions, projects, AI test results, divisions' records, graph/impact/document control, market ledger, payments, supplier queue, standards, monitoring — and writes the feature acceptance report with status, problem, changes, test performed, result and remaining limitations per feature. Features with no evidence are Implemented but not verified, never Working by assertion.",
     request: z.object({}),
     response: z.object({ features: z.number(), working: z.number(), checkedAt: z.string() }),
@@ -12028,7 +16818,9 @@ const RawActions = {
       const [
         users, sessions, projects, rooms, elements, boq, checks, calcs, docs, links,
         proposals, prices, alerts, submissions, standards, aiTests, conversations,
-        assets, directory, quotes, readiness, events, orphans,
+        assets, directory, quotes, readiness, events, orphans, grants, invitations, organisations,
+        feeds, feedRuns, rates, walls, gisSnaps, clashRunRows, structuralRunRows,
+        mfaSecrets, mfaRecoveryRequests, emailVerifications, aiMessages,
       ] = await Promise.all([
         db.select().from(schema.appUsers), db.select().from(schema.appSessions),
         db.select().from(schema.projects), db.select().from(schema.rooms),
@@ -12041,13 +16833,29 @@ const RawActions = {
         db.select().from(schema.aiConversations), db.select().from(schema.assets),
         db.select().from(schema.directoryEntries), db.select().from(schema.quotes),
         paymentReadiness(ctx), db.select().from(schema.platformEvents),
-        integrityReport(ctx),
+        integrityReport(ctx), db.select().from(schema.projectAccess),
+        db.select().from(schema.invitations), db.select().from(schema.organisations),
+        db.select().from(schema.supplierFeeds), db.select().from(schema.supplierFeedRuns),
+        db.select().from(schema.exchangeRates),
+        db.select().from(schema.walls), db.select().from(schema.gisSnapshots),
+        db.select().from(schema.clashRuns), db.select().from(schema.structuralRuns),
+        db.select().from(schema.mfaSecrets), db.select().from(schema.mfaRecoveryRequests),
+        db.select().from(schema.emailVerifications), db.select().from(schema.aiMessages),
       ]);
       const orphanTotal = orphans.reduce((s, o) => s + o.count, 0);
       const latestAiRun = aiTests.length
         ? aiTests.filter((t) => t.runId === aiTests.reduce((a, b) => (b.id > a.id ? b : a)).runId)
         : [];
       const aiPass = latestAiRun.filter((t) => t.status === "pass").length;
+      // Items 9–11 evidence (migration 0027): MFA enrolments, email
+      // verification rows, and staged AI answers delivered in place.
+      // Recovery requests alone do not make MFA "working" — only an
+      // enrolment (a confirmed secret / an account with MFA on) does.
+      const mfaEvidence = mfaSecrets.length
+        + users.filter((u) => u.mfaEnabled).length;
+      const emailVerifiedAccounts = users.filter((u) => u.emailVerifiedAt).length;
+      const stagedAiMessages = aiMessages.filter((m) =>
+        (m.structured ?? "").includes('"streaming":"progressive"')).length;
       type Row = {
         featureKey: string; feature: string; phase: string;
         status: "working" | "partially_working" | "broken" | "not_implemented" | "implemented_not_verified";
@@ -12055,22 +16863,50 @@ const RawActions = {
       };
       const ev = (n: number, label: string) =>
         n > 0 ? `${n} ${label} on record` : `no ${label} on record yet`;
+      const emailConfig = await getEmailConfig(ctx);
       const rows: Row[] = [
-        { featureKey: "auth-sessions", feature: "Authentication, sessions & workspace isolation", phase: "Phase 1",
+        { featureKey: "auth-sessions", feature: "Authentication, sessions & workspace isolation", phase: "Phase 8",
           status: users.length ? "working" : "implemented_not_verified",
           problem: "Accounts, session persistence and cross-workspace access had to be provable, not assumed.",
           changes: "Salted PBKDF2 passwords, hashed 14-day sessions with daily rotation, server-side workspace guards, sign-in rate limiting (Phase 6).",
           testPerformed: "Live record check: accounts, active/expired sessions, orphan scan.",
           testResult: `${ev(users.length, "accounts")}; ${sessions.filter((s) => s.expiresAt.getTime() > Date.now()).length} active sessions; ${orphanTotal} orphaned records.`,
-          limitations: "Token in local storage; no MFA; password recovery is founder-issued codes (no email service)." },
-        { featureKey: "projects", feature: "Project creation & persistence (249 countries, all types)", phase: "Phase 1/3",
+          limitations: `Token in local storage. Password recovery ${emailConfig.connected ? `emails one-time codes via ${emailConfig.provider}` : "uses founder-issued codes until an email provider is connected"}; MFA (TOTP + backup codes) applies to password, Google and Apple sign-in alike — see the next rows.` },
+        { featureKey: "mfa", feature: "Two-factor authentication (TOTP + backup codes)", phase: "Items 9–11",
+          status: mfaEvidence ? "working" : "implemented_not_verified",
+          problem: "Password-only sign-in left accounts one stolen password from a takeover.",
+          changes: "RFC 6238 TOTP (6 digits, 30 s steps, ±1 step), 10 single-use backup codes, sign-in challenge (5 wrong codes kills it), founder/admin enforcement with limited mfa_setup sessions, founder-issued recovery that switches MFA off and signs out every session.",
+          testPerformed: "Sandbox re-verification 23 Dec 2026 (items 9–11 acceptance report): RFC 6238 vectors, enrol/confirm, challenge, backup-code spend, 5-wrong kill, required-account limited session, admin-grant enforcement, recovery end to end.",
+          testResult: mfaEvidence
+            ? `${ev(users.filter((u) => u.mfaEnabled).length, "accounts with MFA on")}; ${ev(mfaSecrets.length, "enrolled secrets")}; ${ev(mfaRecoveryRequests.length, "recovery requests")}.`
+            : "No MFA enrolment on record in this workspace yet — sandbox-verified, not yet exercised here.",
+          limitations: "The TOTP secret is stored as base32 text: this runtime has no secrets store or encryption key, so at-rest encryption needs a key-management service. No QR-code image is generated (otpauth link + manual secret instead). The founder's owner identity is platform-verified, not password-based, so MFA applies to password accounts." },
+        { featureKey: "email-verification", feature: "Email verification (6-digit codes)", phase: "Items 9–11",
+          status: (emailVerifications.length || emailVerifiedAccounts) ? "partially_working" : "implemented_not_verified",
+          problem: "Accounts were created with no way to confirm the email address belonged to the holder.",
+          changes: "Full code flow: sign-up opens a verification request, founder issues a 6-digit code (hashed at rest, 24 h expiry, single use, earlier codes revoked), verifyEmail stamps emailVerifiedAt; wrong/expired/used codes refused. Server mailer built (server/src/email.ts: Resend/SendGrid by API key); request/issue email the code automatically when a provider is configured, and fall back to founder hand-delivery when not. getEmailDeliveryStatus reports the live mailer configuration.",
+          testPerformed: "Sandbox re-verification 23 Dec 2026 (items 9–11 acceptance report): sign-up request row, issue/verify round-trip, wrong/expired/used refused, mailer unit tests against a mock Resend server (success + 401 refusal), delivery status naming Resend + RESEND_API_KEY.",
+          testResult: (emailVerifications.length || emailVerifiedAccounts)
+            ? `${ev(emailVerifiedAccounts, "verified accounts")}; ${ev(emailVerifications.length, "verification rows")}; mailer ${emailConfig.connected ? `connected via ${emailConfig.provider}` : "not connected — no provider configured"}.`
+            : "No verification row on record in this workspace yet — sandbox-verified, not yet exercised here.",
+          limitations: emailConfig.connected
+            ? `Email is connected via ${emailConfig.provider}; delivery still needs an inbox test before verification gates sensitive actions.`
+            : "No email is sent until a provider is connected: a Resend or SendGrid API key stored as a deployment secret, plus ARCHSPHERE_EMAIL_PROVIDER and ARCHSPHERE_EMAIL_FROM. Verification gates nothing yet — a pretend gate over an undeliverable channel would be dishonest; the gate is switched on for sensitive actions only once delivery is proven end to end." },
+        { featureKey: "oauth-providers", feature: "Google & Apple sign-in", phase: "Auth providers",
+          status: users.some((u) => u.googleSubject || u.appleSubject) ? "partially_working" : "implemented_not_verified",
+          problem: "Email/password alone did not give the professional sign-in options users expect.",
+          changes: "Authorization-code flows with single-use state/nonce (Google also PKCE), host-side ID-token signature/issuer/audience/expiry verification, provider subjects on app_users, verified-email account matching, signed-in linking, and the same MFA challenge/setup path as password sign-in. Buttons render only when each provider is configured in deployment secrets.",
+          testPerformed: "Sandbox provider tests with mock Google/Apple token and JWKS endpoints; unconfigured providers refuse plainly and show no button.",
+          testResult: `${ev(users.filter((u) => u.googleSubject).length, "Google-linked accounts")}; ${ev(users.filter((u) => u.appleSubject).length, "Apple-linked accounts")}.`,
+          limitations: "Real Google/Apple sign-in needs the founder's Google Cloud OAuth client and Apple Developer Service ID/key registered with the exact public callback URL, set as deployment secrets; until then neither button appears and no connection is claimed." },
+        { featureKey: "projects", feature: "Project creation & persistence (249 countries, all types)", phase: "Phase 2/8",
           status: projects.length ? "working" : "implemented_not_verified",
           problem: "Projects had to persist per workspace with jurisdiction, currency, units and coordinates.",
           changes: "Country/jurisdiction/currency/unit profile per project; type-adapted profiles; server guards on every project record.",
           testPerformed: "Live record check across all workspaces.",
           testResult: ev(projects.length, "projects"),
           limitations: "Regulatory context is user-recorded with source/date; nothing is invented for a jurisdiction." },
-        { featureKey: "ai-orchestration", feature: "Intelligence orchestration & specialist agents", phase: "Phase 2",
+        { featureKey: "ai-orchestration", feature: "Intelligence orchestration & specialist agents", phase: "Phase 4",
           status: latestAiRun.length && aiPass === latestAiRun.length ? "working"
             : conversations.length ? "partially_working" : "implemented_not_verified",
           problem: "AI sometimes failed to respond and answered without project grounding.",
@@ -12080,27 +16916,36 @@ const RawActions = {
             ? `Latest run: ${aiPass}/${latestAiRun.length} passed (${latestAiRun[0]?.mode ?? ""} mode); ${ev(conversations.length, "conversations")}.`
             : `No AI test run stored yet; ${ev(conversations.length, "conversations")}. Run the suite in Intelligence chat.`,
           limitations: "Live generation quality depends on the model service; safety-critical answers require a named professional." },
-        { featureKey: "studio", feature: "Studio plan, drawings & documentation", phase: "Phase 3",
+        { featureKey: "staged-ai-delivery", feature: "Intelligence chat — staged delivery (not live streaming)", phase: "Items 9–11",
+          status: (latestAiRun.length && aiPass === latestAiRun.length) || conversations.length ? "partially_working" : "implemented_not_verified",
+          problem: "A full AI answer took the whole generation to appear, and the runtime offers no token stream.",
+          changes: "Staged delivery: an instant deterministic first take, then a short direct answer saved within seconds (partial message, findings hidden), then the full structured answer replacing it in place (same message id), then detail appended. Exactly 1 AI credit for the whole staged answer, charged only when the full answer lands; a failed full answer keeps the short answer and charges nothing. Progress frames are emitted via ctx.emit for any future stream-capable transport. Labelled staged delivery, not live streaming, in the chat and on the roadmap.",
+          testPerformed: "Sandbox re-verification 23 Dec 2026 (items 9–11 acceptance report): stub-inference timing harness — short opening ~0.3 s, full answer ~1.5 s, same message id, 1 credit, retry charges nothing, full-answer failure keeps the short answer and charges nothing, expand refuses a partial.",
+          testResult: latestAiRun.length
+            ? `Latest AI suite: ${aiPass}/${latestAiRun.length} passed; ${ev(stagedAiMessages, "staged-delivery answers")} in this workspace.`
+            : `No AI test run stored yet; ${ev(stagedAiMessages, "staged-delivery answers")} in this workspace.`,
+          limitations: "True token-by-token streaming is NOT possible here: ctx.inference.complete() is a single non-streaming call and the action client is plain fetch+JSON. Unblocking it needs a streaming action transport plus a streaming inference method in the runtime SDK — a platform change, not an app change." },
+{ featureKey: "studio", feature: "Studio plan, drawings & documentation", phase: "Phase 3/5",
           status: rooms.length ? "working" : "implemented_not_verified",
           problem: "Studio was a display, not an editable model with documentation.",
           changes: "Editable rooms/elements, plan snapshots, generated plans/elevations/section/site plan with title blocks, schedules, DXF handoff.",
           testPerformed: "Live record check: rooms and model elements.",
-          testResult: `${ev(rooms.length, "rooms")}; ${ev(elements.length, "model elements")}.`,
-          limitations: "Conceptual/preliminary drawings are labelled as such — never approved construction drawings. Full CAD/BIM authoring is roadmap." },
+          testResult: `${ev(rooms.length, "rooms")}; ${ev(elements.length, "model elements")}; ${ev(walls.length, "wall elements")}.`,
+          limitations: "Conceptual/preliminary drawings are labelled as such — never approved construction drawings. Walls are now real CAD elements (draw, snap, layers, dimensions); full CAD/BIM authoring (alignments, full drafting toolset) is still partial." },
         { featureKey: "engineering", feature: "Engineering checks & preliminary calculations", phase: "Phase 3",
           status: checks.length || calcs.length ? "working" : "implemented_not_verified",
           problem: "Engineering needed meaningful workflows without presenting AI output as certified.",
-          changes: "Checks register, coordination/clash runs, preliminary calc sheets with method, inputs, assumptions and named checker.",
-          testPerformed: "Live record check: checks and calculation sheets.",
-          testResult: `${ev(checks.length, "checks")}; ${ev(calcs.length, "calculation sheets")}.`,
-          limitations: "Preliminary only — never certified; SAF/IFC analysis exchange is roadmap." },
+          changes: "Checks register, coordination/clash runs, preliminary calc sheets with method, inputs, assumptions and named checker; 3D solid-clash runs; preliminary linear-elastic frame analysis.",
+          testPerformed: "Live record check: checks, calculation sheets, clash runs and frame-analysis runs.",
+          testResult: `${ev(checks.length, "checks")}; ${ev(calcs.length, "calculation sheets")}; ${ev(clashRunRows.length, "3D clash runs")}; ${ev(structuralRunRows.length, "frame-analysis runs")}.`,
+          limitations: "Preliminary only — never certified; SAF/IFC analysis exchange with external tools is roadmap." },
         { featureKey: "site-weather", feature: "Site intelligence & live weather", phase: "Phase 3",
           status: "partially_working",
           problem: "Site conditions and weather were missing or invented-looking.",
-          changes: "Recorded site facts with source/confidence, feasibility, constraints scoring, real Open-Meteo weather/climate by coordinates.",
-          testPerformed: "Integration status check (Open-Meteo) + recorded site data.",
-          testResult: "Weather integration is Working (live source, cached with fetch date); Site canvas draws recorded facts.",
-          limitations: "Not live GIS: no Esri layers, terrain, flood or cadastral feeds connected." },
+          changes: "Recorded site facts with source/confidence, feasibility, constraints scoring, real Open-Meteo weather/climate by coordinates, and live GIS (OpenStreetMap tiles, Nominatim place lookup, Overpass nearby features) cached with source and fetch date.",
+          testPerformed: "Integration status check (Open-Meteo) + recorded site data + GIS snapshots.",
+          testResult: `Weather integration is Working (live source, cached with fetch date); Site canvas draws recorded facts. ${ev(gisSnaps.length, "GIS snapshots")}.`,
+          limitations: "Live GIS is open-source only: zoning, cadastral boundaries and floodplain maps are unavailable and labelled with the exact authoritative source each would need. No Esri layers connected." },
         { featureKey: "build", feature: "Build — BOQ, programme, procurement, valuations", phase: "Phase 3",
           status: boq.length ? "working" : "implemented_not_verified",
           problem: "Costs and construction had to connect to the model without silently moving approved budgets.",
@@ -12115,7 +16960,7 @@ const RawActions = {
           testPerformed: "Live record check: directory entries and quotes.",
           testResult: `${ev(directory.length, "directory entries")}; ${ev(quotes.length, "quotes")}.`,
           limitations: "No live supplier feed; listings are workspace-recorded until supplier verification (Phase 6) approves them." },
-        { featureKey: "twin", feature: "Twin — assets, maintenance, predictive forecast", phase: "Phase 3/5",
+        { featureKey: "twin", feature: "Twin — assets, maintenance, predictive forecast", phase: "Phase 3/7",
           status: assets.length ? "working" : "implemented_not_verified",
           problem: "Handover and operations records were disconnected from the model.",
           changes: "Handover from model, asset register, service history, 25-year replacement forecast with source data, assumptions and confidence.",
@@ -12125,46 +16970,81 @@ const RawActions = {
         { featureKey: "graph-impact", feature: "Building Intelligence Graph & Impact Engine", phase: "Phase 4",
           status: links.length || proposals.length ? "working" : "implemented_not_verified",
           problem: "Divisions behaved like separate apps; changes did not propagate visibly.",
-          changes: "Component graph with explicit links, impact trail per change, change proposals simulated before a named approver applies them.",
-          testPerformed: "Live record check: graph links and change proposals.",
+          changes: "Component graph (geometry, location, material, structural relationship, fire/thermal/acoustic, cost, quantity, related openings/services, drawing references, change history), impact simulation for rooms/doors/windows/slabs/columns/services/walls, server re-simulation of proposals so impact/cost cannot be fabricated, frozen-BOQ gate with approved variation lines.",
+          testPerformed: "Live record check: graph links and change proposals; sandbox 17-step workflow with negative tests (fabricated cost overridden, direct edit after freeze refused).",
           testResult: `${ev(links.length, "graph links")}; ${ev(proposals.length, "change proposals")}.`,
-          limitations: "Approved budgets/drawings are flagged for review, never auto-updated — by design." },
+          limitations: "Approved budgets/drawings are flagged for review, never auto-updated — by design. Component types the model cannot represent stay roadmap, labelled as such." },
         { featureKey: "documents", feature: "Central Document Control & Timeline", phase: "Phase 4",
           status: docs.length ? "working" : "implemented_not_verified",
           problem: "Documents were disconnected copies without version/review control.",
-          changes: "One register for all divisions: DOC numbers, versions, holding area, named reviews, access levels, project timeline with previous → new.",
-          testPerformed: "Live record check: controlled documents.",
+          changes: "One register for all divisions: DOC numbers, single-chain versions, holding area, named reviews, access levels, approved versions protected from delete/rename/re-review, deduplicated project timeline with milestones and previous → new, decision register (responsible person, related documents, consequences) and risk centre (budget/schedule/design/procurement/material/site/quality/compliance, explanations, score factors and limitations).",
+          testPerformed: "Live record check: controlled documents; sandbox negative tests for supersede/review/delete gates and timeline duplication.",
           testResult: ev(docs.length, "documents"),
-          limitations: "project_team access level is recorded, not yet distinctly enforced; no malware scanning." },
-        { featureKey: "permissions", feature: "Permissions enforced on the server", phase: "Phase 4",
+          limitations: "project_team access level is recorded, not yet distinctly enforced; no malware scanning. Risk scores are recorded judgement aids, not predictions." },
+        { featureKey: "permissions", feature: "Permissions enforced on the server", phase: "Phase 7",
           status: "working",
           problem: "The permission matrix was a label, not enforcement.",
           changes: "Capability matrix gates writes server-side; organisation-mapped roles; approval naming gate; founder-only administration.",
           testPerformed: "Code-path check in this run + security checklist evidence.",
           testResult: "Matrix and guards are in the action layer for every gated write.",
-          limitations: "Shared-project login and read-side rate masking remain roadmap." },
-        { featureKey: "market-intelligence", feature: "Material & Economic Intelligence", phase: "Phase 5",
+          limitations: "External collaborators claim one shared project with a single-use code (Phase 7). Founder seat exemption and the active-plan seat cap were verified in the Phase 7 access re-verification (21/21, 23 Dec 2026 — see the access re-verification row)." },
+        { featureKey: "market-intelligence", feature: "Material & Economic Intelligence", phase: "Phase 6",
           status: prices.length ? "working" : "implemented_not_verified",
           problem: "Material prices risked being invented or silently overwriting history.",
           changes: "Sourced price ledger (history preserved, stale labelled), economic indicators, alerts on recorded movement, BOQ exposure and repricing proposals.",
           testPerformed: "Live record check: prices and alerts.",
           testResult: `${ev(prices.length, "recorded prices")}; ${ev(alerts.length, "price alerts")}.`,
-          limitations: "No live supplier/market feed connected; empty until sourced records are added." },
+          limitations: "No supplier feed is connected until one is registered and a run succeeds; until then the ledger holds only sourced records." },
         { featureKey: "ifc-bcf", feature: "IFC4 export & BCF topic exchange", phase: "Phase 5",
           status: "partially_working",
           problem: "No interoperability with Revit/Archicad/Trimble workflows.",
-          changes: "Register-level IFC4 STEP export; BCF-style topic export/import with dedupe.",
-          testPerformed: "Integration catalogue check against shipped code paths.",
-          testResult: "Export and topic import exist and are labelled with their limits in-product.",
-          limitations: "No solid geometry, no IFC import, packaged BCF 3.0 viewpoints/snapshots not read. Not verified in a third-party BIM tool." },
-        { featureKey: "pdf-reports", feature: "PDF drawing packs & project reports", phase: "Phase 5",
+          changes: "IFC4 STEP export with real swept-solid geometry for drawn walls and placed elements; IFC import of a stated subset into real elements; packaged BCF 3.0 export/import with dedupe.",
+          testPerformed: "Integration catalogue check against shipped code paths + sandbox IFC/BCF acceptance tests (items 1–5 report).",
+          testResult: "Export carries solids for walls/elements; import and BCF packaging exist and are labelled with their limits in-product.",
+          limitations: "Rooms stay register-level spaces; IFC import covers a stated subset only; BCF viewpoints have no snapshots yet. Not verified in a third-party BIM tool." },
+        { featureKey: "live-gis", feature: "Live GIS (OpenStreetMap / Nominatim / Overpass)", phase: "Items 1–5",
+          status: gisSnaps.length ? "partially_working" : "implemented_not_verified",
+          problem: "Site had recorded facts and weather but no live map or real nearby context.",
+          changes: "OSM raster-tile map at the project coordinates, Nominatim reverse-geocode into a real place name, Overpass nearby features within 500 m, snapshots cached with source/date, and unavailable authoritative layers labelled with the exact source needed.",
+          testPerformed: "Sandbox live-fetch test (items 1–5 acceptance report): Nominatim + Overpass against real coordinates; failure states stored, never invented.",
+          testResult: `${ev(gisSnaps.length, "GIS snapshots")}. Sandbox: place lookup and nearby features returned real OpenStreetMap data for the test coordinates.`,
+          limitations: "OpenStreetMap is community data, not an authoritative survey. Zoning, cadastral boundaries and floodplain maps are not available — each names its authoritative source in the panel." },
+        { featureKey: "cad-walls", feature: "CAD drafting — walls as elements, layers, dimensions", phase: "Items 1–5",
+          status: walls.length ? "partially_working" : "implemented_not_verified",
+          problem: "The plan edited rooms, not walls — there was no drafting primitive with thickness, height and material.",
+          changes: "Wall elements (plan segment, thickness, height, material, structural role, layer); click-to-draw wall tool with grid/endpoint/corner snapping; layer toggles; dimension chains; walls feed the 3D model, IFC solids, takeoff and clash.",
+          testPerformed: "Sandbox test (items 1–5 acceptance report): wall save/draw, snap, IFC solid export and takeoff from drawn walls.",
+          testResult: `${ev(walls.length, "walls")}. Sandbox: walls saved, rendered in plan, exported as IFC swept solids and measured in the takeoff.`,
+          limitations: "No alignments, no wall joins/cleanup beyond the junction tolerance in clash, no DWG authoring — DXF export stays a plan handoff." },
+        { featureKey: "rendering-shaded", feature: "Shaded rendering + OBJ export for path tracing", phase: "Items 1–5",
           status: "implemented_not_verified",
+          problem: "The 3D view was flat-shaded SVG with a fixed sun — no materials, no real light, no render export.",
+          changes: "WebGL shaded renderer: per-face materials, sun from the project's real solar position, ground shadows, orbit/zoom, high-resolution PNG export; OBJ export of the real model for an external path-traced engine (Blender Cycles).",
+          testPerformed: "Sandbox: solar-position and shadow-projection maths unit-tested; WebGL component typechecks and builds. The visual result needs the running app and is not claimed verified here.",
+          testResult: "Renderer builds and its pure maths is verified; no visual check was possible in the sandbox, so this row stays Implemented but not verified.",
+          limitations: "Shaded preview, not path-traced photoreal. True photoreal needs an external engine/licence via the OBJ export — the integration point is wired and labelled, not faked." },
+        { featureKey: "solid-clash-3d", feature: "3D solid clash detection", phase: "Items 1–5",
+          status: clashRunRows.length ? "partially_working" : "implemented_not_verified",
+          problem: "Clash checks were 2D footprints — two solids could share volume in height and pass.",
+          changes: "Oriented-box solid clash (separating-axis + intersection polygon, real overlap area/volume in m³), wall-junction tolerance, doors/windows reported as openings with a lintel note, stored runs promotable to coordination topics.",
+          testPerformed: "Sandbox test (items 1–5 acceptance report): known wall/element geometry with expected overlap volumes; junction not flagged; MEP coverage honestly reported when no MEP solids are placed.",
+          testResult: `${ev(clashRunRows.length, "3D clash runs")}. Sandbox: overlap volumes matched hand-computed values; corners meeting at a junction were not flagged.`,
+          limitations: "MEP solid clash only runs when MEP solids with heights are placed — otherwise it is reported as not checkable, not as clean. No curved-surface or B-rep clash." },
+        { featureKey: "frame-analysis", feature: "Preliminary structural analysis (frame solver)", phase: "Items 1–5",
+          status: structuralRunRows.length ? "partially_working" : "implemented_not_verified",
+          problem: "Calculation sheets were closed-form arithmetic with no analysis path behind them.",
+          changes: "2D linear-elastic frame solver (direct stiffness, 3 DOF/node): reactions, member forces, shear/moment diagrams, deflections, equilibrium self-check; runs stored with method/inputs/results and labelled preliminary; optional save as a calculation sheet.",
+          testPerformed: "Sandbox test (items 1–5 acceptance report): solver checked against closed-form simply-supported beam and cantilever solutions; unstable frame refused with a plain message.",
+          testResult: `${ev(structuralRunRows.length, "frame-analysis runs")}. Sandbox: reactions, midspan moment and deflections matched the closed forms within tolerance.`,
+          limitations: "First-order linear-elastic only — no P-delta, buckling, dynamic or seismic actions, no member design. Preliminary, never certified; SAF/IFC exchange is roadmap." },
+        { featureKey: "pdf-reports", feature: "PDF drawing packs & project reports", phase: "Phase 5",
+          status: "partially_working",
           problem: "Exports had to come from actual project data with honest status labels.",
           changes: "Conceptual PDF pack (programme/plan/elevations/section/site/schedules, title blocks) and summary/cost/progress/risk/site/handover reports from records.",
-          testPerformed: "Server cannot observe client downloads; no download evidence is stored.",
-          testResult: "Implemented; download verification happens in the browser, not in this report.",
+          testPerformed: "Phase 8 sandbox generation check: PDF builder produced a valid %PDF-1.4 file with EOF; DXF export contained SECTION/ENTITIES/EOF; IFC4 export contained ISO-10303-21, FILE_SCHEMA IFC4 and END-ISO-10303-21 (register-level, no solid geometry).",
+          testResult: "Generation verified against real output in the sandbox; not validated in a third-party BIM/CAD tool, and browser download itself is not observed by the server.",
           limitations: "Conceptual work is never presented as issued-for-construction." },
-        { featureKey: "payments", feature: "Payments — Paystack / Flutterwave", phase: "Phase 6",
+        { featureKey: "payments", feature: "Payments — Paystack / Flutterwave", phase: "Phase 6/8",
           status: readiness.anyPayableOnline ? "working"
             : readiness.anyConnected ? "partially_working" : "implemented_not_verified",
           problem: "Paid plans must never be presented as payable online before a verified test checkout.",
@@ -12182,28 +17062,122 @@ const RawActions = {
           changes: "Submission queue with source/date; named verifier (never the submitter); verified prices/products write into the ledger/catalogue with provenance.",
           testPerformed: "Live record check: submissions by status.",
           testResult: `${ev(submissions.length, "submissions")}; ${submissions.filter((s) => s.status === "verified").length} verified.`,
-          limitations: "Manual submissions only — no live supplier feed is connected." },
-        { featureKey: "standards-library", feature: "Global Standards Library", phase: "Phase 6",
+          limitations: "Submissions are manual or feed-ingested; no supplier feed is connected until one is registered and a run succeeds." },
+        { featureKey: "supplier-feed-framework", feature: "Live supplier feed ingestion (framework)", phase: "Items 6–8",
+          status: feedRuns.some((r) => r.status === "success" || r.status === "partial") ? "working"
+            : feeds.length ? "partially_working" : "implemented_not_verified",
+          problem: "Supplier prices had no live source — only manual submissions — and a feed must never write straight into the ledger.",
+          changes: "Feed registry (public JSON/CSV URL, no keys stored), fetch with timeout/size limits, row validation with rejection reasons, dedupe (region-aware, so the same price in another state is a different price), accepted rows as submissions with the feed as source, run history and live status in Market Intelligence. Column mapping (migration 0030) lets a list use its own column names, a currency column or one fixed currency.",
+          testPerformed: "Sandbox test run 2026-12-23 (items 6–8 acceptance report): JSON feed with valid + invalid rows, CSV feed, region-aware dedupe, mapping validation, and a LIVE run of the US DOT unit-price benchmarks (median bid prices, CC BY 4.0) fetched from raw.githubusercontent.com — accepted rows became submissions with the feed as source; a named verifier approved one into the ledger with provenance.",
+          testResult: `${ev(feeds.length, "registered feeds")}; ${ev(feedRuns.filter((r) => r.status === "success" || r.status === "partial").length, "successful runs")}. Sandbox: 3 valid JSON rows accepted, 2 invalid rejected with reasons, 2 CSV rows accepted, bad URL and empty feed failed without adding prices; live DOT feed run accepted its rows (see the acceptance report for the count).`,
+          limitations: "One real public list is verified end to end (US DOT benchmarks — a public benchmark, not a supplier's own list). No Nigerian or other supplier has published a public JSON/CSV price list — a supplier feed still needs the founder or a supplier to supply a public URL. Feeds are public-URL only — a list needing an API key stays manual until a secrets decision is approved. Feed rows still need a named verifier before the ledger." },
+        { featureKey: "payment-test-checkout", feature: "Payments — test-mode checkout end to end", phase: "Items 6–8",
+          status: readiness.providers.some((p) => p.testVerified) ? "working" : "implemented_not_verified",
+          problem: "The checkout flow had never been exercised end to end — only the code paths existed.",
+          changes: "Sandbox test override for the provider API base (test-only env vars, never set in production), so verify can run against a local mock provider with format-valid placeholder test keys and no real money.",
+          testPerformed: "Sandbox test run 2026-12-23 (items 6–8 acceptance report): full Paystack test flow (save test key → invoice → start checkout → return → verify → plan active + receipt), wrong-amount verification refused, live-mode gating, Flutterwave verify, disconnect back to NOT CONNECTED, reconnect in test mode, invoice/receipt audit trail.",
+          testResult: readiness.providers.map((p) =>
+            `${p.name}: ${p.connected ? `${p.mode} mode, key saved` : "NOT CONNECTED"}, ${p.verifiedAttempts} verified attempt(s)`).join(" · ")
+            + ". Sandbox: Paystack test checkout verified end to end against the mock provider; wrong amount refused and not activated; disconnect and reconnect verified.",
+          limitations: "Test mode only. No live provider is connected and no real key exists — going live needs the founder's own publishable key from his Paystack/Flutterwave account (see the Payments panel steps). A mock-provider test proves the flow, not the real provider's behaviour — only a real test-key checkout against Paystack/Flutterwave can prove that." },
+        { featureKey: "regional-pricing", feature: "Regional non-NGN pricing (indicative conversions)", phase: "Items 6–8",
+          status: rates.some((r) => isRateFresh(r.fetchedAt)) ? "working" : "implemented_not_verified",
+          problem: "Prices in other currencies risked being invented conversions of the NGN catalogue.",
+          changes: "Exchange-rate ledger with source/date per fetch; live fetch from ExchangeRate-API (free, no key); fresh = 24 h; converted prices shown only from a fresh rate, labelled indicative with source and date; otherwise 'Not yet published'. Billing stays NGN.",
+          testPerformed: "Sandbox test run 2026-12-23 (items 6–8 acceptance report): real live fetch stored with source/date; conversion maths checked against the fetched rate for all 8 display currencies; stale rate hidden; bad payload rejected; no rate → not published.",
+          testResult: `${ev(rates.length, "stored rate observations")}; ${rates.filter((r) => isRateFresh(r.fetchedAt)).length} fresh. Sandbox: live fetch returned 166 currencies dated 2026-12-23; ₦15,000 converted at the fetched rate and labelled indicative.`,
+          limitations: "Converted prices are indicative only — no regional price list is published and no charge is ever made in another currency; publishing a local price per market is a commercial decision for the founder, not something a rate can invent. Frankfurter/ECB does not publish NGN, so it is not a source; the rate source is ExchangeRate-API." },
+        { featureKey: "standards-library", feature: "Global Standards Library", phase: "Phase 6/8",
           status: standards.length ? "working" : "implemented_not_verified",
           problem: "Regulatory context risked being invented per country.",
           changes: "Standards recorded by jurisdiction with source/date/version; project jurisdictions with nothing recorded are marked unknown.",
           testPerformed: "Live record check: standards by status.",
           testResult: `${ev(standards.length, "standards")}; ${standards.filter((s) => s.status === "verified").length} verified.`,
           limitations: "Ships empty by design; ARCHSPHERE never claims compliance from a library entry." },
-        { featureKey: "monitoring", feature: "Monitoring, security & performance views", phase: "Phase 6",
+        { featureKey: "monitoring", feature: "Monitoring, security & performance views", phase: "Phase 8",
           status: events.length ? "working" : "implemented_not_verified",
           problem: "Failures and slow actions were invisible outside the audit log.",
           changes: "Sanitised platform events for failed/slow actions by category, client timing reports, founder health/security/performance panels.",
           testPerformed: "Live record check: monitoring events.",
           testResult: ev(events.length, "monitoring events"),
-          limitations: "Expected refusals are recorded as warnings; hosting-edge metrics (Vercel) are not pulled in." },
-        { featureKey: "commercial-model", feature: "Commercial model & 15% annual discount", phase: "Phase 1–5",
+          limitations: "Expected refusals are recorded as warnings; hosting-edge metrics (Vercel) are not pulled in. No external error alerting (Sentry or equivalent) is connected — that needs founder approval and is a documented next step, not a hidden gap." },
+        { featureKey: "commercial-model", feature: "Commercial model & 15% annual discount", phase: "Phase 6/8",
           status: ANNUAL_DISCOUNT_PCT === 15 ? "working" : "broken",
           problem: "Prices and discount had to stay exactly as the founder set them.",
           changes: "Plan catalogue, seats, commissions, credits and invoice-first billing unchanged through Phase 6.",
           testPerformed: "Catalogue constant check in this run.",
           testResult: `Annual discount is ${ANNUAL_DISCOUNT_PCT}% (must be 15%).`,
-          limitations: "Regional prices are not published yet; billing stays in NGN rather than inventing conversions." },
+          limitations: "Regional prices are not published yet; billing stays in NGN. Converted prices are indicative only, shown from a fresh dated rate or not at all." },
+        { featureKey: "design-system-themes", feature: "Design system, dark/light themes & architectural backgrounds", phase: "Phase 1/2",
+          status: "partially_working",
+          problem: "The directive required a premium graphite/charcoal/bronze identity, both themes, and architectural backgrounds — not a generic dark dashboard.",
+          changes: "DESIGN_SYSTEM.md + BACKGROUND_DESIGN.md, token-driven dark and light themes with a persisted toggle, blueprint/drafting/contour backgrounds and per-division treatments.",
+          testPerformed: "Phase 8 sandbox audit at 390px phone and desktop in both themes (see final acceptance report). The server cannot observe rendering, so this row is not marked Working by assertion.",
+          testResult: "Rendered and inspected in the Phase 8 audit; any overflow/console finding is recorded in that report, not hidden here.",
+          limitations: "Final confirmation is on the founder's phone. Some legacy hardcoded colours remain in older surfaces." },
+        { featureKey: "division-environments", feature: "Seven distinct division environments", phase: "Phase 3",
+          status: "partially_working",
+          problem: "Each division had to feel like its own professional environment inside one shell.",
+          changes: "Division headers (code, stages served), division backgrounds, division-specific empty states, shared project record and navigation.",
+          testPerformed: "Phase 8 audit + 17-step workflow touching every division's records.",
+          testResult: "All seven divisions exercised through the workflow records in the sandbox.",
+          limitations: "Live GIS (open sources), wall-based CAD drafting, shaded rendering, 3D solid clash and the preliminary frame solver are partially working (see their rows); full CAD/BIM authoring, path-traced photoreal rendering, MEP solid clash without placed MEP solids and SAF/IFC exchange remain roadmap." },
+        { featureKey: "collaboration-lifecycle", feature: "Collaboration, seats, external login & Twin lifecycle", phase: "Phase 7",
+          status: grants.length || invitations.length || organisations.length ? "working" : "implemented_not_verified",
+          problem: "External collaborators had no real login and seat limits were advisory.",
+          changes: "Organisations with paid-seat reservation, single-use claim codes for one shared project, capability ceilings per access level, revocation closing access, handover into Twin assets with lifecycle/warranty/inspection records.",
+          testPerformed: "Live record check: organisations, invitations, project-access grants; Phase 7 sandbox negative tests (wrong/reused code refused, viewer read-only, frozen BOQ refused).",
+          testResult: `${ev(organisations.length, "organisations")}; ${ev(invitations.length, "invitations")}; ${ev(grants.length, "project-access grants")}.`,
+          limitations: "Founder seat exemption, the active-plan seat cap and external-collaborator access were verified in the Phase 7 access re-verification (21/21, 23 Dec 2026 — see the access re-verification row). No live sensor feed is claimed for Twin." },
+        { featureKey: "production-readiness", feature: "Production readiness — 17-step workflow & test pass", phase: "Phase 8",
+          status: "partially_working",
+          problem: "The platform had to be demonstrably reliable for its supported use cases, with a clear roadmap — not complete by assertion.",
+          changes: "Full sandbox test pass: security, performance, mobile, integration (Open-Meteo, IFC4, DXF, PDF), data integrity, AI evaluation, 17-step UAT, backup and payment testing, recorded in the final acceptance report.",
+          testPerformed: "17-step workflow end to end in the sandbox (account → organisation → project → site → design → model → engineering review → quantities → BOQ → material prices → cost estimate → quotations → procurement → construction → inspection documents → handover → Twin), plus negative security tests.",
+          testResult: "See the Phase 8 final acceptance report for the step-by-step result; the material-prices step passes by honestly reporting an empty ledger, never by inventing prices.",
+          limitations: "Sandbox verification is a precondition, not confirmation on the founder's phone or the live deployment." },
+        { featureKey: "performance-bundle", feature: "Performance & bundle size", phase: "Phase 8",
+          status: "partially_working",
+          problem: "Dashboard, large projects, AI and weather had to stay responsive; initial JS target was under 1 MB.",
+          changes: "Code-split views in source, SQL-filtered dashboard, cached weather with fetch dates, measured client timings in the founder performance view.",
+          testPerformed: "Phase 8 build measurement + sandbox dashboard/weather/AI-suite timings.",
+          testResult: "The Hatch artefact still ships a single ~3.5 MB JS bundle (~1.0 MB gzipped) plus ~213 KB CSS — the under-1 MB initial JS target is NOT met in this artefact and is not claimed.",
+          limitations: "Cold-start and live-hosting performance are unverified until the approved redeploy and live check." },
+        { featureKey: "backup-recovery", feature: "Backup & recovery", phase: "Phase 8",
+          status: "partially_working",
+          problem: "Founder data had to be exportable, without claiming a recovery that does not exist.",
+          changes: "Founder-only JSON workspace export in Administration.",
+          testPerformed: "Phase 8: non-founder export refused in the sandbox; founder export is founder-gated and could not be exercised without a founder identity there.",
+          testResult: "Export path exists and is founder-only; no restore was performed or claimed.",
+          limitations: "There is NO import/restore path and NO scheduled backup. Automated backup/restore remains roadmap." },
+        { featureKey: "deployment-state", feature: "Deployment state (GitHub / Vercel)", phase: "Phase 8",
+          status: "implemented_not_verified",
+          problem: "The live deployment had to be recorded honestly, not assumed current.",
+          changes: "Deployment records with environment, version, commit, URL, status and rollback note in Administration.",
+          testPerformed: "Record review only — no push, deploy or live check was run in Phase 8 (founder instruction: hold until he says go).",
+          testResult: "The live Vercel deployment is unverified; the live database is likely on migration 0014 while the code is on 0030. Sign-in, Intelligence Chat and Billing are not verified live.",
+          limitations: "Sync to GitHub/Vercel with migrate-live and live verification happens only with the founder's approval." },
+        { featureKey: "access-reverification", feature: "Access re-verification — Phase 7 re-run (21/21)", phase: "Phase 7/8",
+          status: "working",
+          problem: "The Phase 7 access re-run passed 21/21 in the sandbox but was never written into the acceptance records, so Administration still described seat limits and founder exemption as unverified.",
+          changes: "Recorded here in Phase 8 (23 Dec 2026) and seeded by migration so the record exists without waiting for a manual re-run; the permissions and collaboration rows now point to it.",
+          testPerformed: "Phase 7 sandbox re-run (phase7-run.mjs against a fresh migrated database), repeated in Phase 8: non-founder refusals (Administration, production health, invoice save, role-permission change, subscription-payment confirmation, invoice correction), guest dashboard refusal, founder seat exemption (8 internal members, no plan), Team plan invoice NGN 60,000 pending_payment, 5 internal members accepted and the 6th hard-refused at the seat cap, external collaborator invite code consuming no seat, external refused before claiming, claim grants exactly one shared project as viewer, other project refused, viewer write refused on the server, supplier self-verification refused, founder directory verification with named verifier, and invoice correction to version 2 keeping the same number with audit history appended.",
+          testResult: "21/21 checks passed.",
+          limitations: "Sandbox verification with test accounts only; it does not verify the live deployment, which remains untouched until the founder approves a sync." },
+        { featureKey: "redesign-acceptance", feature: "Redesign Phase 8 — full acceptance (desktop, phone, both themes)", phase: "Redesign Phase 8",
+          status: "partially_working",
+          problem: "The redesign had to be accepted as a whole: Home and Projects had shown the same content, the preview theme flipped when opening the app, rail labels truncated, and tablet width had never been captured.",
+          changes: "Home is the Command Centre and Projects is only the project browser; one stored theme rule across landing, sign-in and workspace; the module rail is 80px with full labels; full record in workspace/archsphere-audit/REDESIGN_ACCEPTANCE_2026-12-23.md.",
+          testPerformed: "Phase 8, 23 Dec 2026: audit at 1440px desktop and 390px phone (0px mobile overflow, no console errors), probe sign-up in light theme from landing through Home and Projects, theme toggle to dark with identical layout, rail labels read in full (Intelligence, Engineering, Standards), division and platform buttons swept with no dead controls and no console errors, AI suite re-run, billing catalogue read back, 17-step workflow account to Twin in a fresh sandbox database.",
+          testResult: "AI suite 36/36; 17-step workflow 17/17 (material prices pass by honest empty ledger); prices exact (Explorer free, Student NGN 2,500, Professional NGN 15,000, Team NGN 12,000/seat min 5, Business NGN 25,000/seat min 10, suppliers NGN 0/10,000/30,000, 15% annual, NGN, invoice-first, Paystack/Flutterwave NOT CONNECTED); Home and Projects verified as different screens; no theme flip between preview and app.",
+          limitations: "1024px tablet could not be captured — the audit/probe tooling only renders desktop and phone viewports, so tablet is code-checked (lg breakpoint: rail appears, phone tab bar hides) but not screenshot-verified. Final confirmation is on the founder's phone. Nothing was pushed to GitHub or deployed to Vercel." },
+        { featureKey: "roadmap-not-implemented", feature: "Honestly not implemented (roadmap)", phase: "Roadmap",
+          status: "not_implemented",
+          problem: "Capabilities that do not exist must stay labelled, never softened or faked.",
+          changes: "Roadmap labels kept in-app and in this report.",
+          testPerformed: "Phase 8 documentation review against the directive.",
+          testResult: "Not implemented: live payment provider connection (test-mode checkout verified in sandbox against a mock provider — going live needs the founder's own publishable key); a connected live supplier feed (ingestion framework built, no supplier feed registered); published regional non-NGN prices (indicative conversions from a dated live rate source only); live token streaming for AI (staged delivery is working instead — see its row); document contents in AI context; automated backup/restore; external error alerting; httpOnly-cookie sessions (the runtime has no httpOnly-cookie channel — disclosed in-app). Email verification is partially working (full code flow + mailer built; no provider connected yet — see its row). Live GIS, wall-based CAD drafting, shaded rendering, 3D solid clash and the preliminary frame solver moved to partially working in the items 1–5 round (see their rows); what stays honestly blocked there: authoritative zoning/cadastral/flood layers, full CAD/BIM authoring, path-traced photoreal rendering, MEP solid clash without placed MEP solids, and SAF/IFC exchange.",
+          limitations: "Each item needs its own engine, provider, approval or infrastructure decision before it can be built honestly." },
       ];
       const now = new Date();
       for (const row of rows) {
@@ -12312,16 +17286,29 @@ const RawActions = {
   }),
 
   getAccess: defineAction({
-    description: "Says who is opening ARCHSPHERE — the founder, a signed-in account holder, or a guest — with the permission-matrix role and capabilities the server will enforce for them, so the app opens the right workspace and shows honest controls.",
+    description: "Says who is opening ARCHSPHERE — the founder, a signed-in account holder, or a guest — with their own-workspace role and capabilities, plus every project shared with them and the access level the server enforces there.",
     request: z.object({}),
     response: z.object({
       isOwner: z.boolean(),
       role: z.string(),
       capabilities: z.array(z.string()),
+      sharedProjects: z.array(z.object({
+        id: z.number(), name: z.string(),
+        accessLevel: z.enum(["viewer", "contributor", "approver", "admin"]),
+        matrixRole: z.string(),
+        collaboratorType: z.enum(["internal", "external"]),
+      })),
       sessionDays: z.number(),
+      /** True when the caller holds a limited MFA-setup session: the
+       * password passed but MFA enrolment is still owed, so the client
+       * must route to enrolment instead of the workspace. */
+      mfaSetupRequired: z.boolean(),
       user: z.object({
         id: z.number(), name: z.string(), email: z.string(),
         profession: z.string(), organisation: z.string(), createdAt: z.string(),
+        themePreference: z.enum(["light", "dark", "system"]),
+        tourDone: z.boolean(),
+        prefs: prefsShape,
       }).nullable(),
     }),
     async handler(ctx) {
@@ -12331,14 +17318,30 @@ const RawActions = {
         ? []
         : await Promise.all(Object.keys(CAPABILITY_DEFAULTS).map(async (c) =>
             (await capabilityAllowed(ctx, c)) ? c : "")).then((list) => list.filter(Boolean));
+      const sharedProjects = identity.kind === "user" && !identity.mfaSetupOnly
+        ? await accessibleProjects(ctx).then(({ projects, access }) =>
+            projects.filter((pr) => access.get(pr.id)?.shared).map((pr) => {
+              const a = access.get(pr.id)!;
+              return {
+                id: pr.id, name: pr.name,
+                accessLevel: a.accessLevel as "viewer" | "contributor" | "approver" | "admin",
+                matrixRole: a.matrixRole,
+                collaboratorType: a.collaboratorType as "internal" | "external",
+              };
+            }))
+        : [];
       return {
         isOwner: identity.kind === "owner",
-        role, capabilities, sessionDays: SESSION_DAYS,
+        role, capabilities, sharedProjects, sessionDays: SESSION_DAYS,
+        mfaSetupRequired: identity.kind === "user" && identity.mfaSetupOnly,
         user: identity.kind === "user"
           ? {
               id: identity.user.id, name: identity.user.name, email: identity.user.email,
               profession: identity.user.profession, organisation: identity.user.organisation,
               createdAt: identity.user.createdAt.toISOString(),
+              themePreference: identity.user.themePreference,
+              tourDone: identity.user.tourDone,
+              prefs: prefsOf(identity.user),
             }
           : null,
       };
@@ -12355,7 +17358,9 @@ const RawActions = {
       if (Date.now() - identity.sessionCreatedAt.getTime() < SESSION_ROTATE_AFTER_MS)
         return { rotated: false, token: null };
       const db = ctx.db<typeof schema>();
-      const token = await issueSession(ctx, identity.user.id);
+      // A limited MFA-setup session rotates as a limited session: it
+      // must never become a full session by rotation alone.
+      const token = await issueSession(ctx, identity.user.id, identity.mfaSetupOnly ? "mfa_setup" : "full");
       await db.delete(schema.appSessions)
         .where(eq(schema.appSessions.tokenHash, identity.sessionTokenHash));
       return { rotated: true, token };
@@ -12395,13 +17400,18 @@ const RawActions = {
   }),
 
   getPlatformHealth: defineAction({
-    description: "Founder-only platform health: session counts and lifetime, the referential-integrity (orphan) report, and the session-security posture stated plainly for Administration.",
+    description: "Founder-only platform health: session counts and lifetime, MFA and email-verification coverage, the referential-integrity (orphan) report, and the session-security posture stated plainly for Administration.",
     request: z.object({}),
     response: z.object({
       sessionDays: z.number(),
       activeSessions: z.number(),
       expiredSessions: z.number(),
       accounts: z.number(),
+      /** MFA coverage (migration 0027). */
+      mfaEnabledAccounts: z.number(),
+      mfaRequiredAccounts: z.number(),
+      /** Email verification coverage (migration 0027). */
+      emailVerifiedAccounts: z.number(),
       orphans: z.array(z.object({ table: z.string(), count: z.number() })),
       totalOrphans: z.number(),
       checkedAt: z.string(),
@@ -12414,11 +17424,18 @@ const RawActions = {
         db.select().from(schema.appUsers),
         integrityReport(ctx),
       ]);
+      let mfaRequiredAccounts = 0;
+      for (const user of users) {
+        if ((await mfaRequiredFor(ctx, user)).required) mfaRequiredAccounts++;
+      }
       return {
         sessionDays: SESSION_DAYS,
         activeSessions: sessions.filter((x) => x.expiresAt.getTime() > Date.now()).length,
         expiredSessions: sessions.filter((x) => x.expiresAt.getTime() <= Date.now()).length,
         accounts: users.length,
+        mfaEnabledAccounts: users.filter((u) => u.mfaEnabled).length,
+        mfaRequiredAccounts,
+        emailVerifiedAccounts: users.filter((u) => u.emailVerifiedAt).length,
         orphans: report,
         totalOrphans: report.reduce((sum, x) => sum + x.count, 0),
         checkedAt: new Date().toISOString(),

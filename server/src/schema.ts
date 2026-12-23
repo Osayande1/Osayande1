@@ -297,6 +297,17 @@ export const directoryEntries = sqliteTable("directory_entries", {
   services: text("services").notNull().default(""),
   qualifications: text("qualifications").notNull().default(""),
   portfolioUrl: text("portfolio_url").notNull().default(""),
+  /** Trust control (Phase 6): who submitted the entry, and the named
+   * founder/independent verifier who verified or featured it. The owner
+   * can never set these through saveDirectoryEntry. */
+  submittedByWorkspaceKey: text("submitted_by_workspace_key").notNull().default(""),
+  submittedByName: text("submitted_by_name").notNull().default(""),
+  verifiedBy: text("verified_by").notNull().default(""),
+  verifiedAt: text("verified_at"),
+  verificationReason: text("verification_reason").notNull().default(""),
+  featuredBy: text("featured_by").notNull().default(""),
+  featuredAt: text("featured_at"),
+  featuredReason: text("featured_reason").notNull().default(""),
   createdAt: createdAt(),
 });
 
@@ -424,6 +435,10 @@ export const revisions = sqliteTable("revisions", {
     .default("draft"),
   documentId: integer("document_id"),
   notes: text("notes").notNull().default(""),
+  /** Named checker — required before a revision can be issued. */
+  checkedBy: text("checked_by").notNull().default(""),
+  /** Named authorised professional — required before approval. */
+  approvedBy: text("approved_by").notNull().default(""),
   createdAt: createdAt(),
 });
 
@@ -583,12 +598,16 @@ export const modelElements = sqliteTable("model_elements", {
   createdAt: createdAt(),
 });
 
-/** Saved BIM Explorer views — a named filter + grouping the owner keeps. */
+/** Saved views on the project record — BIM Explorer filters, Build table
+ * views and the Studio saved view (migration 0034). Server-side, so they
+ * follow the account across devices and sign-in; `surface` says which
+ * workbench a view belongs to. Rows written before 0034 are BIM views. */
 export const savedViews = sqliteTable("saved_views", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   projectId: integer("project_id").notNull(),
+  surface: text("surface", { enum: ["bim", "build", "studio"] }).notNull().default("bim"),
   name: text("name").notNull(),
-  /** JSON: { query, discipline, level, groupBy } */
+  /** JSON config, shape per surface (BIM filter / Build tab / Studio display). */
   config: text("config").notNull().default("{}"),
   createdAt: createdAt(),
 });
@@ -754,8 +773,10 @@ export const fieldRecords = sqliteTable("field_records", {
 /* Every row is owner-recorded or derived; nothing is seeded.         */
 /* ------------------------------------------------------------------ */
 
-/** Project invitations. Sign-in for invitees is still roadmap, so an
- * invitation is a tracked, emailable record — never a claimed account. */
+/** Project invitations. Phase 7: a sent/accepted invitation with an email
+ * also creates a project_access grant — when that person signs up or signs
+ * in with the invited email, the grant links to their account and opens
+ * that one project only. Draft/declined/revoked invitations grant nothing. */
 export const invitations = sqliteTable("invitations", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   projectId: integer("project_id").notNull(),
@@ -770,8 +791,47 @@ export const invitations = sqliteTable("invitations", {
   /** Internal = paid company seat; external = free/limited project-only access. */
   collaboratorType: text("collaborator_type", { enum: ["internal", "external"] }).notNull().default("external"),
   permissions: text("permissions").notNull().default(""),
+  /** Enforced access level for the linked account (Phase 7). Existing
+   * invitations default to viewer — nobody gains write access retroactively. */
+  accessLevel: text("access_level", { enum: ["viewer", "contributor", "approver", "admin"] })
+    .notNull().default("viewer"),
   sentDate: text("sent_date"),
   createdAt: createdAt(),
+});
+
+/**
+ * Phase 7 — real project access grants. One row per invited person per
+ * project (from a project invitation or an external organisation member).
+ * Pending until an account with the invited email signs up / signs in,
+ * then active and linked by user_id. Access is to this project only —
+ * never the owner's other projects or workspace. Revoking the invitation
+ * or removing the member revokes the grant.
+ */
+export const projectAccess = sqliteTable("project_access", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  invitationId: integer("invitation_id"),
+  orgMemberId: integer("org_member_id"),
+  email: text("email").notNull().default(""),
+  userId: integer("user_id"),
+  name: text("name").notNull().default(""),
+  collaboratorType: text("collaborator_type", { enum: ["internal", "external"] }).notNull().default("external"),
+  accessLevel: text("access_level", { enum: ["viewer", "contributor", "approver", "admin"] })
+    .notNull().default("viewer"),
+  /** Permission-matrix role the server enforces for this grant. */
+  matrixRole: text("matrix_role").notNull().default("Viewer"),
+  professionalRole: text("professional_role").notNull().default(""),
+  permissions: text("permissions").notNull().default(""),
+  status: text("status", { enum: ["pending", "active", "revoked"] }).notNull().default("pending"),
+  /** Single-use claim code (hash only): access activates only when the
+   * account with the invited email enters the code sent to that email —
+   * an unverified email claim alone never opens a project. */
+  tokenHash: text("token_hash").notNull().default(""),
+  tokenExpiresAt: text("token_expires_at"),
+  invitedBy: text("invited_by").notNull().default(""),
+  acceptedAt: text("accepted_at"),
+  createdAt: createdAt(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
 export const messageThreads = sqliteTable("message_threads", {
@@ -949,6 +1009,13 @@ export const invoices = sqliteTable("invoices", {
   taxPct: real("tax_pct").notNull().default(0),
   paymentMethod: text("payment_method").notNull().default(""),
   receiptNumber: text("receipt_number").notNull().default(""),
+  /** Controlled-document identity (Phase 6): stable document number,
+   * version, review status and an append-only audit history (JSON).
+   * The downloadable PDF is a rendering of this record, not the record. */
+  docNumber: text("doc_number").notNull().default(""),
+  version: integer("version").notNull().default(1),
+  reviewStatus: text("review_status").notNull().default("issued"),
+  auditHistory: text("audit_history").notNull().default("[]"),
   number: text("number").notNull(),
   organisation: text("organisation").notNull(),
   amount: real("amount").notNull(),
@@ -985,12 +1052,56 @@ export const appUsers = sqliteTable("app_users", {
   email: text("email").notNull().unique(),
   passwordHash: text("password_hash").notNull(),
   passwordSalt: text("password_salt").notNull(),
+  /** How the account was first created (migration 0036). Existing rows
+   * stay "password"; Google/Apple accounts keep an unusable random
+   * password hash until the holder sets a password through recovery. */
+  authProvider: text("auth_provider", { enum: ["password", "google", "apple"] })
+    .notNull()
+    .default("password"),
+  /** Stable provider subject (`sub`) — never the email — for Google. */
+  googleSubject: text("google_subject"),
+  googleLinkedAt: integer("google_linked_at", { mode: "timestamp_ms" }),
+  /** Stable provider subject (`sub`) — never the email — for Apple. */
+  appleSubject: text("apple_subject"),
+  appleLinkedAt: integer("apple_linked_at", { mode: "timestamp_ms" }),
   profession: text("profession").notNull().default(""),
   organisation: text("organisation").notNull().default(""),
   country: text("country").notNull().default(""),
   billingCurrency: text("billing_currency").notNull().default("NGN"),
   /** Current individual plan key; the founder is never plan-limited. */
   planKey: text("plan_key").notNull().default("explorer"),
+  /** Appearance choice (migration 0032): light is the default for every
+   * account; dark/system only when the user explicitly picks them in
+   * Settings. Saved on the account so it follows sign-in, and mirrored
+   * on the device for the signed-out front door. */
+  themePreference: text("theme_preference", { enum: ["light", "dark", "system"] })
+    .notNull()
+    .default("light"),
+  /** Settings (migration 0033): language/region formatting, measurement
+   * units and which derived notifications reach this account. Region
+   * country reuses `country` above; preferred currency reuses
+   * `billingCurrency`. Every toggle is enforced in getDashboard. */
+  language: text("language").notNull().default("en-GB"),
+  units: text("units", { enum: ["metric", "imperial"] }).notNull().default("metric"),
+  notifUpdates: integer("notif_updates", { mode: "boolean" }).notNull().default(true),
+  notifApprovals: integer("notif_approvals", { mode: "boolean" }).notNull().default(true),
+  notifDecisions: integer("notif_decisions", { mode: "boolean" }).notNull().default(true),
+  notifMentions: integer("notif_mentions", { mode: "boolean" }).notNull().default(true),
+  notifBilling: integer("notif_billing", { mode: "boolean" }).notNull().default(true),
+  /** When the account's email was verified with a one-time code (migration
+   * 0027). Null means not verified yet — verification is recorded and
+   * shown, and no workspace feature is blocked by it today; see
+   * getEmailDeliveryStatus for why no verification email is sent. */
+  emailVerifiedAt: integer("email_verified_at", { mode: "timestamp_ms" }),
+  /** TOTP authenticator-app MFA is switched on for this account. */
+  mfaEnabled: integer("mfa_enabled", { mode: "boolean" }).notNull().default(false),
+  /** The founder marked this account as one that must use MFA (migration
+   * 0027). Accounts holding an active admin grant are also required —
+   * see mfaRequiredFor in actions.ts. */
+  mfaRequired: integer("mfa_required", { mode: "boolean" }).notNull().default(false),
+  /** First-minute guided tour finished or skipped (migration 0034), saved
+   * on the account so it is shown once, not on every device. */
+  tourDone: integer("tour_done", { mode: "boolean" }).notNull().default(false),
   createdAt: createdAt(),
 });
 
@@ -1002,16 +1113,50 @@ export const appSessions = sqliteTable("app_sessions", {
   expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
   /** Last authenticated use; drives rotation and the expired-session purge. */
   lastSeenAt: integer("last_seen_at", { mode: "timestamp_ms" }),
+  /**
+   * "full" opens the workspace; "mfa_setup" (migration 0027) is the
+   * limited session issued when a sign-in passes the password but the
+   * account must still enrol in MFA — it can only enrol/confirm MFA
+   * and sign out, and every workspace action refuses it until the
+   * enrolment completes and the session is upgraded to "full".
+   */
+  scope: text("scope", { enum: ["full", "mfa_setup"] }).notNull().default("full"),
   createdAt: createdAt(),
 });
 
 /**
- * Password recovery (Phase 1, 23 Dec 2026). There is no email-sending
- * service connected, so recovery is honest about that: a user requests a
- * reset, the founder issues a one-time code from Administration and passes
- * it to the user directly, and the user sets a new password with it.
- * Only the SHA-256 hash of the code is stored; codes expire in 2 hours,
- * work once, and issuing a new one revokes earlier unused codes.
+ * One in-flight Google/Apple authorization (migration 0036). Only
+ * hashes of the state, nonce and PKCE verifier are stored; the plain
+ * verifier stays in the browser that started the flow. Rows expire in
+ * 10 minutes and are consumed once, before the code exchange.
+ */
+export const oauthStates = sqliteTable("oauth_states", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  provider: text("provider", { enum: ["google", "apple"] }).notNull(),
+  intent: text("intent", { enum: ["signin", "link"] }).notNull().default("signin"),
+  /** Set only for a signed-in account linking a provider. */
+  userId: integer("user_id"),
+  stateHash: text("state_hash").notNull().unique(),
+  nonceHash: text("nonce_hash").notNull(),
+  codeVerifierHash: text("code_verifier_hash").notNull().default(""),
+  mode: text("mode", { enum: ["signup", "signin"] }).notNull().default("signin"),
+  profession: text("profession").notNull().default(""),
+  organisation: text("organisation").notNull().default(""),
+  themePreference: text("theme_preference", { enum: ["light", "dark", "system"] })
+    .notNull()
+    .default("light"),
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+  usedAt: integer("used_at", { mode: "timestamp_ms" }),
+  createdAt: createdAt(),
+});
+
+/**
+ * Password recovery. When a mail provider is configured, requesting a
+ * reset issues a one-time code and emails it through the same mailer as
+ * verification codes; until then (or if sending fails) the founder can
+ * issue a code from Administration and pass it directly. Only the
+ * SHA-256 hash of the code is stored; codes expire in 2 hours, work
+ * once, and issuing a new one revokes earlier unused codes.
  */
 export const passwordResets = sqliteTable("password_resets", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -1022,6 +1167,90 @@ export const passwordResets = sqliteTable("password_resets", {
     .default("requested"),
   tokenHash: text("token_hash").notNull().default(""),
   requestedBy: text("requested_by").notNull().default("self"),
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }),
+  usedAt: integer("used_at", { mode: "timestamp_ms" }),
+  createdAt: createdAt(),
+});
+
+/* ------------------------------------------------------------------ */
+/* MFA + email verification (migration 0027, 23 Dec 2026).            */
+/* TOTP secrets are stored as base32 text: this runtime has no        */
+/* secrets store or encryption key, so at-rest encryption of the      */
+/* secret is not possible here — the database file is the boundary,   */
+/* as it already is for password and session hashes. Codes (backup,   */
+/* challenge, recovery, email) are stored only as SHA-256 hashes,     */
+/* expire, and work once.                                             */
+/* ------------------------------------------------------------------ */
+
+/** One row per account: the authenticator secret, unconfirmed until the
+ * first TOTP code verifies. Re-enrolment replaces the row. */
+export const mfaSecrets = sqliteTable("mfa_secrets", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull(),
+  secret: text("secret").notNull(),
+  createdAt: createdAt(),
+  confirmedAt: integer("confirmed_at", { mode: "timestamp_ms" }),
+});
+
+/** Single-use backup codes: only the SHA-256 hash is stored. */
+export const mfaBackupCodes = sqliteTable("mfa_backup_codes", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull(),
+  codeHash: text("code_hash").notNull(),
+  usedAt: integer("used_at", { mode: "timestamp_ms" }),
+  createdAt: createdAt(),
+});
+
+/**
+ * Second-factor step of a sign-in: issued after the password checks
+ * out, exchanged for a session by one TOTP or backup code. 10-minute
+ * expiry, 5 wrong codes kills the challenge.
+ */
+export const mfaChallenges = sqliteTable("mfa_challenges", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull(),
+  challengeHash: text("challenge_hash").notNull(),
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+  attempts: integer("attempts").notNull().default(0),
+  usedAt: integer("used_at", { mode: "timestamp_ms" }),
+  createdAt: createdAt(),
+});
+
+/**
+ * MFA recovery (lost authenticator AND lost backup codes): mirrors
+ * password recovery — the user requests, the founder issues a
+ * one-time code and passes it directly, and using it switches MFA
+ * off for that account and signs out every session.
+ */
+export const mfaRecoveryRequests = sqliteTable("mfa_recovery_requests", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull(),
+  email: text("email").notNull(),
+  status: text("status", { enum: ["requested", "issued", "used", "revoked"] })
+    .notNull()
+    .default("requested"),
+  tokenHash: text("token_hash").notNull().default(""),
+  requestedBy: text("requested_by").notNull().default("self"),
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }),
+  usedAt: integer("used_at", { mode: "timestamp_ms" }),
+  createdAt: createdAt(),
+});
+
+/**
+ * Email verification codes. Sign-up, an email change and a self-service
+ * request issue and email a code when a mail provider is configured;
+ * until then (or if sending fails) the founder issues one from
+ * Administration and passes it directly. Nothing here claims an email
+ * was sent unless the provider accepted it.
+ */
+export const emailVerifications = sqliteTable("email_verifications", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull(),
+  email: text("email").notNull(),
+  status: text("status", { enum: ["requested", "issued", "verified", "revoked"] })
+    .notNull()
+    .default("requested"),
+  codeHash: text("code_hash").notNull().default(""),
   expiresAt: integer("expires_at", { mode: "timestamp_ms" }),
   usedAt: integer("used_at", { mode: "timestamp_ms" }),
   createdAt: createdAt(),
@@ -1092,6 +1321,12 @@ export const decisions = sqliteTable("decisions", {
     .notNull().default("proposed"),
   decidedBy: text("decided_by").notNull().default(""),
   decidedAt: integer("decided_at", { mode: "timestamp_ms" }),
+  /** Phase 4 (new directive): who owns carrying the decision out, the
+   * controlled documents it rests on (numbers/titles as recorded), and
+   * what follows from it. Blank = not recorded, never assumed. */
+  responsiblePerson: text("responsible_person").notNull().default(""),
+  relatedDocuments: text("related_documents").notNull().default(""),
+  consequences: text("consequences").notNull().default(""),
   createdAt: createdAt(),
 });
 
@@ -1102,11 +1337,15 @@ export const risks = sqliteTable("risks", {
   division: text("division").notNull().default("intelligence"),
   title: text("title").notNull(),
   category: text("category", {
-    enum: ["technical", "financial", "schedule", "compliance", "operational"],
+    enum: ["budget", "schedule", "design", "procurement", "material", "site",
+      "quality", "compliance", "technical", "financial", "operational"],
   }).notNull().default("technical"),
   likelihood: integer("likelihood").notNull().default(3),
   impact: integer("impact").notNull().default(3),
   owner: text("owner").notNull().default(""),
+  /** Why this risk exists and what drives the score — shown with the
+   * score so a number never stands without its factors. */
+  explanation: text("explanation").notNull().default(""),
   mitigation: text("mitigation").notNull().default(""),
   status: text("status", { enum: ["open", "monitoring", "mitigated", "closed"] })
     .notNull().default("open"),
@@ -1284,6 +1523,11 @@ export const materialPrices = sqliteTable("material_prices", {
   verificationStatus: text("verification_status", { enum: ["verified", "pending", "unverified", "stale"] })
     .notNull().default("unverified"),
   priceDate: text("price_date").notNull(),
+  /** Where the supplier is, distinct from where delivery goes; and when
+   * the price was last confirmed still current (staleness runs from
+   * this date when recorded, else from the effective price date). */
+  supplierLocation: text("supplier_location").notNull().default(""),
+  lastConfirmedDate: text("last_confirmed_date"),
   recordedBy: text("recorded_by").notNull().default(""),
   createdAt: createdAt(),
 });
@@ -1472,6 +1716,10 @@ export const boqChangeProposals = sqliteTable("boq_change_proposals", {
   oldRate: real("old_rate"),
   newRate: real("new_rate"),
   source: text("source").notNull().default(""),
+  /** For a proposed new variation line (no existing BOQ line): the
+   * section and unit the approved line will be created with. */
+  section: text("section").notNull().default(""),
+  unit: text("unit").notNull().default(""),
   status: text("status", { enum: ["pending", "approved", "rejected"] })
     .notNull().default("pending"),
   proposedBy: text("proposed_by").notNull().default(""),
@@ -1656,8 +1904,92 @@ export const supplierSubmissions = sqliteTable("supplier_submissions", {
   decidedAt: integer("decided_at", { mode: "timestamp_ms" }),
   materialPriceId: integer("material_price_id"),
   productId: integer("product_id"),
+  supplierLocation: text("supplier_location").notNull().default(""),
+  deliveryCharge: real("delivery_charge"),
+  /** Account that submitted it, so the same account cannot verify its
+   * own submission under an invented verifier name. */
+  submittedByAccount: text("submitted_by_account").notNull().default(""),
   createdAt: createdAt(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }),
+});
+
+/* ------------------------------------------------------------------ */
+/* Migration 0028 — live supplier feeds (item 6) and the exchange-    */
+/* rate ledger (item 8). A feed is a registered public price source:  */
+/* name, supplier, endpoint URL and format. Nothing is seeded and no  */
+/* feed is connected until the founder registers one and a run        */
+/* succeeds. A run fetches the endpoint, validates every row, and     */
+/* writes accepted rows as supplier submissions (source = the feed) — */
+/* never straight into the price ledger, which still needs a named    */
+/* verifier. Exchange rates are stored per fetch with source and      */
+/* date; history is preserved and only a fresh rate may be shown.     */
+/* ------------------------------------------------------------------ */
+
+/** A registered supplier price feed (public URL only — no API keys stored). */
+export const supplierFeeds = sqliteTable("supplier_feeds", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  workspaceKey: text("workspace_key").notNull(),
+  name: text("name").notNull(),
+  supplierName: text("supplier_name").notNull().default(""),
+  endpointUrl: text("endpoint_url").notNull(),
+  format: text("format", { enum: ["json", "csv"] }).notNull().default("json"),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  status: text("status", { enum: ["not_connected", "active", "error", "disabled"] })
+    .notNull().default("not_connected"),
+  lastRunAt: integer("last_run_at", { mode: "timestamp_ms" }),
+  lastError: text("last_error").notNull().default(""),
+  createdBy: text("created_by").notNull().default(""),
+  createdAt: createdAt(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }),
+  /**
+   * Column mapping (migration 0030): real public price lists rarely use
+   * ARCHSPHERE's column names. A feed may name the columns that hold the
+   * material, price, unit and price date, and either a currency column or
+   * one fixed 3-letter currency (same for country). Defaults are the
+   * documented format, so existing feeds are unaffected. The mapping only
+   * says where to look — row validation is never relaxed.
+   */
+  materialColumn: text("material_column").notNull().default("material"),
+  priceColumn: text("price_column").notNull().default("price"),
+  currencyColumn: text("currency_column").notNull().default(""),
+  currencyFixed: text("currency_fixed").notNull().default(""),
+  dateColumn: text("date_column").notNull().default("priceDate"),
+  unitColumn: text("unit_column").notNull().default("unit"),
+  countryFixed: text("country_fixed").notNull().default(""),
+  countryCodeFixed: text("country_code_fixed").notNull().default(""),
+});
+
+/** One ingestion run of one feed: what was fetched, accepted, rejected, why. */
+export const supplierFeedRuns = sqliteTable("supplier_feed_runs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  feedId: integer("feed_id").notNull(),
+  workspaceKey: text("workspace_key").notNull(),
+  startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  finishedAt: integer("finished_at", { mode: "timestamp_ms" }),
+  status: text("status", { enum: ["running", "success", "partial", "failed"] })
+    .notNull().default("running"),
+  rowsFetched: integer("rows_fetched").notNull().default(0),
+  rowsAccepted: integer("rows_accepted").notNull().default(0),
+  rowsRejected: integer("rows_rejected").notNull().default(0),
+  error: text("error").notNull().default(""),
+  /** JSON array of {row, reason} for rejected rows — evidence, not a dump. */
+  detail: text("detail").notNull().default("[]"),
+});
+
+/**
+ * One exchange-rate observation: how many units of `currency` one unit of
+ * the base currency buys (base NGN). Source and source date are part of the
+ * record; a rate is only ever shown with both. History is preserved — a
+ * refresh writes new rows, never overwrites.
+ */
+export const exchangeRates = sqliteTable("exchange_rates", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  baseCurrency: text("base_currency").notNull().default("NGN"),
+  currency: text("currency").notNull(),
+  rate: real("rate").notNull(),
+  source: text("source").notNull(),
+  sourceDate: text("source_date").notNull(),
+  fetchedAt: integer("fetched_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
 /**
@@ -1716,4 +2048,214 @@ export const deploymentRecords = sqliteTable("deployment_records", {
   deployedAt: text("deployed_at").notNull().default(""),
   createdAt: createdAt(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }),
+});
+
+/* ------------------------------------------------------------------ */
+/* Items 1–5 of the honestly-not-done list (23 Dec 2026, migration     */
+/* 0026). Real GIS snapshots, wall elements for CAD authoring, stored   */
+/* 3D solid-clash runs and preliminary structural-analysis runs.       */
+/* Nothing here is seeded: every row comes from a user action or a     */
+/* named live source, and every stored run keeps its method, inputs    */
+/* and source beside its results.                                      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Wall elements for real 2D CAD drafting: a line segment in plan metres
+ * with thickness, height, material and structural role. Walls are the
+ * drafting primitive — rooms stay the space record, walls are the built
+ * fabric, and both feed the 3D model, IFC export, takeoff and clash.
+ */
+export const walls = sqliteTable("walls", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  level: integer("level").notNull().default(0),
+  name: text("name").notNull().default("Wall"),
+  /** Plan endpoints in metres, origin at the plot front-left corner. */
+  x1M: real("x1_m").notNull(),
+  y1M: real("y1_m").notNull(),
+  x2M: real("x2_m").notNull(),
+  y2M: real("y2_m").notNull(),
+  thicknessMm: real("thickness_mm").notNull().default(225),
+  heightM: real("height_m").notNull().default(3.1),
+  material: text("material").notNull().default(""),
+  role: text("role", { enum: ["load_bearing", "non_load_bearing", "partition", "retaining"] })
+    .notNull().default("non_load_bearing"),
+  /** Drafting layer: walls, structure, openings, services, annotations. */
+  layer: text("layer").notNull().default("walls"),
+  status: text("status", { enum: ["modelled", "coordinated", "issued", "built"] })
+    .notNull().default("modelled"),
+  notes: text("notes").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/**
+ * Live GIS snapshot for one project, fetched from named open sources and
+ * cached with its fetch date. The snapshot is the evidence — the panel
+ * shows the source and the date, and a failed fetch is stored as a
+ * failure, never papered over with older data.
+ */
+export const gisSnapshots = sqliteTable("gis_snapshots", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  latitude: real("latitude").notNull(),
+  longitude: real("longitude").notNull(),
+  /** JSON: Nominatim reverse-geocode result (display name, address parts). */
+  placeJson: text("place_json").notNull().default("{}"),
+  /** JSON: Overpass nearby features, grouped by kind, within the search radius. */
+  nearbyJson: text("nearby_json").notNull().default("[]"),
+  /** JSON: authoritative layers that are NOT available, with the exact source that would be needed. */
+  unavailableJson: text("unavailable_json").notNull().default("[]"),
+  /** JSON: terrain, boundaries, weather now and sun times from a real refresh (0029). */
+  extraJson: text("extra_json").notNull().default("{}"),
+  status: text("status", { enum: ["ok", "partial", "failed"] }).notNull().default("ok"),
+  error: text("error").notNull().default(""),
+  fetchedAt: integer("fetched_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  createdAt: createdAt(),
+});
+
+/**
+ * Registered external GIS layers (0029): a public GeoJSON URL from a
+ * real provider — e.g. a planning authority's open-data feed — that was
+ * fetched and validated before the record was stored. The URL is the
+ * integration point; no key or secret is stored.
+ */
+export const gisExternalLayers = sqliteTable("gis_external_layers", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  workspaceKey: text("workspace_key").notNull().default(""),
+  layer: text("layer").notNull(),
+  sourceName: text("source_name").notNull().default(""),
+  sourceUrl: text("source_url").notNull(),
+  status: text("status", { enum: ["ok", "failed"] }).notNull().default("ok"),
+  featureCount: integer("feature_count").notNull().default(0),
+  bboxJson: text("bbox_json").notNull().default("null"),
+  propertyKeysJson: text("property_keys_json").notNull().default("[]"),
+  error: text("error").notNull().default(""),
+  lastCheckedAt: integer("last_checked_at", { mode: "timestamp_ms" }),
+  createdAt: createdAt(),
+});
+
+/** One stored 3D solid-clash run: findings are JSON, so the run can be re-read without re-running. */
+export const clashRuns = sqliteTable("clash_runs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  /** JSON: ClashFinding[] — pair, overlap volume, severity, viewpoint, sourceKey. */
+  findingsJson: text("findings_json").notNull().default("[]"),
+  solidsChecked: integer("solids_checked").notNull().default(0),
+  clashesFound: integer("clashes_found").notNull().default(0),
+  openingsFound: integer("openings_found").notNull().default(0),
+  /** What was checked and what was not (e.g. no MEP solids placed). */
+  coverageNote: text("coverage_note").notNull().default(""),
+  runAt: integer("run_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  createdAt: createdAt(),
+});
+
+/**
+ * One preliminary structural-analysis run. The solver is linear-elastic
+ * (direct stiffness method); every run stores its method, inputs and
+ * results together, and every result is labelled preliminary — never
+ * certified engineering.
+ */
+export const structuralRuns = sqliteTable("structural_runs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  calcSheetId: integer("calc_sheet_id"),
+  title: text("title").notNull(),
+  template: text("template").notNull().default("custom"),
+  method: text("method").notNull().default(""),
+  /** JSON: nodes, members, supports, loads (with units). */
+  inputsJson: text("inputs_json").notNull().default("{}"),
+  /** JSON: reactions, member end forces, max moment/shear/deflection. */
+  resultsJson: text("results_json").notNull().default("{}"),
+  status: text("status", { enum: ["preliminary", "checked"] }).notNull().default("preliminary"),
+  checkedBy: text("checked_by").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/**
+ * Partner Hub (Connect) — companies that partner with ARCHSPHERE and
+ * with each other. A partner exists only after it applies from its own
+ * signed-in account and the founder approves it: status starts
+ * "pending", and only "approved" partners are listed anywhere, carry
+ * the Verified Partner badge, post collaborations or invite/be invited
+ * through the hub. Nobody is seeded or listed by association — the
+ * reference companies the platform is measured against must apply and
+ * be approved like anyone else. Partnership grants no access to any
+ * user's private projects and moves no money: project access still
+ * comes only from a project owner's invitation (project_access claim
+ * codes), and payments still go through Billing, invoice-first until
+ * a payment provider is connected.
+ */
+export const partners = sqliteTable("partners", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  /** The applicant account's workspace: "user:<id>". The founder
+   * approves partnerships and never applies for one. */
+  workspaceKey: text("workspace_key").notNull(),
+  userId: integer("user_id").notNull(),
+  companyName: text("company_name").notNull(),
+  partnerType: text("partner_type", {
+    enum: ["technology", "practice", "supplier", "academic"],
+  }).notNull().default("practice"),
+  contactName: text("contact_name").notNull().default(""),
+  contactEmail: text("contact_email").notNull().default(""),
+  country: text("country").notNull().default(""),
+  countryCode: text("country_code").notNull().default(""),
+  city: text("city").notNull().default(""),
+  website: text("website").notNull().default(""),
+  /** What the partner brings: software, services, materials, teaching. */
+  offer: text("offer").notNull().default(""),
+  /** What the partner is looking for from other partners. */
+  lookingFor: text("looking_for").notNull().default(""),
+  /** Project-type groups worked on, comma-separated (see projectTypes). */
+  projectTypes: text("project_types").notNull().default(""),
+  /** Explicit opt-in: list this partner's own catalogue prices in Market. */
+  listCatalogueInMarket: integer("list_catalogue_in_market", { mode: "boolean" })
+    .notNull().default(false),
+  status: text("status", {
+    enum: ["pending", "approved", "declined", "suspended", "withdrawn"],
+  }).notNull().default("pending"),
+  /** Founder decision record: who decided, when, and why. */
+  decidedBy: text("decided_by").notNull().default(""),
+  decidedAt: text("decided_at"),
+  decisionReason: text("decision_reason").notNull().default(""),
+  createdAt: createdAt(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+});
+
+/**
+ * A collaboration posted by an approved partner for other partners:
+ * "we need a structural firm in Kenya for a bridge", "we supply steel
+ * in Lagos". Other approved partners answer; accepting an answer opens
+ * no project by itself — joint work still starts with a project
+ * owner's invitation into one shared project.
+ */
+export const partnerCollaborations = sqliteTable("partner_collaborations", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  partnerId: integer("partner_id").notNull(),
+  title: text("title").notNull(),
+  body: text("body").notNull().default(""),
+  country: text("country").notNull().default(""),
+  countryCode: text("country_code").notNull().default(""),
+  city: text("city").notNull().default(""),
+  /** Project type from the global list, or "" for any. */
+  projectType: text("project_type").notNull().default(""),
+  /** Partner type sought, or "any". */
+  seekingType: text("seeking_type", {
+    enum: ["any", "technology", "practice", "supplier", "academic"],
+  }).notNull().default("any"),
+  status: text("status", { enum: ["open", "closed"] }).notNull().default("open"),
+  createdAt: createdAt(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+});
+
+/** One approved partner's answer to another partner's collaboration. */
+export const partnerCollaborationResponses = sqliteTable("partner_collaboration_responses", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  collaborationId: integer("collaboration_id").notNull(),
+  partnerId: integer("partner_id").notNull(),
+  message: text("message").notNull().default(""),
+  status: text("status", { enum: ["interested", "accepted", "declined", "withdrawn"] })
+    .notNull().default("interested"),
+  createdAt: createdAt(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });

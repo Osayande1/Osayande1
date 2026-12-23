@@ -1,11 +1,13 @@
 import { useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { ORIENTATIONS, UTILITIES, money } from "../data";
 import { feasibility, footprintOf, orientationNote, siteMetrics, type Detail } from "../analysis";
 import { Empty, ErrorLine, FIELDS, Field, Panel, ProgressBar, Stats, errMsg, ghostBtn, inputCls, labelCls, numOrNull, primaryBtn } from "../ui";
 import { SiteSelection } from "../SiteSelection";
-import { useProjectWeather } from "../Weather";
+import { buildingVerdict, useProjectWeather } from "../Weather";
+import { InspectorPanel, InspectorRows, Legend, RailPanel, RailSection, SummaryStrip, TreeButton, Workbench, jumpTo } from "../DivisionChrome";
+import { GisMap } from "../GisMap";
 import { PdfBuilder } from "../pdf";
 import { slugName } from "../tools";
 
@@ -25,10 +27,43 @@ export function SiteDivision({ data, invalidate, goTab }: {
   const footprint = footprintOf(data.rooms);
   const note = site ? orientationNote(site.orientation, p.latitude ?? site.latitude) : null;
   const weather = useProjectWeather(p.id);
+  const [selectedFeature, setSelectedFeature] = useState<SiteLayer>("boundary");
+  const [compare, setCompare] = useState(false);
+  const verdict = weather.data ? buildingVerdict(weather.data) : null;
+  const missingSite = site ? [
+    !site.plotLength || !site.plotWidth ? "dimensions" : null,
+    !site.sourceName ? "data source" : null,
+    !site.sourceDate ? "source date" : null,
+    site.floodRisk === "unknown" ? "flood assessment" : null,
+    !site.zoning ? "zoning / consent context" : null,
+    !site.soil ? "soil" : null,
+    p.latitude == null && site.latitude == null ? "coordinates" : null,
+  ].filter(Boolean) as string[] : [];
   const coverageUsed = metrics.plotArea && footprint ? (footprint / metrics.plotArea) * 100 : null;
 
+  const featureDetail: Record<SiteLayer, [string, string][]> | null = site ? {
+    boundary: [["Dimensions", site.plotWidth && site.plotLength ? `${site.plotWidth} × ${site.plotLength} m` : "Not recorded"],
+      ["Area", metrics.plotArea ? `${Math.round(metrics.plotArea).toLocaleString()} m²` : "—"],
+      ["Perimeter", metrics.perimeter ? `${metrics.perimeter.toFixed(0)} m` : "—"]],
+    envelope: [["Envelope", metrics.envelope ? `${metrics.envelope.width.toFixed(1)} × ${metrics.envelope.length.toFixed(1)} m` : "Needs dimensions & setbacks"],
+      ["Setbacks F/S/R", `${site.setbackFront ?? "—"} / ${site.setbackSide ?? "—"} / ${site.setbackRear ?? "—"} m`],
+      ["Coverage cap", site.maxCoveragePct ? `${site.maxCoveragePct}%` : "Not recorded"]],
+    model: [["Footprint", footprint ? `${footprint.toFixed(0)} m²` : "No model yet"],
+      ["Coverage used", coverageUsed != null ? `${coverageUsed.toFixed(0)}%` : "—"],
+      ["Spaces", String(data.rooms.length)]],
+    access: [["Access", site.accessRoad || "Not recorded"], ["Utilities", site.utilities || "Not recorded"],
+      ["Nearby", site.nearbyInfrastructure || "Not recorded"]],
+    sun: [["Frontage faces", site.orientation || "Not recorded"], ["Prevailing wind", site.prevailingWind || "Not recorded"],
+      ["Climate", site.climate || "Not recorded"]],
+    flood: [["Flood risk", site.floodRisk === "unknown" ? "Not assessed" : site.floodRisk],
+      ["Drainage", site.drainageNotes || "Not recorded"], ["Terrain", site.terrain || "Not recorded"],
+      ["Soil", site.soil || "Not recorded"]],
+    labels: [["Zoning", site.zoning || "Not recorded"], ["Planning notes", site.planningNotes || "Not recorded"],
+      ["Constraints", site.constraints ? "Recorded — see below" : "None recorded"]],
+  } : null;
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       {site && !editing && (
         <>
           <Stats items={[
@@ -42,21 +77,71 @@ export function SiteDivision({ data, invalidate, goTab }: {
               p.floors ? `${p.floors} floors planned${site.maxFloors ? ` · max ${site.maxFloors}` : ""}` : site.maxFloors ? `Up to ${site.maxFloors} floors` : undefined],
           ]} />
 
-          <div className="grid gap-6 lg:grid-cols-2">
-            <Panel id="site-map" title="Map canvas" sub="Drawn to scale from your dimensions, constraints and the Studio footprint/alignment — switch layers to read access, utilities, sun, wind and flood risk. Real weather/climate loads above from coordinates; this canvas is still not live GIS, so contours, neighbours and cadastral boundaries are not drawn from imagination."
+          <Workbench label="Site analysis workbench"
+            left={
+              <RailPanel title="Layers" sub="Toggle a layer on the canvas; select it to inspect its source.">
+                <RailSection label="Analysis layers">
+                  {SITE_LAYERS.map(([id, label]) => (
+                    <TreeButton key={id} label={label} active={selectedFeature === id}
+                      meta={layers.has(id) ? "ON" : "OFF"}
+                      onClick={() => { setSelectedFeature(id); }}
+                      onDoubleClick={() => toggleLayer(id)} />
+                  ))}
+                </RailSection>
+                <div className="space-y-1 px-1.5 pb-1">
+                  {SITE_LAYERS.map(([id, label]) => (
+                    <button key={id} type="button" aria-pressed={layers.has(id)} onClick={() => { toggleLayer(id); setSelectedFeature(id); }}
+                      className={`min-h-9 w-full rounded-md px-2 text-left text-xs font-bold ${layers.has(id) ? "bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] text-[var(--accent-soft)]" : "text-[var(--dim)] hover:bg-[var(--surface-3)]"}`}>
+                      {layers.has(id) ? "◉" : "○"} {label}
+                    </button>
+                  ))}
+                  <button type="button" aria-pressed={compare} onClick={() => setCompare((v) => !v)}
+                    className={`mt-2 min-h-10 w-full rounded-md border px-2 text-xs font-bold ${compare ? "border-[var(--accent)] text-[var(--accent-soft)]" : "border-[var(--border-strong)]"}`}>
+                    {compare ? "Close compare" : "Compare two options"}
+                  </button>
+                  <button type="button" onClick={() => jumpTo("site-live-gis")}
+                    className="min-h-10 w-full rounded-md border border-[var(--border-strong)] px-2 text-xs font-bold hover:border-[var(--accent)]">
+                    Live GIS ↓
+                  </button>
+                </div>
+              </RailPanel>
+            }
+            centre={<>
+            <Panel id="site-map" headClassName="bg-contour" title="Map canvas" sub="Drawn to scale from your dimensions, constraints and the Studio footprint/alignment — switch layers to read access, utilities, sun, wind and flood risk. Live GIS loads below from OpenStreetMap for the recorded coordinates; this canvas still draws your own recorded dimensions — contours, neighbours and cadastral boundaries are not drawn from imagination."
               action={<button type="button" onClick={() => setEditing(true)} className={ghostBtn}>Edit analysis</button>}>
               {site.plotLength && site.plotWidth ? (
                 <>
-                  <div className="mt-4 flex flex-wrap gap-1.5" role="group" aria-label="Map layers">
-                    {SITE_LAYERS.map(([id, label]) => (
-                      <button key={id} type="button" aria-pressed={layers.has(id)} onClick={() => toggleLayer(id)}
-                        className={`min-h-9 rounded-full px-3 text-xs font-semibold ${layers.has(id) ? "bg-[#141a23] text-[#dcb87a]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
-                        {layers.has(id) ? "◉" : "○"} {label}
-                      </button>
-                    ))}
+                  <div className="mt-3">
+                    <Legend items={[
+                      { swatch: "var(--accent)", label: "Boundary" },
+                      { swatch: "var(--amber)", label: "Setback envelope" },
+                      { swatch: "var(--success)", label: "Model footprint" },
+                      { swatch: "var(--danger)", label: "Flood / constraint" },
+                    ]} />
                   </div>
-                  <PlotDiagram data={data} layers={layers} />
-                  <p className="mt-2 font-mono text-[10px] leading-relaxed text-[var(--dim)]">
+                  {compare ? (
+                    <div className="mt-2 grid gap-3 md:grid-cols-2" aria-label="Compare two site options">
+                      <figure className="min-w-0">
+                        <figcaption className="text-xs font-semibold text-[var(--dim)]">
+                          OPTION A · MODEL AS DRAWN{footprint ? ` · ${footprint.toFixed(0)} M² FOOTPRINT` : ""}
+                        </figcaption>
+                        <PlotDiagram data={data} layers={new Set(["boundary", "envelope", "model", "labels"] as SiteLayer[])} />
+                      </figure>
+                      <figure className="min-w-0">
+                        <figcaption className="text-xs font-semibold text-[var(--dim)]">
+                          OPTION B · CONSTRAINTS{metrics.maxFootprint ? ` · MAX ${Math.round(metrics.maxFootprint).toLocaleString()} M²` : ""}
+                        </figcaption>
+                        <PlotDiagram data={data} layers={new Set(["boundary", "envelope", "access", "sun", "flood", "labels"] as SiteLayer[])} />
+                      </figure>
+                      <p className="text-[13px] leading-relaxed text-[var(--dim)] md:col-span-2">
+                        Same recorded dimensions both sides — A reads the model against the envelope, B reads access, sun and flood
+                        against it. Nothing is redrawn or assumed for the comparison.
+                      </p>
+                    </div>
+                  ) : (
+                    <PlotDiagram data={data} layers={layers} />
+                  )}
+                  <p className="mt-2 font-mono text-[11px] leading-relaxed text-[var(--dim)]">
                     SOURCE: {site.sourceName ? site.sourceName.toUpperCase() : "NOT RECORDED"}
                     {site.sourceDate ? ` · DATED ${site.sourceDate}` : " · NO SOURCE DATE"} · CONFIDENCE {site.confidence.toUpperCase()} · EDITED {site.updatedAt.slice(0, 10)}
                   </p>
@@ -72,12 +157,45 @@ export function SiteDivision({ data, invalidate, goTab }: {
                   </div>
                   <div className="mt-1.5">
                     <ProgressBar pct={site.maxCoveragePct ? (coverageUsed / site.maxCoveragePct) * 100 : coverageUsed}
-                      color={site.maxCoveragePct && coverageUsed > site.maxCoveragePct ? "#d64545" : "#2fb6d9"}
+                      color={site.maxCoveragePct && coverageUsed > site.maxCoveragePct ? "var(--danger)" : "var(--accent)"}
                       label={`Model footprint uses ${coverageUsed.toFixed(0)} percent of the recorded area`} />
                   </div>
                 </div>
               )}
             </Panel>
+            <SummaryStrip label="Weather · feasibility"
+              tone={missingSite.length ? "warning" : verdict?.tone === "good" ? "success" : verdict?.tone === "poor" ? "danger" : verdict ? "warning" : "neutral"}
+              verdict={verdict ? verdict.headline : weather.isPending ? "Loading live weather…" : "Weather unavailable"}
+              detail={[
+                weather.data?.source?.forecastFetchedAt ? `Open-Meteo, fetched ${weather.data.source.forecastFetchedAt.slice(0, 10)}` : null,
+                feas?.profit != null ? `feasibility ${feas.profit >= 0 ? "surplus" : "shortfall"} ${money(p.currency, Math.abs(feas.profit))}` : "feasibility inputs incomplete",
+                missingSite.length ? `missing: ${missingSite.join(", ")} — no clean score on empty data` : "site record complete",
+              ].filter(Boolean).join(" · ")}
+              action={<button type="button" onClick={() => jumpTo("site-feasibility")} className="min-h-10 shrink-0 rounded-md border border-[var(--border-strong)] px-3 text-xs font-bold hover:border-[var(--accent)]">Feasibility ↓</button>} />
+            </>}
+            right={<div className="space-y-3">
+            <InspectorPanel eyebrow="Selected feature" title={SITE_LAYERS.find(([id]) => id === selectedFeature)?.[1] ?? "Site"}
+              sub={layers.has(selectedFeature) ? "Layer on — drawn on the canvas." : "Layer off — toggle it in the layer list."}
+              action={<button type="button" aria-pressed={layers.has(selectedFeature)} onClick={() => toggleLayer(selectedFeature)}
+                className="min-h-9 shrink-0 rounded-md border border-[var(--border-strong)] px-2.5 text-xs font-bold hover:border-[var(--accent)]">
+                {layers.has(selectedFeature) ? "Hide layer" : "Show layer"}
+              </button>}>
+              {featureDetail && <InspectorRows rows={featureDetail[selectedFeature]} />}
+              <dl className="mt-2 border-t border-[var(--border)] pt-2">
+                <InspectorRows rows={[
+                  ["Source", site.sourceName || "Not recorded"],
+                  ["Source date", site.sourceDate || "No source date"],
+                  ["Confidence", site.confidence],
+                  ["Edited", site.updatedAt.slice(0, 10)],
+                ]} />
+              </dl>
+              {missingSite.length > 0 && (
+                <p className="mt-3 rounded-md border border-[color-mix(in_srgb,var(--amber)_50%,transparent)] bg-[color-mix(in_srgb,var(--amber)_8%,transparent)] px-3 py-2 text-[13px] leading-relaxed" role="alert">
+                  <span className="font-bold">Missing data:</span> {missingSite.join(", ")}. Scores and verdicts stay
+                  qualified until these are recorded — never a clean score on empty data.
+                </p>
+              )}
+            </InspectorPanel>
 
             <Panel title="What the site is like">
               <dl className="mt-3 divide-y divide-[var(--border)] text-sm">
@@ -111,8 +229,8 @@ export function SiteDivision({ data, invalidate, goTab }: {
                 ))}
               </dl>
               {site.constraints && (
-                <div className="mt-4 rounded-lg bg-[#e8a13a]/10 px-4 py-3 text-sm leading-relaxed">
-                  <p className="font-mono text-[11px] font-bold text-[#8a5a06] dark:text-[#e8a13a]">CONSTRAINTS</p>
+                <div className="mt-4 rounded-lg bg-[color-mix(in_srgb,var(--amber)_10%,transparent)] px-4 py-3 text-sm leading-relaxed">
+                  <p className="font-mono text-[11px] font-bold text-[var(--warning-text)]">Constraints</p>
                   <p className="mt-1 whitespace-pre-wrap">{site.constraints}</p>
                 </div>
               )}
@@ -124,10 +242,13 @@ export function SiteDivision({ data, invalidate, goTab }: {
                 against them, it doesn't replace the authority or claim compliance.
               </p>
             </Panel>
-          </div>
+            </div>}
+          />
+
+          <LiveGisPanel data={data} invalidate={invalidate} />
 
           <Panel id="site-feasibility" title="Feasibility" sub="An appraisal from your own numbers, read with the place's weather and climate. Change any input and the margins move; nothing here is assumed for you.">
-            <div className="mt-4 rounded-md border border-[#2fb6d9]/30 bg-[#2fb6d9]/[0.05] px-3.5 py-3 text-sm leading-relaxed">
+            <div className="mt-4 rounded-md border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] bg-[var(--accent)]/[0.05] px-3.5 py-3 text-sm leading-relaxed">
               <p className="font-bold">Weather &amp; seasonal feasibility</p>
               <p className="mt-1 text-[var(--dim)]">
                 {weather.data?.climate
@@ -135,7 +256,7 @@ export function SiteDivision({ data, invalidate, goTab }: {
                   : weather.data?.status === "needs_location"
                     ? "Coordinates are not recorded, so seasonal feasibility cannot be assessed from real climate yet. Pick the place in Weather & climate above."
                     : "Typical climate is loading or unavailable; no seasonal allowance has been invented."}
-                {" "}Weather delay, curing, drainage and seasonal working allowances are <strong className="text-slate-100">not included in the money appraisal below</strong> unless you record them in costs/contingency.
+                {" "}Weather delay, curing, drainage and seasonal working allowances are <strong className="text-[var(--text)]">not included in the money appraisal below</strong> unless you record them in costs/contingency.
               </p>
             </div>
             {feas ? (
@@ -158,11 +279,11 @@ export function SiteDivision({ data, invalidate, goTab }: {
                 </div>
                 <div>
                   {feas.profit != null ? (
-                    <div className={`rounded-xl px-5 py-4 ${feas.profit >= 0 ? "bg-emerald-500/10" : "bg-red-500/10"}`}>
-                      <p className="font-mono text-[11px] uppercase tracking-wide text-[var(--dim)]">
+                    <div className={`rounded-xl px-5 py-4 ${feas.profit >= 0 ? "bg-[color-mix(in_srgb,var(--success)_10%,transparent)]" : "bg-[color-mix(in_srgb,var(--danger)_10%,transparent)]"}`}>
+                      <p className="text-xs font-semibold text-[var(--dim)]">
                         {feas.profit >= 0 ? "Projected surplus" : "Projected shortfall"}
                       </p>
-                      <p className={`mt-1 text-2xl font-bold ${feas.profit >= 0 ? "text-emerald-700 dark:text-emerald-300" : "text-red-700 dark:text-red-300"}`}>
+                      <p className={`mt-1 text-2xl font-bold ${feas.profit >= 0 ? "text-[var(--success)]" : "text-[var(--danger)]"}`}>
                         {money(p.currency, Math.abs(feas.profit))}
                       </p>
                       <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
@@ -185,7 +306,7 @@ export function SiteDivision({ data, invalidate, goTab }: {
                     {feas.budgetGap != null && (
                       <div className="flex justify-between gap-3">
                         <dt className="text-[var(--dim)]">Budget vs build cost</dt>
-                        <dd className={`font-mono text-[13px] font-semibold ${feas.budgetGap < 0 ? "text-red-600 dark:text-red-400" : ""}`}>
+                        <dd className={`font-mono text-[13px] font-semibold ${feas.budgetGap < 0 ? "text-[var(--danger)]" : ""}`}>
                           {feas.budgetGap < 0 ? `${money(p.currency, -feas.budgetGap)} short` : `${money(p.currency, feas.budgetGap)} headroom`}
                         </dd>
                       </div>
@@ -240,8 +361,8 @@ function PlotDiagram({ data, layers }: { data: Detail; layers: Set<SiteLayer> })
   const pad = Math.max(W, L) * 0.16;
   const fs = Math.max(W, L) * 0.032;
   const grid = [];
-  for (let i = 0; i <= Math.ceil(W); i += 2) grid.push(<line key={`v${i}`} x1={i} y1={0} x2={i} y2={L} stroke="rgba(47,182,217,0.12)" strokeWidth={0.03} />);
-  for (let i = 0; i <= Math.ceil(L); i += 2) grid.push(<line key={`h${i}`} x1={0} y1={i} x2={W} y2={i} stroke="rgba(47,182,217,0.12)" strokeWidth={0.03} />);
+  for (let i = 0; i <= Math.ceil(W); i += 2) grid.push(<line key={`v${i}`} x1={i} y1={0} x2={i} y2={L} stroke="color-mix(in srgb, var(--accent) 12%, transparent)" strokeWidth={0.03} />);
+  for (let i = 0; i <= Math.ceil(L); i += 2) grid.push(<line key={`h${i}`} x1={0} y1={i} x2={W} y2={i} stroke="color-mix(in srgb, var(--accent) 12%, transparent)" strokeWidth={0.03} />);
   const utilities = site.utilities ? site.utilities.split(",").map((x) => x.trim()).filter(Boolean) : [];
   const wet = site.floodRisk === "high" || site.floodRisk === "medium";
   // Frontage bearing, so the sun arc and north point mean something.
@@ -252,21 +373,21 @@ function PlotDiagram({ data, layers }: { data: Detail; layers: Set<SiteLayer> })
   const northAngle = -(bearing[site.orientation] ?? 0);
 
   return (
-    <svg viewBox={`${-pad} ${-pad} ${W + pad * 2} ${L + pad * 2}`} className="mx-auto mt-4 h-[52vh] w-full rounded-lg bg-[#0c1a2e]" role="img"
+    <svg viewBox={`${-pad} ${-pad} ${W + pad * 2} ${L + pad * 2}`} className="mx-auto mt-4 h-[52vh] w-full rounded-lg border border-[var(--border)] bg-[var(--surface-2)]" role="img"
       aria-label={`Site plan, ${W} by ${L} metres, layers: ${[...layers].join(", ")}${ground.length ? `, with ${ground.length} ground floor rooms` : ""}`}>
       <defs>
         <pattern id="flood-hatch" width="1.6" height="1.6" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
-          <rect width="1.6" height="1.6" fill="rgba(47,140,217,0.14)" />
-          <line x1="0" y1="0" x2="0" y2="1.6" stroke="rgba(96,180,240,0.55)" strokeWidth="0.14" />
+          <rect width="1.6" height="1.6" fill="color-mix(in srgb, var(--accent) 14%, transparent)" />
+          <line x1="0" y1="0" x2="0" y2="1.6" stroke="color-mix(in srgb, var(--accent-soft) 55%, transparent)" strokeWidth="0.14" />
         </pattern>
       </defs>
 
       {layers.has("access") && (
         <g>
-          <rect x={-pad * 0.8} y={-pad * 0.72} width={W + pad * 1.6} height={pad * 0.52} fill="#232c38" stroke="rgba(193,154,91,0.5)" strokeWidth={0.05} />
-          <line x1={-pad * 0.8} y1={-pad * 0.46} x2={W + pad * 0.8} y2={-pad * 0.46} stroke="rgba(220,184,122,0.7)" strokeWidth={0.07} strokeDasharray="1 0.7" />
+          <rect x={-pad * 0.8} y={-pad * 0.72} width={W + pad * 1.6} height={pad * 0.52} fill="var(--surface-3)" stroke="color-mix(in srgb, var(--bronze) 50%, transparent)" strokeWidth={0.05} />
+          <line x1={-pad * 0.8} y1={-pad * 0.46} x2={W + pad * 0.8} y2={-pad * 0.46} stroke="color-mix(in srgb, var(--bronze-bright) 70%, transparent)" strokeWidth={0.07} strokeDasharray="1 0.7" />
           {layers.has("labels") && (
-            <text x={W / 2} y={-pad * 0.82} textAnchor="middle" fill="#dcb87a" fontSize={fs} fontFamily="monospace">
+            <text x={W / 2} y={-pad * 0.82} textAnchor="middle" fill="var(--bronze-bright)" fontSize={fs} fontFamily="monospace">
               {site.accessRoad ? `ACCESS · ${site.accessRoad.toUpperCase().slice(0, 44)}` : "ACCESS ROAD NOT RECORDED"}
             </text>
           )}
@@ -274,9 +395,9 @@ function PlotDiagram({ data, layers }: { data: Detail; layers: Set<SiteLayer> })
             const x = W * ((i + 1) / (utilities.length + 1));
             return (
               <g key={u}>
-                <circle cx={x} cy={-pad * 0.1} r={Math.max(W, L) * 0.018} fill="#2fb6d9" />
+                <circle cx={x} cy={-pad * 0.1} r={Math.max(W, L) * 0.018} fill="var(--accent)" />
                 {layers.has("labels") && (
-                  <text x={x} y={pad * 0.22} textAnchor="middle" fill="#aee6f5" fontSize={fs * 0.78} fontFamily="monospace">
+                  <text x={x} y={pad * 0.22} textAnchor="middle" fill="var(--accent-soft)" fontSize={fs * 0.78} fontFamily="monospace">
                     {u.toUpperCase().slice(0, 12)}
                   </text>
                 )}
@@ -288,12 +409,12 @@ function PlotDiagram({ data, layers }: { data: Detail; layers: Set<SiteLayer> })
 
       {layers.has("boundary") && grid}
       <rect x={0} y={0} width={W} height={L}
-        fill={layers.has("flood") && wet ? "url(#flood-hatch)" : "rgba(47,182,217,0.07)"}
-        stroke={layers.has("boundary") ? "#2fb6d9" : "rgba(47,182,217,0.25)"} strokeWidth={0.13} />
+        fill={layers.has("flood") && wet ? "url(#flood-hatch)" : "color-mix(in srgb, var(--accent) 7%, transparent)"}
+        stroke={layers.has("boundary") ? "var(--accent)" : "color-mix(in srgb, var(--accent) 25%, transparent)"} strokeWidth={0.13} />
 
       {layers.has("flood") && layers.has("labels") && (
         <text x={W / 2} y={L - pad * 0.18} textAnchor="middle"
-          fill={wet ? "#8fc9f2" : "rgba(148,180,210,0.75)"} fontSize={fs * 0.9} fontFamily="monospace">
+          fill={wet ? "var(--accent-soft)" : "color-mix(in srgb, var(--dim) 75%, transparent)"} fontSize={fs * 0.9} fontFamily="monospace">
           {site.floodRisk === "unknown" ? "FLOOD RISK NOT ASSESSED" : `FLOOD RISK ${site.floodRisk.toUpperCase()}${site.elevation ? ` · ${site.elevation.toUpperCase().slice(0, 30)}` : ""}`}
         </text>
       )}
@@ -301,13 +422,13 @@ function PlotDiagram({ data, layers }: { data: Detail; layers: Set<SiteLayer> })
       {layers.has("envelope") && metrics.envelope && (
         <g>
           <rect x={metrics.envelope.x} y={metrics.envelope.y} width={metrics.envelope.width} height={metrics.envelope.length}
-            fill="none" stroke="#e8a13a" strokeWidth={0.12} strokeDasharray="0.7 0.45" />
+            fill="none" stroke="var(--amber)" strokeWidth={0.12} strokeDasharray="0.7 0.45" />
           {layers.has("labels") && (
             <>
-              <text x={W / 2} y={metrics.envelope.y - fs * 0.3} textAnchor="middle" fill="#e8a13a" fontSize={fs * 0.85} fontFamily="monospace">
+              <text x={W / 2} y={metrics.envelope.y - fs * 0.3} textAnchor="middle" fill="var(--amber)" fontSize={fs * 0.85} fontFamily="monospace">
                 BUILDABLE ENVELOPE · FRONT {site.setbackFront ?? 0}M
               </text>
-              <text x={-fs * 0.4} y={L / 2} textAnchor="middle" fill="#e8a13a" fontSize={fs * 0.85} fontFamily="monospace"
+              <text x={-fs * 0.4} y={L / 2} textAnchor="middle" fill="var(--amber)" fontSize={fs * 0.85} fontFamily="monospace"
                 transform={`rotate(-90 ${-fs * 0.4} ${L / 2})`}>
                 SIDE {site.setbackSide ?? 0}M · REAR {site.setbackRear ?? 0}M
               </text>
@@ -318,9 +439,9 @@ function PlotDiagram({ data, layers }: { data: Detail; layers: Set<SiteLayer> })
 
       {layers.has("model") && ground.map((r) => (
         <g key={r.id}>
-          <rect x={r.x} y={r.y} width={r.width} height={r.length} fill="rgba(232,161,58,0.38)" stroke="#e8a13a" strokeWidth={0.07} />
+          <rect x={r.x} y={r.y} width={r.width} height={r.length} fill="color-mix(in srgb, var(--amber) 38%, transparent)" stroke="var(--amber)" strokeWidth={0.07} />
           {layers.has("labels") && r.width > 2.2 && (
-            <text x={r.x + r.width / 2} y={r.y + r.length / 2 + fs * 0.3} textAnchor="middle" fill="#f7e3c0"
+            <text x={r.x + r.width / 2} y={r.y + r.length / 2 + fs * 0.3} textAnchor="middle" fill="var(--bronze-bright)"
               fontSize={Math.min(fs * 0.85, r.width * 0.16)} fontFamily="monospace">
               {r.name.toUpperCase().slice(0, 14)}
             </text>
@@ -332,31 +453,31 @@ function PlotDiagram({ data, layers }: { data: Detail; layers: Set<SiteLayer> })
         <g>
           {/* Schematic sun path; the north point carries the recorded frontage. */}
           <path d={`M ${-pad * 0.55} ${L * 0.72} Q ${W / 2} ${-pad * 0.9} ${W + pad * 0.55} ${L * 0.72}`}
-            fill="none" stroke="rgba(232,193,58,0.75)" strokeWidth={0.09} strokeDasharray="0.8 0.5" />
-          <circle cx={W / 2} cy={-pad * 0.28} r={Math.max(W, L) * 0.028} fill="#e8c13a" />
+            fill="none" stroke="color-mix(in srgb, var(--amber) 75%, transparent)" strokeWidth={0.09} strokeDasharray="0.8 0.5" />
+          <circle cx={W / 2} cy={-pad * 0.28} r={Math.max(W, L) * 0.028} fill="var(--amber)" />
           {layers.has("labels") && (
             <>
-              <text x={W / 2} y={L * 0.72 + fs * 1.4} textAnchor="middle" fill="#e8c13a" fontSize={fs * 0.82} fontFamily="monospace">SCHEMATIC SUN PATH</text>
-              <text x={W / 2} y={L + pad * 0.55} textAnchor="middle" fill="rgba(232,193,58,0.85)" fontSize={fs * 0.82} fontFamily="monospace">
+              <text x={W / 2} y={L * 0.72 + fs * 1.4} textAnchor="middle" fill="var(--amber)" fontSize={fs * 0.82} fontFamily="monospace">Schematic sun path</text>
+              <text x={W / 2} y={L + pad * 0.55} textAnchor="middle" fill="color-mix(in srgb, var(--amber) 85%, transparent)" fontSize={fs * 0.82} fontFamily="monospace">
                 {site.orientation ? `FRONTAGE FACES ${site.orientation.toUpperCase()}` : "ORIENTATION NOT RECORDED"}
                 {site.prevailingWind ? ` · WIND ${site.prevailingWind.toUpperCase().slice(0, 26)}` : ""}
               </text>
             </>
           )}
           <g transform={`translate(${W + pad * 0.62} ${pad * 0.1}) rotate(${northAngle})`}>
-            <circle r={Math.max(W, L) * 0.05} fill="none" stroke="rgba(220,184,122,0.7)" strokeWidth={0.05} />
-            <path d={`M 0 ${-Math.max(W, L) * 0.045} L ${Math.max(W, L) * 0.016} ${Math.max(W, L) * 0.02} L ${-Math.max(W, L) * 0.016} ${Math.max(W, L) * 0.02} Z`} fill="#dcb87a" />
-            <text y={-Math.max(W, L) * 0.07} textAnchor="middle" fill="#dcb87a" fontSize={fs} fontFamily="monospace">N</text>
+            <circle r={Math.max(W, L) * 0.05} fill="none" stroke="color-mix(in srgb, var(--bronze-bright) 70%, transparent)" strokeWidth={0.05} />
+            <path d={`M 0 ${-Math.max(W, L) * 0.045} L ${Math.max(W, L) * 0.016} ${Math.max(W, L) * 0.02} L ${-Math.max(W, L) * 0.016} ${Math.max(W, L) * 0.02} Z`} fill="var(--bronze-bright)" />
+            <text y={-Math.max(W, L) * 0.07} textAnchor="middle" fill="var(--bronze-bright)" fontSize={fs} fontFamily="monospace">N</text>
           </g>
         </g>
       )}
 
       {layers.has("labels") && (
         <>
-          <text x={W / 2} y={L + pad * 0.92} textAnchor="middle" fill="#7d93ab" fontSize={fs * 0.9} fontFamily="monospace">
+          <text x={W / 2} y={L + pad * 0.92} textAnchor="middle" fill="var(--dim)" fontSize={fs * 0.9} fontFamily="monospace">
             {W} M FRONTAGE · {L} M DEEP{site.latitude != null && site.longitude != null ? ` · ${site.latitude}, ${site.longitude}` : ""}
           </text>
-          <text x={W + pad * 0.35} y={L / 2} textAnchor="middle" fill="#7d93ab" fontSize={fs * 0.85} fontFamily="monospace"
+          <text x={W + pad * 0.35} y={L / 2} textAnchor="middle" fill="var(--dim)" fontSize={fs * 0.85} fontFamily="monospace"
             transform={`rotate(90 ${W + pad * 0.35} ${L / 2})`}>
             {site.zoning ? site.zoning.toUpperCase().slice(0, 48) : "ZONING NOT RECORDED"}
           </text>
@@ -423,11 +544,11 @@ function SiteForm({ data, invalidate, onDone }: { data: Detail; invalidate: () =
   );
 
   return (
-    <Panel title={s ? "Edit site analysis" : "Analyse the site"}
+    <Panel id="site-analysis" title={s ? "Edit site analysis" : "Analyse the site"}
       sub="Everything you know about the place, corridor or crossing, in one place. Leave what you don't know blank — ARCHSPHERE will name it as missing rather than guessing.">
       <form className="mt-5 space-y-7" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
         <fieldset>
-          <legend className="font-mono text-xs font-bold tracking-wide text-[var(--accent)]">THE PLACE / CORRIDOR / CROSSING</legend>
+          <legend className="font-mono text-xs font-bold tracking-wide text-[var(--accent)]">The place / corridor / crossing</legend>
           <div className="mt-3 grid gap-3 sm:grid-cols-3">
             {num("Width / frontage / corridor width (m)", "plotWidth", "Recorded width")}
             {num("Length / depth / route length (m)", "plotLength", "Recorded length")}
@@ -464,7 +585,7 @@ function SiteForm({ data, invalidate, onDone }: { data: Detail; invalidate: () =
         </fieldset>
 
         <fieldset>
-          <legend className="font-mono text-xs font-bold tracking-wide text-[var(--accent)]">PLANNING / CONSENT LIMITS FOR THIS JURISDICTION</legend>
+          <legend className="font-mono text-xs font-bold tracking-wide text-[var(--accent)]">Planning / consent limits for this jurisdiction</legend>
           <div className="mt-3 grid gap-3 sm:grid-cols-3">
             {num("Front setback (m)", "setbackFront", "6")}
             {num("Side setbacks (m)", "setbackSide", "1.5")}
@@ -483,7 +604,7 @@ function SiteForm({ data, invalidate, onDone }: { data: Detail; invalidate: () =
         </fieldset>
 
         <fieldset>
-          <legend className="font-mono text-xs font-bold tracking-wide text-[var(--accent)]">CLIMATE & TERRAIN DETAIL</legend>
+          <legend className="font-mono text-xs font-bold tracking-wide text-[var(--accent)]">Climate & terrain detail</legend>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             <Field label="Climate"><input value={f.climate} onChange={set("climate")} placeholder="Recorded climate note (sourced weather loads above)" className={inputCls} {...FIELDS.saveSite.climate} /></Field>
             <Field label="Prevailing wind"><input value={f.prevailingWind} onChange={set("prevailingWind")} placeholder="Recorded prevailing wind and season" className={inputCls} {...FIELDS.saveSite.prevailingWind} /></Field>
@@ -501,15 +622,16 @@ function SiteForm({ data, invalidate, onDone }: { data: Detail; invalidate: () =
             {num("Latitude", "latitude", p.latitude != null ? String(p.latitude) : "e.g. 52.5200")}
             {num("Longitude", "longitude", p.longitude != null ? String(p.longitude) : "e.g. 13.4050")}
           </div>
-          <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
+          <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
             Coordinates are stored with the project and drive the sourced Open-Meteo forecast and
-            2015–2024 typical climate in Weather &amp; climate above. Live GIS/cadastral layers remain
-            a roadmap integration; boundaries and contours are never guessed.
+            2015–2024 typical climate in Weather &amp; climate above, plus the live OpenStreetMap
+            GIS panel below. Cadastral layers remain unavailable — boundaries and contours are
+            never guessed.
           </p>
         </fieldset>
 
         <fieldset>
-          <legend className="font-mono text-xs font-bold tracking-wide text-[var(--accent)]">WHERE THIS DATA CAME FROM</legend>
+          <legend className="font-mono text-xs font-bold tracking-wide text-[var(--accent)]">Where this data came from</legend>
           <div className="mt-3 grid gap-3 sm:grid-cols-3">
             <Field label="Source" className="sm:col-span-2"><input value={f.sourceName} onChange={set("sourceName")} placeholder="Survey, authority record, investigation, site visit…" className={inputCls} {...FIELDS.saveSite.sourceName} /></Field>
             <Field label="Source date"><input type="date" value={f.sourceDate} onChange={set("sourceDate")} className={inputCls} /></Field>
@@ -520,7 +642,7 @@ function SiteForm({ data, invalidate, onDone }: { data: Detail; invalidate: () =
               </select>
             </Field>
           </div>
-          <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
+          <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
             The canvas, the feasibility report and every agent citation carry this source and date.
           </p>
         </fieldset>
@@ -645,15 +767,15 @@ function FeasibilityReport({ data }: { data: Detail }) {
       )}>
       <div className="mt-4 grid gap-3 sm:grid-cols-3">
         <div className="rounded-xl border border-[var(--border)] px-4 py-3">
-          <p className="font-mono text-[10px] font-bold tracking-[0.14em] text-[var(--dim)]">SOURCE</p>
+          <p className="text-xs font-semibold text-[var(--dim)]">Source</p>
           <p className="mt-1 font-semibold leading-snug">{site.sourceName || "Not recorded"}</p>
           <p className="text-xs text-[var(--dim)]">
             {site.sourceDate ? `Dated ${site.sourceDate}` : "No source date"} · edited {site.updatedAt.slice(0, 10)}
           </p>
         </div>
         <div className="rounded-xl border border-[var(--border)] px-4 py-3">
-          <p className="font-mono text-[10px] font-bold tracking-[0.14em] text-[var(--dim)]">CONFIDENCE</p>
-          <p className={`mt-1 font-semibold capitalize ${site.confidence === "high" ? "text-emerald-700 dark:text-emerald-300" : site.confidence === "low" || site.confidence === "unknown" ? "text-red-600 dark:text-red-400" : ""}`}>
+          <p className="text-xs font-semibold text-[var(--dim)]">Confidence</p>
+          <p className={`mt-1 font-semibold capitalize ${site.confidence === "high" ? "text-[var(--success)]" : site.confidence === "low" || site.confidence === "unknown" ? "text-[var(--danger)]" : ""}`}>
             {site.confidence === "unknown" ? "Not stated" : site.confidence}
           </p>
           <p className="text-xs text-[var(--dim)]">
@@ -661,7 +783,7 @@ function FeasibilityReport({ data }: { data: Detail }) {
           </p>
         </div>
         <div className="rounded-xl border border-[var(--border)] px-4 py-3">
-          <p className="font-mono text-[10px] font-bold tracking-[0.14em] text-[var(--dim)]">JURISDICTION</p>
+          <p className="text-xs font-semibold text-[var(--dim)]">Jurisdiction</p>
           <p className="mt-1 font-semibold leading-snug">{[p.location, p.jurisdiction, p.country].filter(Boolean).join(", ") || "Not recorded"}</p>
           <p className="text-xs text-[var(--dim)]">Codes, approvals, costs and materials belong to this jurisdiction/market, in {p.currency} and {p.unitSystem} units.</p>
         </div>
@@ -669,14 +791,14 @@ function FeasibilityReport({ data }: { data: Detail }) {
 
       {scenarios.length > 0 && (
         <div className="mt-5">
-          <h3 className="font-mono text-[11px] font-bold tracking-[0.16em] text-[var(--dim)]">WHAT WOULD BREAK IT</h3>
+          <h3 className="text-xs font-semibold text-[var(--dim)]">What would break it</h3>
           <ul className="mt-2 divide-y divide-[var(--border)] text-sm">
             {scenarios.map(([label, cost, value]) => (
               <li key={label} className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 py-2.5">
                 <span className="min-w-40 flex-1 font-medium">{label}</span>
                 <span className="font-mono text-[13px] text-[var(--dim)]">cost {money(p.currency, cost)}</span>
                 {value != null && (
-                  <span className={`font-mono text-[13px] font-bold ${value - cost < 0 ? "text-red-600 dark:text-red-400" : "text-emerald-700 dark:text-emerald-300"}`}>
+                  <span className={`font-mono text-[13px] font-bold ${value - cost < 0 ? "text-[var(--danger)]" : "text-[var(--success)]"}`}>
                     {value - cost < 0 ? "−" : "+"}{money(p.currency, Math.abs(value - cost))}
                   </span>
                 )}
@@ -688,7 +810,7 @@ function FeasibilityReport({ data }: { data: Detail }) {
 
       <div className="mt-5 grid gap-5 lg:grid-cols-2">
         <div>
-          <h3 className="font-mono text-[11px] font-bold tracking-[0.16em] text-[var(--dim)]">ASSUMPTIONS & LIMITATIONS</h3>
+          <h3 className="text-xs font-semibold text-[var(--dim)]">Assumptions & limitations</h3>
           <ul className="mt-2 space-y-1.5 text-sm leading-relaxed text-[var(--dim)]">
             <li>• Every rate and value was entered by you. ARCHSPHERE holds no market price database, so nothing here is a market quote — and a rate without a date ages quietly.</li>
             <li>• Planning limits are the values recorded for this jurisdiction. Confirm them with the local authority before you rely on them.</li>
@@ -697,7 +819,7 @@ function FeasibilityReport({ data }: { data: Detail }) {
           </ul>
         </div>
         <div>
-          <h3 className="font-mono text-[11px] font-bold tracking-[0.16em] text-[var(--dim)]">STILL MISSING</h3>
+          <h3 className="text-xs font-semibold text-[var(--dim)]">Still missing</h3>
           {missing.length === 0 ? (
             <p className="mt-2 text-sm text-[var(--dim)]">Nothing on the checklist — source, date, soil, zoning, model and money are all recorded.</p>
           ) : (
@@ -803,4 +925,262 @@ function downloadSitePdf(data: Detail) {
     ["Date", date], ["Status", "Working record — not professional approval"],
   ], "Site analysis");
   pdf.download(`${slugName(p.name)}-site-analysis-${data.today}.pdf`);
+}
+
+const GIS_KIND_LABELS: Record<string, string> = {
+  road: "Roads", building: "Buildings", water: "Water", rail: "Rail", amenity: "Amenities", shop: "Shops",
+};
+
+/** Live GIS: real OpenStreetMap place, nearby features and map tiles for the
+ * recorded coordinates — with the authoritative layers that are NOT
+ * available named, and the exact source that would provide them. */
+function LiveGisPanel({ data, invalidate }: { data: Detail; invalidate: () => void }) {
+  const p = data.project!;
+  const queryClient = useQueryClient();
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const gis = useQuery({
+    queryKey: ["site-gis", p.id],
+    queryFn: () => api.getSiteGis({ projectId: p.id }),
+    staleTime: 5 * 60 * 1000,
+  });
+  const refresh = useMutation({
+    mutationFn: (force: boolean) => api.refreshSiteGis({ projectId: p.id, force }),
+    onSuccess: (r) => {
+      setError("");
+      setMessage(r.status === "ok"
+        ? `Live GIS refreshed — ${r.placeName ?? "place found"} · ${r.nearbyCount} nearby features within 500 m.`
+        : `GIS fetch was partial: ${r.error ?? "some layers did not return"}. What did load is shown; nothing was invented for the rest.`);
+      queryClient.invalidateQueries({ queryKey: ["site-gis", p.id] });
+      invalidate();
+    },
+    onError: (e) => { setError(errMsg(e, "The GIS refresh didn't complete.")); setMessage(""); },
+  });
+  const hasCoords = p.latitude != null && p.longitude != null;
+  const snap = gis.data?.snapshot ?? data.gis;
+  const unavailable = gis.data?.unavailable ?? [];
+  const grouped = new Map<string, NonNullable<typeof snap>["nearby"]>();
+  for (const f of snap?.nearby ?? []) {
+    const list = grouped.get(f.kind) ?? [];
+    list.push(f);
+    grouped.set(f.kind, list);
+  }
+
+  return (
+    <Panel id="site-live-gis" title="Live GIS" sub="Real place, nearby features and map for the recorded coordinates — OpenStreetMap and Overpass, fetched live and cached for 10 minutes. Authoritative zoning, cadastral and flood data is not in these sources and is listed as unavailable, with the source that would provide it."
+      action={
+        <button type="button" disabled={!hasCoords || refresh.isPending} onClick={() => refresh.mutate(false)}
+          className={`${primaryBtn} disabled:opacity-50`}>
+          {refresh.isPending ? "Refreshing…" : "Refresh GIS"}
+        </button>
+      }>
+      {!hasCoords ? (
+        <Empty title="Coordinates needed">
+          Record the project place and coordinates in Weather &amp; climate above (or in the site
+          edit form) and the live map, place name and nearby features load from OpenStreetMap.
+          Nothing is shown until real coordinates exist.
+        </Empty>
+      ) : gis.isPending && !snap ? (
+        <p className="mt-3 text-sm text-[var(--dim)]">Loading live GIS…</p>
+      ) : snap ? (
+        <div className="mt-4 space-y-5">
+          <GisMap lat={snap.latitude} lon={snap.longitude}
+            features={snap.nearby.map((f) => ({ kind: f.kind, name: f.name, distanceM: f.distanceM, lat: f.lat, lon: f.lon }))} />
+          <div className="grid gap-5 lg:grid-cols-2">
+            <div>
+              <p className="text-xs font-semibold text-[var(--dim)]">Place</p>
+              <p className="mt-1 text-lg font-bold leading-snug">{snap.place?.displayName ?? "Place name not returned"}</p>
+              {snap.place?.address && (
+                <p className="mt-1 text-sm text-[var(--dim)]">
+                  {[
+                    snap.place.address.road, snap.place.address.suburb, snap.place.address.city,
+                    snap.place.address.state, snap.place.address.country,
+                  ].filter(Boolean).join(" · ")}
+                </p>
+              )}
+              <p className="mt-2 font-mono text-[11px] leading-relaxed text-[var(--dim)]">
+                {snap.latitude.toFixed(5)}, {snap.longitude.toFixed(5)} ·
+                STATUS {snap.status.toUpperCase()} · FETCHED {snap.fetchedAt.slice(0, 16).replace("T", " ")} ·
+                SOURCE NOMINATIM / OVERPASS (OPENSTREETMAP)
+              </p>
+              {snap.error && (
+                <p className="mt-2 rounded-lg bg-[color-mix(in_srgb,var(--amber)_10%,transparent)] px-3 py-2 text-sm leading-relaxed text-[var(--warning-text)]">
+                  {snap.error} — what did load is shown above; the missing part was not invented.
+                </p>
+              )}
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-[var(--dim)]">Nearby within 500 m</p>
+              {grouped.size === 0 ? (
+                <p className="mt-1 text-sm text-[var(--dim)]">No named features returned within 500 m. That is what the source returned — not an empty site.</p>
+              ) : (
+                <div className="mt-2 space-y-3">
+                  {Array.from(grouped.entries()).map(([kind, list]) => (
+                    <div key={kind}>
+                      <p className="text-xs font-bold">{GIS_KIND_LABELS[kind] ?? kind} ({list.length})</p>
+                      <ul className="mt-1 space-y-1 text-sm">
+                        {list.slice(0, 6).map((f, i) => (
+                          <li key={i} className="flex justify-between gap-3">
+                            <span className="break-words">{f.name}{f.detail && f.detail !== f.name ? ` — ${f.detail}` : ""}</span>
+                            <span className="shrink-0 font-mono text-xs text-[var(--dim)]">{f.distanceM} m</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+          {snap.extra && (
+            <div className="grid gap-5 lg:grid-cols-2">
+              <div>
+                <p className="text-xs font-semibold text-[var(--dim)]">Terrain — Open-Meteo elevation</p>
+                {snap.extra.terrain ? (
+                  <ul className="mt-1 space-y-1 text-sm leading-relaxed">
+                    <li>Site elevation <span className="font-bold">{snap.extra.terrain.elevationM} m</span> above sea level</li>
+                    <li>Across the plot (150 m each way): {snap.extra.terrain.minM}–{snap.extra.terrain.maxM} m · fall about {snap.extra.terrain.gradientPct}%{snap.extra.terrain.aspect ? ` · ground falls to the ${snap.extra.terrain.aspect}` : ""}</li>
+                    <li className="text-xs text-[var(--dim)]">{snap.extra.terrain.source}. A survey still decides finished levels — this is terrain context, not a level survey.</li>
+                  </ul>
+                ) : (
+                  <p className="mt-1 text-sm text-[var(--dim)]">Terrain did not return on this refresh — nothing was guessed for it.</p>
+                )}
+                <p className="mt-3 text-xs font-semibold text-[var(--dim)]">Boundaries containing the site — OpenStreetMap</p>
+                {snap.extra.boundaries.length ? (
+                  <ul className="mt-1 space-y-1 text-sm leading-relaxed">
+                    {snap.extra.boundaries.map((b, i) => (
+                      <li key={i}>
+                        <span className="font-semibold">{b.name}</span>
+                        {b.adminLevel != null && <span className="text-[var(--dim)]"> · admin level {b.adminLevel}</span>}
+                        {b.areaM2 != null && <span className="text-[var(--dim)]"> · {b.areaM2.toLocaleString()} m² · perimeter {(b.perimeterM! / 1000).toFixed(1)} km</span>}
+                      </li>
+                    ))}
+                    <li className="text-xs text-[var(--dim)]">Administrative areas from OpenStreetMap, not a cadastral survey — the parcel boundary is still the recorded dimensions, and the land registry layer below names the authority that holds it.</li>
+                  </ul>
+                ) : (
+                  <p className="mt-1 text-sm text-[var(--dim)]">No containing boundary returned on this refresh.</p>
+                )}
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-[var(--dim)]">Sun today — astronomy from the coordinates</p>
+                {snap.extra.sun ? (
+                  <ul className="mt-1 space-y-1 text-sm leading-relaxed">
+                    <li>Sunrise <span className="font-bold">{snap.extra.sun.sunrise ?? "—"}</span> · sunset <span className="font-bold">{snap.extra.sun.sunset ?? "—"}</span> · solar noon {snap.extra.sun.solarNoon ?? "—"} <span className="text-[var(--dim)]">({snap.extra.sun.timezone})</span></li>
+                    <li>Day length {snap.extra.sun.dayLengthMin != null ? `${Math.floor(snap.extra.sun.dayLengthMin / 60)} h ${snap.extra.sun.dayLengthMin % 60} min` : "—"} · highest sun {snap.extra.sun.maxAltitudeDeg ?? "—"}°</li>
+                  </ul>
+                ) : (
+                  <p className="mt-1 text-sm text-[var(--dim)]">Sun times did not compute on this refresh.</p>
+                )}
+                <p className="mt-3 text-xs font-semibold text-[var(--dim)]">Weather now — Open-Meteo at the site</p>
+                {snap.extra.weatherNow ? (
+                  <ul className="mt-1 space-y-1 text-sm leading-relaxed">
+                    <li>
+                      {snap.extra.weatherNow.temperatureC != null ? `${snap.extra.weatherNow.temperatureC}°C` : "—"}
+                      {snap.extra.weatherNow.windKmh != null && <> · wind {snap.extra.weatherNow.windKmh} km/h{snap.extra.weatherNow.windCompass ? ` from the ${snap.extra.weatherNow.windCompass}` : ""}</>}
+                      {snap.extra.weatherNow.precipitationMm != null && <> · rain {snap.extra.weatherNow.precipitationMm} mm</>}
+                      {snap.extra.weatherNow.humidityPct != null && <> · humidity {snap.extra.weatherNow.humidityPct}%</>}
+                    </li>
+                    <li className="text-xs text-[var(--dim)]">Current conditions only — the full forecast and 2015–2024 typical climate live in Weather &amp; climate above; flood risk still needs the authority map listed below.</li>
+                  </ul>
+                ) : (
+                  <p className="mt-1 text-sm text-[var(--dim)]">Current weather did not return on this refresh.</p>
+                )}
+              </div>
+            </div>
+          )}
+          <ExternalGisLayers projectId={p.id} />
+          <div className="rounded-xl border border-[var(--border)] px-4 py-3">
+            <p className="text-xs font-semibold text-[var(--dim)]">Not available from open sources — do not rely on this panel for these</p>
+            <ul className="mt-2 space-y-1.5 text-sm leading-relaxed">
+              {unavailable.map((u) => (
+                <li key={u.layer} className="flex flex-wrap gap-x-2">
+                  <span className="font-semibold">{u.layer}</span>
+                  <span className="text-[var(--dim)]">{u.note}</span>
+                  <span className="font-mono text-xs text-[var(--dim)]">NEEDS: {u.neededSource}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
+              OpenStreetMap is community data — good for place, roads and nearby features, not an
+              authoritative survey, title or planning record. Confirm boundaries, zoning and flood
+              with the authority before design relies on them.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <Empty title="GIS has not loaded yet">
+          {gis.isError ? errMsg(gis.error, "The live GIS couldn't load.") : "Press Refresh GIS to fetch the place and nearby features from OpenStreetMap."}
+        </Empty>
+      )}
+      {message && <p className="mt-3 text-sm font-medium text-[var(--success)]" role="status">{message}</p>}
+      {error && <ErrorLine error={error} />}
+    </Panel>
+  );
+}
+
+/** External GIS layers: public GeoJSON feeds from a real provider, e.g.
+ * a planning authority's open-data feed. The URL is fetched and
+ * validated on the server before the record is stored — a URL that does
+ * not serve GeoJSON is rejected, not stored — and no key is ever kept. */
+function ExternalGisLayers({ projectId }: { projectId: number }) {
+  const queryClient = useQueryClient();
+  const [layer, setLayer] = useState("");
+  const [sourceName, setSourceName] = useState("");
+  const [sourceUrl, setSourceUrl] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const layers = useQuery({
+    queryKey: ["external-gis-layers", projectId],
+    queryFn: () => api.getExternalGisLayers({ projectId }),
+  });
+  const save = useMutation({
+    mutationFn: () => api.saveExternalGisLayer({ projectId, layer: layer.trim(), sourceName: sourceName.trim(), sourceUrl: sourceUrl.trim() }),
+    onSuccess: (r) => {
+      setError("");
+      setMessage(`Layer "${r.layer}" registered — ${r.featureCount} features in the feed${r.bbox ? ` · bounds ${r.bbox.map((v) => v.toFixed(3)).join(", ")}` : ""}.`);
+      setLayer(""); setSourceName(""); setSourceUrl("");
+      queryClient.invalidateQueries({ queryKey: ["external-gis-layers", projectId] });
+    },
+    onError: (e) => { setError(errMsg(e, "That layer could not be registered — the URL must serve a public GeoJSON FeatureCollection.")); setMessage(""); },
+  });
+  const remove = useMutation({
+    mutationFn: (layerId: number) => api.deleteExternalGisLayer({ projectId, layerId }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["external-gis-layers", projectId] }),
+    onError: (e) => setError(errMsg(e, "That layer could not be removed.")),
+  });
+  return (
+    <div className="rounded-xl border border-[var(--border)] px-4 py-3">
+      <p className="text-xs font-semibold text-[var(--dim)]">External GIS layers — plug in a real authority feed</p>
+      <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+        Register a public GeoJSON URL from a real provider — for example a planning authority's open-data
+        feed for zoning, or a national flood-data feed. The URL is fetched and checked before it is stored;
+        no account, key or secret is kept. WMS services and authenticated feeds are not supported yet.
+      </p>
+      {(layers.data?.layers ?? []).length > 0 && (
+        <ul className="mt-2 space-y-1.5 text-sm">
+          {layers.data!.layers.map((l) => (
+            <li key={l.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="font-semibold">{l.layer}</span>
+              <span className="text-[var(--dim)]">{l.sourceName || l.sourceUrl} · {l.featureCount} features{l.status === "failed" ? ` · FAILED: ${l.error}` : ""}</span>
+              <button type="button" disabled={remove.isPending} onClick={() => remove.mutate(l.id)}
+                className="ml-auto min-h-8 rounded-lg border border-[var(--border)] px-2.5 text-xs font-semibold">
+                Remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_1fr_2fr_auto]">
+        <input value={layer} onChange={(e) => setLayer(e.target.value)} placeholder="Layer name, e.g. Zoning" aria-label="Layer name" className={inputCls} {...FIELDS.saveExternalGisLayer.layer} />
+        <input value={sourceName} onChange={(e) => setSourceName(e.target.value)} placeholder="Source, e.g. LASPPPA open data" aria-label="Source name" className={inputCls} {...FIELDS.saveExternalGisLayer.sourceName} />
+        <input value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} placeholder="https://…/zoning.geojson" aria-label="GeoJSON URL" className={inputCls} {...FIELDS.saveExternalGisLayer.sourceUrl} />
+        <button type="button" disabled={!layer.trim() || !sourceUrl.trim() || save.isPending}
+          onClick={() => save.mutate()} className={primaryBtn}>
+          {save.isPending ? "Checking…" : "Register layer"}
+        </button>
+      </div>
+      {message && <p className="mt-2 text-sm font-medium text-[var(--success)]" role="status">{message}</p>}
+      {error && <ErrorLine error={error} />}
+    </div>
+  );
 }
