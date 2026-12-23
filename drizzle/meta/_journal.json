@@ -99,6 +99,48 @@
       "when": 1797931489152,
       "tag": "0014_payment_provider_checkout",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1797984701089,
+      "tag": "0015_phase1_reliability_indexes_resets_dedupe",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1797985136042,
+      "tag": "0016_phase2_ai_test_results",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1797986154433,
+      "tag": "0017_phase3_core_division_functionality",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1797987858096,
+      "tag": "0018_phase4_platform_connections",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1797988764334,
+      "tag": "0019_phase5_advanced_intelligence",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1797989312798,
+      "tag": "0020_phase6_production_global_expansion",
+      "breakpoints": true
     }
   ]
 }

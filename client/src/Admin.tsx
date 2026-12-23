@@ -4,6 +4,7 @@ import { api, type ApiResponse } from "./api";
 import { DeleteBtn, Empty, ErrorLine, FIELDS, Field, Panel, Stats, errMsg, ghostBtn, inputCls, primaryBtn } from "./ui";
 import { StatusPill } from "./ProjectRecord";
 import { BillingRegister, PermissionMatrix } from "./AdminOps";
+import { AcceptancePanel, DeploymentPanel, MonitoringPanel, SecurityPanel } from "./AdminProduction";
 
 type Admin = ApiResponse<typeof api, "getAdmin">;
 type AccessUser = Admin["users"][number];
@@ -48,7 +49,9 @@ const INT_STATUS: Record<string, string> = {
 
 const SECTIONS = [
   ["users", "Users & roles"], ["permissions", "Permissions"], ["billing", "Billing"],
-  ["integrations", "Integrations"], ["audit", "Audit log"], ["data", "Data & security"],
+  ["integrations", "Integrations"], ["health", "Health & performance"],
+  ["security", "Security checklist"], ["acceptance", "Acceptance report"],
+  ["deployment", "Deployment"], ["audit", "Audit log"], ["data", "Data & security"],
 ] as const;
 
 export function AdminPage({ onOpenProject, onRoadmap }: {
@@ -93,10 +96,14 @@ export function AdminPage({ onOpenProject, onRoadmap }: {
           </nav>
 
           <div className="mt-6">
-            {section === "users" && <Users d={d} />}
+            {section === "users" && <div className="space-y-6"><Users d={d} /><PasswordResets /></div>}
             {section === "permissions" && <div className="space-y-6"><PermissionMatrix /><Permissions /></div>}
             {section === "billing" && <div className="space-y-6"><BillingRegister /><Billing d={d} onRoadmap={onRoadmap} /></div>}
             {section === "integrations" && <Integrations d={d} />}
+            {section === "health" && <MonitoringPanel />}
+            {section === "security" && <SecurityPanel />}
+            {section === "acceptance" && <AcceptancePanel />}
+            {section === "deployment" && <DeploymentPanel />}
             {section === "audit" && <Audit d={d} onOpenProject={onOpenProject} />}
             {section === "data" && <DataSecurity d={d} />}
           </div>
@@ -184,6 +191,103 @@ function Users({ d }: { d: Admin }) {
   );
 }
 
+/**
+ * Password recovery, founder side. No email service is connected, so codes
+ * are issued here and passed to the user directly — labelled honestly in
+ * the UI. A code shows once, expires in 2 hours, works once, and issuing
+ * a new one revokes earlier unused codes for that account.
+ */
+function PasswordResets() {
+  const qc = useQueryClient();
+  const [email, setEmail] = useState("");
+  const [issued, setIssued] = useState<{ code: string; email: string; expiresAt: string } | null>(null);
+  const [error, setError] = useState("");
+  const resets = useQuery({
+    queryKey: ["password-resets"],
+    queryFn: () => api.getPasswordResetRequests({}),
+  });
+  const issue = useMutation({
+    mutationFn: (target: string) => api.issuePasswordReset({ email: target }),
+    onSuccess: (r) => {
+      setError(""); setIssued(r);
+      qc.invalidateQueries({ queryKey: ["password-resets"] });
+    },
+    onError: (e) => { setIssued(null); setError(errMsg(e, "Couldn't issue a reset code.")); },
+  });
+  const rows = resets.data?.requests ?? [];
+  return (
+    <Panel title="Password recovery — founder-issued codes"
+      sub="ARCHSPHERE has no email service connected yet, so there is no automatic reset email. When a user taps “Forgot your password?” on the sign-in screen, their request appears here. Issue a one-time code and pass it to them directly (for example by phone or message); they enter it on the sign-in screen with a new password. Codes expire in 2 hours, work once, and issuing a new one cancels earlier unused codes.">
+      {resets.isPending && <p className="mt-4 text-sm text-[var(--dim)]">Reading reset requests…</p>}
+      {resets.isError && (
+        <div className="mt-4" role="alert">
+          <p className="text-sm font-semibold text-red-300">Couldn't load reset requests.</p>
+          <button type="button" disabled={resets.isFetching} onClick={() => void resets.refetch()}
+            className="mt-2 min-h-11 rounded-md bg-[#c19a5b] px-5 text-sm font-bold text-[#221806] disabled:opacity-60">
+            {resets.isFetching ? "Retrying…" : "Retry"}
+          </button>
+        </div>
+      )}
+      {resets.data && rows.length === 0 && (
+        <p className="mt-4 text-sm leading-relaxed text-[var(--dim)]">
+          No reset requests waiting and no live codes. A forgotten password is recoverable from here.
+        </p>
+      )}
+      {rows.length > 0 && (
+        <ul className="mt-4 space-y-2">
+          {rows.map((r) => (
+            <li key={r.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--border)] px-4 py-3">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-bold leading-tight">{r.email}</span>
+                <span className="block text-sm text-[var(--dim)]">
+                  {r.status === "requested"
+                    ? `Requested ${r.createdAt.slice(0, 10)} — waiting for you to issue a code`
+                    : `Code issued — expires ${r.expiresAt ? new Date(r.expiresAt).toLocaleString() : "soon"}`}
+                </span>
+              </span>
+              <button type="button" disabled={issue.isPending} onClick={() => issue.mutate(r.email)}
+                className="min-h-11 rounded-md bg-[#c19a5b] px-4 text-sm font-bold text-[#221806] disabled:opacity-60">
+                {r.status === "requested" ? "Issue reset code" : "Issue a fresh code"}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form className="mt-4 flex flex-wrap items-end gap-2" onSubmit={(e) => {
+        e.preventDefault();
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) {
+          setError("Enter the account email to issue a code for."); return;
+        }
+        setError(""); issue.mutate(email.trim());
+      }}>
+        <label className="min-w-0 flex-1">
+          <span className="font-mono text-[10px] font-bold tracking-[0.16em] text-[var(--dim)]">
+            ISSUE A CODE FOR AN ACCOUNT EMAIL
+          </span>
+          <input aria-label="Account email for reset code" type="email" value={email}
+            onChange={(e) => setEmail(e.target.value)} placeholder="user@example.com"
+            className={`${inputCls} mt-1.5`} {...FIELDS.issuePasswordReset.email} />
+        </label>
+        <button type="submit" disabled={issue.isPending}
+          className="min-h-11 rounded-md border border-[#c19a5b]/70 px-4 text-sm font-bold text-[#f7e3c0] disabled:opacity-60">
+          {issue.isPending ? "Issuing…" : "Issue code"}
+        </button>
+      </form>
+      <ErrorLine error={error} />
+      {issued && (
+        <div className="mt-4 rounded-xl border border-emerald-500/40 bg-emerald-500/[0.07] px-4 py-3" role="status">
+          <p className="text-sm font-bold">Reset code for {issued.email} — shown once, pass it to the user directly:</p>
+          <p className="mt-2 select-all break-all rounded-md bg-black/30 px-3 py-2 font-mono text-sm font-bold tracking-wider">{issued.code}</p>
+          <p className="mt-2 text-sm text-[var(--dim)]">
+            Expires {new Date(issued.expiresAt).toLocaleString()}. They enter it under
+            “Forgot your password?” on the sign-in screen, with a new password.
+          </p>
+        </div>
+      )}
+    </Panel>
+  );
+}
+
 function UserForm({ existing, onDone, onCancel }: {
   existing: AccessUser | null; onDone: () => void; onCancel: () => void;
 }) {
@@ -234,7 +338,7 @@ function Permissions() {
   return (
     <div className="space-y-6">
       <Panel title="The permission model"
-        sub="Workspace boundaries are enforced on the server today — every account is separated from every other. These team roles sit inside shared projects as that opens, written down before they ship because retrofitting boundaries is how client data leaks.">
+        sub="Enforced on the server today: workspace boundaries separate every account, and the capability matrix below gates writes for accounts an organisation lists as active internal members. A solo account owns its workspace. Shared-project login for invited team members is still on the roadmap — until it opens, a team member's access role gates who can be recorded as an approver.">
         <ul className="mt-4 divide-y divide-[var(--border)]">
           {ROLES.map((r) => (
             <li key={r.name} className="grid gap-2 py-4 sm:grid-cols-[minmax(0,3fr)_minmax(0,7fr)]">
@@ -324,7 +428,7 @@ function Integrations({ d }: { d: Admin }) {
   });
   return (
     <Panel title="Integrations & interoperability"
-      sub="Professionals shouldn't have to abandon the tools they already use. None of these is connected today — record where each one actually stands, so the roadmap argues from evidence instead of logos.">
+      sub="Professionals shouldn't have to abandon the tools they already use. The Integrations view carries the proven status of each one (Working / Partially working / Roadmap / Not connected); here you record your intention for each, so the roadmap argues from evidence instead of logos.">
       <p className="mt-3 rounded-lg bg-[var(--bg)] px-4 py-3 text-sm leading-relaxed text-[var(--dim)]">
         <span className="font-bold text-[var(--text)]">What exchanges today:</span> DXF plans and
         concept handoffs, plan SVG and schedule-of-areas CSV from Studio, the BIM Explorer grid as
@@ -446,11 +550,14 @@ function DataSecurity({ d }: { d: Admin }) {
         </p>
       </Panel>
 
+      <PlatformHealth />
+
       <Panel title="Security, as it stands">
         <ul className="mt-3 space-y-3 text-sm leading-relaxed">
           {([
-            ["Working today", "The workspace is private on the server. Every action except the public launch form checks the authenticated owner, so projects, documents, costs and requests can't be reached by guessing a screen. Approvals require a named person, AI citations are restricted to records you hold, and important actions are audited."],
-            ["Not yet, and needed before teams", "Accounts with multi-factor authentication, organisation and project boundaries, role-based permissions enforced per record, session controls, backup and disaster-recovery commitments, security monitoring and an incident response plan."],
+            ["Working today", "Workspaces are private on the server: every action checks the authenticated owner or account, so projects, documents, costs and requests can't be reached by guessing a screen. The permission matrix is enforced server-side on gated writes — an account an organisation lists as an active internal member holds that role, and a team member recorded as viewer or contributor cannot be named as an approver. Approvals require a named person, AI citations are restricted to records you hold, and important actions are audited."],
+            ["Sessions, honestly", "A signed-in account's session token is held in the browser's local storage and sent with each action; this runtime offers no httpOnly-cookie channel for action calls, so any script running in the page context could read it. The mitigations in place: only a hash of the token is stored on the server, sessions expire after 14 days, the token rotates daily while in use, sign-out and password change revoke it, and expired sessions are purged on a schedule. The founder workspace needs no token at all."],
+            ["Not yet, and needed before teams", "Multi-factor authentication, shared-project login for invited team members (the matrix gates organisation-mapped accounts today), read-side rate masking per role, backup and disaster-recovery commitments, security monitoring and an incident response plan."],
             ["Before customer data", "Contracts that make data ownership and permitted use explicit, privacy obligations by jurisdiction, encryption commitments, retention and deletion rules, and qualified legal review of liability boundaries."],
           ] as [string, string][]).map(([k, v]) => (
             <li key={k}>
@@ -461,5 +568,73 @@ function DataSecurity({ d }: { d: Admin }) {
         </ul>
       </Panel>
     </div>
+  );
+}
+
+function PlatformHealth() {
+  const qc = useQueryClient();
+  const health = useQuery({
+    queryKey: ["platform-health"],
+    queryFn: () => api.getPlatformHealth({}),
+  });
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const maintenance = useMutation({
+    mutationFn: () => api.runPlatformMaintenance({}),
+    onSuccess: (r) => {
+      setMessage(
+        `Maintenance ran: ${r.purgedSessions} expired session${r.purgedSessions === 1 ? "" : "s"} purged, ` +
+        `${r.totalOrphans} orphaned record${r.totalOrphans === 1 ? "" : "s"} found.`,
+      );
+      setError("");
+      qc.invalidateQueries({ queryKey: ["platform-health"] });
+    },
+    onError: (e) => setError(errMsg(e, "Maintenance couldn't run. Try again.")),
+  });
+  const h = health.data;
+  return (
+    <Panel title="Platform health & maintenance"
+      sub="Founder-only. Expired sessions are purged and the database is checked for orphaned records — rows pointing at a project, room, document or account that no longer exists — on a daily schedule and on demand here.">
+      {health.isPending ? (
+        <p className="mt-3 text-sm text-[var(--dim)]" role="status">Reading platform health…</p>
+      ) : health.isError || !h ? (
+        <>
+          <ErrorLine error={errMsg(health.error, "Platform health couldn't load.")} />
+          <button type="button" onClick={() => health.refetch()} className={`${ghostBtn} mt-2`}>Retry</button>
+        </>
+      ) : (
+        <>
+          <div className="mt-4">
+            <Stats items={[
+              ["Accounts", String(h.accounts)],
+              ["Active sessions", String(h.activeSessions), `${h.sessionDays}-day lifetime, daily rotation`],
+              ["Expired sessions waiting", String(h.expiredSessions)],
+              ["Orphaned records", String(h.totalOrphans),
+                h.totalOrphans ? "see breakdown below" : "every reference resolves"],
+            ]} />
+          </div>
+          {h.totalOrphans > 0 && (
+            <ul className="mt-3 space-y-1 text-sm text-[var(--dim)]">
+              {h.orphans.map((row) => (
+                <li key={row.table}>
+                  <span className="font-mono text-xs">{row.table}</span> — {row.count} row{row.count === 1 ? "" : "s"} point at a missing parent
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
+            Checked {new Date(h.checkedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.
+            The orphan check stands in for database foreign keys, which can't be retrofitted onto
+            live tables without rebuilding them; it reports, it never deletes your records.
+          </p>
+        </>
+      )}
+      <button type="button" disabled={maintenance.isPending}
+        onClick={() => maintenance.mutate()} className={`${primaryBtn} mt-4`}>
+        {maintenance.isPending ? "Running maintenance…" : "Run maintenance now"}
+      </button>
+      {message && <p className="mt-2.5 text-sm text-emerald-700 dark:text-emerald-300" role="status">{message}</p>}
+      <ErrorLine error={error} />
+    </Panel>
   );
 }

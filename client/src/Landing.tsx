@@ -1,9 +1,13 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import heroImg from "./assets/cover-residential.webp";
-import commercialImg from "./assets/cover-commercial.webp";
-import constructionImg from "./assets/cover-construction.webp";
-import twinImg from "./assets/twin.webp";
+import heroImg from "./assets/cover-residential-1024.webp";
+import hero640 from "./assets/cover-residential-640.webp";
+import hero1600 from "./assets/cover-residential-1600.webp";
+import commercialImg from "./assets/cover-commercial-640.webp";
+import constructionImg from "./assets/cover-construction-640.webp";
+import twinImg from "./assets/twin-1024.webp";
+import twin640 from "./assets/twin-640.webp";
+import twin1600 from "./assets/twin-1600.webp";
 import { api } from "./api";
 import { AUDIENCES, DIVISIONS, STAGES } from "./data";
 import { COMMISSIONS, ILLUSTRATIVE, PLANS, ngn, planAmount } from "./plans";
@@ -210,7 +214,7 @@ export function Landing({ onEnter, onAuth, user, onSignOut }: {
             </dl>
           </div>
           <figure className="lg:pl-2">
-            <img src={heroImg}
+            <img src={heroImg} srcSet={`${hero640} 640w, ${heroImg} 1024w, ${hero1600} 1600w`} sizes="(max-width: 1024px) 100vw, 50vw" fetchPriority="high"
               alt="Concept illustration of a modern building at dusk, warm bronze light against graphite, blueprint lines on the ground"
               className="w-full rounded-xl border border-[#2fb6d9]/30 object-cover shadow-2xl shadow-black/50" />
             <figcaption className="mt-2.5 font-mono text-[11px] text-slate-400">
@@ -233,7 +237,7 @@ export function Landing({ onEnter, onAuth, user, onSignOut }: {
           </p>
           <div className="mt-7 grid gap-3 sm:grid-cols-3">
             {([
-              [heroImg, "Homes & apartments", "Land to handover, one record", "Concept illustration of a residential building at dusk"],
+              [hero640, "Homes & apartments", "Land to handover, one record", "Concept illustration of a residential building at dusk"],
               [commercialImg, "Towers & commercial", "Height, cores, wind, cost and programme", "Concept illustration of a commercial tower"],
               [constructionImg, "Bridges, roads & infrastructure", "Spans, alignments, civil works → Twin", "Concept illustration of construction becoming a digital twin"],
             ] as const).map(([src, title, line, alt]) => (
@@ -483,7 +487,7 @@ export function Landing({ onEnter, onAuth, user, onSignOut }: {
             </div>
           </div>
           <figure>
-            <img src={twinImg}
+            <img src={twinImg} srcSet={`${twin640} 640w, ${twinImg} 1024w, ${twin1600} 1600w`} sizes="(max-width: 1024px) 100vw, 50vw" loading="lazy"
               alt="A finished building at dusk beside its translucent cyan digital twin showing structure and services"
               className="w-full rounded-xl border border-[var(--border)] object-cover" />
             <figcaption className="mt-2 font-mono text-xs text-[var(--dim)]">

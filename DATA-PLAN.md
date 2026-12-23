@@ -267,3 +267,304 @@ provider; completeness audit. No demo data anywhere; nothing to GitHub.
   "Projects" tile opening an invalid project tab. Empty Command Centre now
   surfaces Location & weather, Interactive 3D and Payments panels with real
   actions. Sandbox test rows stay in the sandbox database only.
+
+### Phase 2 — AI Intelligence (2026-12-23)
+- Orchestration layer in `server/src/intelligence.ts`: discipline
+  classification (architecture, design, site, structural, civil, mechanical,
+  electrical, plumbing/drainage, fire safety, construction management,
+  quantity surveying, material intelligence, procurement, project
+  management, building operations) routing the Coordinator to specialist
+  workflows; explicitly chosen specialists are respected with the discipline
+  lens applied. No external source added.
+- Each of the 11 agents has a per-agent system prompt, method and prioritised
+  context slice of the project record (Cost: BOQ/procurement/recorded market
+  prices; Regulations: standards + jurisdiction; Engineering: checks/calc
+  sheets; Site: site/weather/constraints). Facts are capped per list and
+  overall (~9.5k chars); prompt size and inference duration are logged
+  server-side (`ai_generate` / `ai_expand`).
+- Project context now includes recorded market prices for the project's
+  country/currency with source/date/verification; documents remain
+  titles/categories only. Deterministic guardrails: safety-critical /
+  certification flagging with refusal copy, exact-cost missing-information
+  naming from the record, and stripping money amounts with no recorded
+  derivation (arithmetic on recorded figures is allowed).
+- Transparency fields per answer: verified, project records, assumptions,
+  estimates, recommendations, missing, limitations, uncertainty, sources,
+  confidence, discipline/routing and sections read.
+- History: last 10 messages + recent cross-agent exchanges on the same
+  project/workspace; expand receives the same retrieved facts and surfaces
+  failure as a quiet note. `getIntelligence` is paginated (conversations +
+  latest messages, load-more both ways).
+- AI test suite: 36 recorded tests (`ai_test_results`, migration 0016) with
+  question, expected behaviour, result and status. Deterministic runs check
+  the orchestration layer with no credit; live runs use the real pipeline in
+  a titled test conversation. Sandbox verification 2026-12-23: 36/36
+  deterministic; live passes for exact-cost refusal (no project), stamping
+  refusal, bungalow programme, and project-aware material cost on a seeded
+  sandbox test project, plus follow-up and expand. Sandbox rows stay in the
+  sandbox database only. Payments untouched (NOT CONNECTED), prices and the
+  15% annual discount unchanged.
+
+### Phase 3 — Core division functionality (2026-12-23)
+- Hash routing (`client/src/App.tsx`): every view has a stable deep link
+  (`#/project/<id>/<division>`, `#/billing`, `#/design-studio`, …); refresh
+  restores the exact view, browser back/forward walk real history, and a
+  signed-out workspace deep link is remembered and honoured after sign-in.
+- Performance: React.lazy code-splitting across Landing/Auth/workspace
+  divisions (verified with a splitting build: ~430 KB entry chunk, heavy
+  PDF/Documents and Dashboard/Recharts chunks load on demand). The Muse
+  runtime currently requires exactly one JS bundle in the staged client
+  ("CVM build: expected exactly one JS bundle… found 41"), so inside this
+  runtime the chunks are inlined into one bundle and the under-1 MB
+  initial-JS target cannot be met without removing functionality; the lazy
+  structure splits properly on a standard web deployment. Cover images now
+  ship responsive WebP derivatives (640/1024/1600w, q72) generated from the
+  existing owned illustrations — e.g. residential 816 KB → 33/80/176 KB —
+  wired via srcSet/sizes; hero fetchPriority high, below-fold lazy.
+- Fonts self-hosted: Archivo variable + IBM Plex Mono 400/500/600 latin
+  WOFF2 subsets downloaded from Google Fonts on 2026-12-23 into
+  `client/src/assets/fonts/`; the render-blocking Google Fonts CSS @import
+  is removed. No other external source added in this phase; division
+  records remain user-entered or derived from the project model.
+- Schema/migration 0017: BOQ labour/material/equipment rate split; site
+  nearby-infrastructure/slope/drainage/planning fields; room wall
+  thickness; schedule baseline/assignee/milestone; procurement PO number,
+  expected/delivered dates and delivery note; team access role; directory
+  services/qualifications/portfolio; model-element plan geometry
+  (x/y/width/depth/rotation); calc-sheet method/assumptions/references;
+  meter-reading source; new tables `plan_snapshots`,
+  `boq_change_proposals`, `boq_revisions`.
+- Studio: placed doors/windows/stairs/fixtures/furniture/columns/services
+  on the true-scale plan (drag, edit, schedules), wall-thickness bands,
+  250/100 mm snap with alignment guides, measurement tool, dimension
+  lines, session undo/redo, named plan snapshots with restore recorded in
+  the impact trail. Drawing pack schedules (door/window/fixture/material)
+  measure the placed elements. Design Studio parses parlours, study,
+  laundry, guest toilets and multi-car garages, shows a structured
+  programme and missing-information questions, and the conceptual plan is
+  editable (drag/resize/add/remove/reset) with rear/side elevations and a
+  section; status stays conceptual/preliminary/under-review/revised.
+- Engineering: five new preliminary calcs (beam bending/shear, voltage
+  drop, drainage gradient/stack, access ramp, cut/fill) alongside the
+  existing eight, all with inputs/units/method/assumptions/references/
+  review status/named checker; equipment schedule from model elements and
+  Twin assets; geometry clash detection across disciplines raising
+  assigned coordination topics. Nothing is certified.
+- Site: infrastructure/slope/drainage/planning fields plus a downloadable
+  PDF site analysis report; unrecorded items are named as unavailable, no
+  GIS/contours/regulations invented.
+- Build: BOQ rate build-up validation, PDF + CSV export, frozen numbered
+  revisions, and approval-gated change proposals — model drift, manual
+  variations and awarded quotation prices propose changes that only a
+  named approver applies; the approved budget never moves silently.
+  Procurement carries PO numbers (auto-issued on award), expected/delivered
+  dates and overdue-delivery flags; programme carries baselines, assignees,
+  milestones and delay-vs-baseline; budget alerts at 90% and over budget.
+- Connect: profile services/qualifications (labelled self-declared until
+  verified)/portfolio, team access roles, honest mail-app invitation
+  delivery wording, and the seven-step quotation-to-order workflow.
+- Twin: reading source recorded per reading, last-read age and explicit
+  "not live" labelling, service overdue/due-soon notifications, and
+  as-built completeness with named gaps. No simulated sensor data.
+- Payments untouched: Paystack/Flutterwave remain NOT CONNECTED; prices
+  and the 15% annual discount unchanged. Sandbox test rows stay in the
+  sandbox database only.
+- Phase 3 sandbox verification (2026-12-23): audit pass (desktop + phone,
+  no console errors, no mobile overflow, responsive cover variants served).
+  Fresh sign-up in probe UI → clean workspace; Design Studio interpreted
+  "seven-bedroom bungalow, two parlours, kitchen, dining, study, laundry,
+  guest toilets, two-car garage" into 7/2/study/laundry/guest-toilet/2-car
+  programme (19 spaces) with missing-information questions; project created
+  through the UI with manual coordinates; Studio snap/measure/undo toolbar,
+  Build BOQ-control panel, Engineering 13 preliminary calcs with method,
+  Twin reading saved with recorded source, Connect view — all at phone
+  width. Hash deep-link restore verified by full reload at `#/billing`
+  (same address reopened, NOT CONNECTED + Annual −15% shown). Server
+  actions verified in sandbox: rate build-up validation rejects a split
+  that doesn't add up; plan snapshot saved; BOQ revision frozen with
+  splits; proposal approved by named decider applied quantity 24→27;
+  create-from-design placed conceptual doors/windows; payment providers
+  confirmed NOT CONNECTED. Not verified live: PDF downloads (probe cannot
+  capture downloads), place-search/weather network calls (blocked in
+  probe), geometry-clash topic creation through the UI (elements seeded;
+  clash run is client-side), GitHub/Vercel copies (not updated this phase).
+
+## Phase 4 — Platform connections (2026-12-23)
+
+- Migration `0018_phase4_platform_connections.sql`: rooms.height_m;
+  documents gain doc_number (stable across versions), review_status,
+  access_level, uploaded_by, description; activity_log gains division,
+  entity_type/id, previous/new value, approval_status; model_elements gain
+  fire_rating, thermal_value, acoustic_value, unit_cost; app_sessions gains
+  last_seen_at. New tables: element_links (explicit graph relationships),
+  document_reviews (named review/approval records), change_proposals
+  (Design Change Impact Engine register). Unique indexes already in
+  migration 0008 now mirrored as `.unique()` in schema.ts. No new external
+  source; no provenance URLs added. Payments and prices untouched
+  (Paystack/Flutterwave remain NOT CONNECTED; annual discount stays 15%).
+- Building Intelligence Graph is component-level: rooms and elements
+  (wall/door/window/slab/column/beam/foundation/roof/circulation/service)
+  carry geometry, material, cost and fire/thermal/acoustic properties;
+  edges include opening-in-wall, served/supported by, priced in BOQ
+  section, measured into quantities, documents, checks, revisions, assets,
+  team, plus team-stated element_links (element/room/document/BOQ line/
+  revision/asset/check/calc).
+- Design Change Impact Engine: `simulateElementChange` generalises the
+  wall simulation to rooms and all component kinds across architecture,
+  engineering, quantities, cost (recorded BOQ rates or element unit cost
+  only — unconvertible units are honestly unpriced), openings, performance,
+  construction/procurement, documentation, programme, Twin. Schedule days
+  are never invented. `proposeChange` raises proposal + approval + decision
+  + impact reviews changing nothing; `decideChangeProposal` requires the
+  approve capability and a named decider, refuses stale proposals and
+  team viewers/contributors as approvers, applies only the targeted
+  property, and turns a priced cost impact into a pending BOQ change
+  proposal — the approved budget never moves silently.
+- Central Document Control: one register for all divisions (expanded
+  categories incl. architectural/structural/MEP drawings, specifications,
+  BOQs, contracts, quotations, invoices, inspection records,
+  correspondence, handover), stable DOC numbers, version history with
+  supersede, holding area, search/filters, preview/download, named
+  reviews, access levels (approvers-only withholds the file server-side;
+  project_team is recorded, not yet distinctly enforced), audit history.
+  Build CDE reads/writes the same rows.
+- Project Intelligence Timeline: project creation, design changes,
+  document uploads/revisions/reviews, AI reports, engineering reviews,
+  approvals, budget/cost changes, procurement, construction, inspections,
+  handover — with who/when/entity/previous→new/approval status, division
+  and kind filters, latest 160 entries. Connected shows the
+  Site→Studio→Engineering→Build→Connect→Twin flow with per-division record
+  and pending-review counts; Intelligence agents receive pending proposals,
+  document-control state and graph links as citable context.
+- Permissions enforced server-side: capability matrix (incl. new
+  manage_documents) gates writes. Founder = Owner; an account listed as an
+  active internal organisation member (matched by email, matrix role)
+  holds that role; any other account owns its workspace. Team accessRole
+  gates approval naming. Shared-project login for invited team members and
+  read-side rate masking remain roadmap. Organisation member UI now offers
+  matrix roles + activation so the mapping is reachable.
+- Sessions: 14-day lifetime (was 30), daily rotation via refreshSession,
+  hashed token storage, revocation on sign-out/password change, expired
+  purge on issue and via scheduled daily `runPlatformMaintenance`
+  (cron `archsphere-daily-maintenance`, installed 2026-12-23, first run
+  pending at delivery). Token remains in localStorage — the runtime offers
+  no httpOnly-cookie channel for action calls; the risk and mitigations
+  are stated in Administration. Orphan check (aggregate counts, report
+  only) stands in for retrofitted FK constraints.
+- Phase 4 sandbox verification (2026-12-23): audit pass (desktop + phone,
+  no console errors, no mobile overflow). Fresh sign-up in probe UI →
+  clean workspace; project created through the UI at phone width;
+  Connected division flow, impact panel and Impact & Graph tab rendered.
+  Server actions verified in sandbox with a seeded clinic project (rooms,
+  wall/door/slab/column/service, priced BOQ, approver + viewer team):
+  component graph with properties and opening/priced/served edges; wall
+  225→300mm simulation honestly unpriced (m² rate vs m³), slab 175→200mm
+  priced NGN 1,026,600 from the recorded rate, door widening priced from
+  recorded unit cost; proposal raised changing nothing, viewer approver
+  refused, named approver applied the slab change and a pending BOQ
+  proposal was created; documents DOC-0001 v1→v2 same number, holding
+  area for non-conforming drawing name, named review approval, viewer
+  review refused, explicit graph link stated; timeline shows
+  previous→new and approval status; organisation-mapped Viewer account
+  refused author_model server-side with a clear error; maintenance ran
+  (0 expired, 0 orphans), fresh session correctly not rotated, payment
+  providers confirmed NOT CONNECTED. Not verified live: founder-only
+  platform-health panel (no founder identity in sandbox invoke; action
+  correctly refuses non-owners), scheduled maintenance first run,
+  document file upload/preview through the probe UI (verified via action),
+  GitHub/Vercel copies (not updated this phase).
+
+## Phase 5 — Advanced Intelligence (23 Dec 2026)
+
+Built on the existing sourced ledger; no prices, suppliers or economic
+figures seeded, and no live feed claimed: Market states plainly that no
+live supplier/market-data feed is connected and stays empty until sourced
+records are added. Added: workspace local material categories, price-
+movement alerts evaluated only on recorded observations, regional
+comparison with last-reported availability, state/city filters, economic
+indicators with region/city, quantified BOQ exposure (unit-matched lines
+only, delivery included where recorded) and proposeMarketRepricing which
+raises BOQ change proposals for named approval without moving the
+approved budget. Design Studio gained an on-screen conceptual site
+layout (PDF pack already carried programme/plan/elevations/section/site
+layout/schedules with title blocks and explicit status). Coordination:
+register-level IFC4 STEP export (spatial structure, spaces, element
+register + properties; solid geometry not written, IFC import not
+supported — both labelled in-product) and BCF-style topic import with
+status/assignee preserved and open-topic dedupe; packaged BCF 3.0
+viewpoints/snapshots not read yet. Predictive maintenance now shows
+source data, assumptions and confidence per asset and states no sensor
+feed is connected. Project report centre on Overview: summary, cost,
+progress, risk, site and handover PDFs generated from actual records
+with dates; unrecorded items reported as not recorded. Payments
+untouched (Paystack/Flutterwave stay NOT CONNECTED), prices and the 15%
+annual discount unchanged. Sandbox-tested as a fresh signed-up user with
+a seeded test project (cement BOQ line, three sourced test prices, alert
+triggered at +15%, exposure NGN 4.66m incl. delivery, proposal raised
+with BOQ rate unchanged, BCF import + dedupe). Not verified live:
+IFC file opening in a third-party BIM tool, report PDF download through
+the probe UI, GitHub/Vercel copies (not updated this phase).
+
+## Phase 6 — Production and global expansion (2026-12-23)
+
+Migration `drizzle/0020_phase6_production_global_expansion.sql` adds
+`payment_attempts.mode`, `supplier_submissions`, `platform_events`,
+`acceptance_records` and `deployment_records`. Nothing is seeded.
+
+- Payments: `getPaymentStatus` computes per-provider mode, key saved
+  (masked), last server-to-server verification, attempt counts and a
+  five-item test-checkout checklist. Live checkout is refused
+  server-side (`startCheckout`) and not presented on invoices until a
+  test-mode payment has verified. Paystack/Flutterwave remain NOT
+  CONNECTED — no key was connected in this phase — and billing stays
+  invoice-first. Prices and the 15% annual discount are unchanged.
+- Supplier integrations: manual submission + named-verifier workflow
+  (`submitSupplierSubmission` / `decideSupplierSubmission`); the
+  verifier cannot be the submitter. Verified prices enter
+  `material_prices` as `supplier_submitted`/`verified`; verified
+  products enter Connect `products`. No live supplier feed exists and
+  the UI labels it NOT CONNECTED.
+- Global Standards Library (`#/standards`): recorded standards grouped
+  by country/jurisdiction with source/date from the existing
+  `standards` table; project jurisdictions and countries with nothing
+  recorded are marked unknown — not yet recorded. No regulations are
+  seeded or invented. Weather remains Open-Meteo (provenance above).
+- Integrations (`#/integrations`): honest Working / Partially working
+  / Roadmap / Not connected catalogue (IFC4, BCF, Revit/AutoCAD,
+  Archicad, Procore, Trimble Connect, Esri GIS, Open-Meteo,
+  Chaos/Twinmotion/Unreal, SAF/IFC, payments, supplier feed).
+  Founder recorded intention is shown separately and never upgrades
+  proven status.
+- Monitoring: every action is wrapped; failures and slow actions are
+  recorded in `platform_events` by category with sanitised messages
+  (emails, keys and long tokens scrubbed; request arguments never
+  stored), pruned after 90 days by the existing daily maintenance.
+  Founder-only Administration health panel shows recent errors, slow
+  actions and measured timings (client page/dashboard load, server
+  dashboard/AI/weather, database response measured on load), with the
+  known Vercel cold-start / Blob-backed database cost stated.
+- Security: founder checklist with evidence and limitations;
+  sign-in rate limiting (8 failures per account in 15 minutes pauses
+  attempts; only a SHA-256 hash of the email is stored).
+- Acceptance: `runAcceptanceChecks` writes evidence-based rows for
+  Phases 1–6 features (status, problem, changes, test, result,
+  limitations); features without evidence stay "Implemented but not
+  verified". Founder can edit rows after manual testing.
+- Deployment: development/staging/production labelling, founder-recorded
+  deployment records (latest live per environment), environment-variable
+  protection note (secret values never shown) and rollback instructions.
+  No domain was bought and no plan upgraded.
+
+Sandbox verification (2026-12-23): fresh signed-up user at phone width
+opened Billing (both providers NOT CONNECTED, invoice-first, checklist
+incomplete), submitted a supplier price, self-verification was refused,
+an independent named verifier verified it into the Market ledger,
+recorded a standard and saw 248 countries marked unknown, and opened
+Integrations (1 Working, 2 Partially working, 2 Roadmap, 7 Not
+connected). Founder-only production actions correctly refused the
+signed-up user. The sandbox probe runs as a public visitor, so the
+founder Administration panels (health, security, acceptance run,
+deployment records) were not exercised live in the probe; they build
+and are server-gated to the platform owner. Real Paystack/Flutterwave
+test checkout remains unverified because no publishable key exists.
+No new external source was added in Phase 6.

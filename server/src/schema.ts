@@ -93,6 +93,11 @@ export const boqItems = sqliteTable("boq_items", {
     .notNull()
     .default("unknown"),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }),
+  /** Rate build-up: labour + material + equipment should equal `rate`
+   * when recorded; all zero means the split was not recorded. */
+  labourRate: real("labour_rate").notNull().default(0),
+  materialRate: real("material_rate").notNull().default(0),
+  equipmentRate: real("equipment_rate").notNull().default(0),
   createdAt: createdAt(),
 });
 
@@ -129,6 +134,11 @@ export const siteAnalyses = sqliteTable("site_analyses", {
   longitude: real("longitude"),
   sourceName: text("source_name").notNull().default(""),
   sourceDate: text("source_date"),
+  /** Phase 3 site depth: recorded, never invented. Blank = not recorded. */
+  nearbyInfrastructure: text("nearby_infrastructure").notNull().default(""),
+  slopePct: real("slope_pct"),
+  drainageNotes: text("drainage_notes").notNull().default(""),
+  planningNotes: text("planning_notes").notNull().default(""),
   confidence: text("confidence", { enum: ["unknown", "low", "medium", "high"] })
     .notNull()
     .default("unknown"),
@@ -149,6 +159,10 @@ export const rooms = sqliteTable("rooms", {
   x: real("x").notNull().default(0),
   y: real("y").notNull().default(0),
   finish: text("finish").notNull().default(""),
+  /** Wall thickness around this space, millimetres. */
+  wallThicknessMm: real("wall_thickness_mm").notNull().default(225),
+  /** Clear height of the space in metres; null = not recorded. */
+  heightM: real("height_m"),
   createdAt: createdAt(),
 });
 
@@ -180,6 +194,11 @@ export const scheduleItems = sqliteTable("schedule_items", {
   progress: integer("progress").notNull().default(0),
   /** 4D scope: JSON array of Studio room ids this phase builds. */
   roomIds: text("room_ids").notNull().default("[]"),
+  /** Baseline the item is measured against for delay tracking. */
+  baselineStart: text("baseline_start"),
+  baselineEnd: text("baseline_end"),
+  assignee: text("assignee").notNull().default(""),
+  milestone: integer("milestone", { mode: "boolean" }).notNull().default(false),
   createdAt: createdAt(),
 });
 
@@ -199,6 +218,10 @@ export const procurement = sqliteTable("procurement", {
     .notNull()
     .default("quoted"),
   neededBy: text("needed_by"),
+  poNumber: text("po_number").notNull().default(""),
+  expectedDelivery: text("expected_delivery"),
+  deliveredDate: text("delivered_date"),
+  deliveryNote: text("delivery_note").notNull().default(""),
   createdAt: createdAt(),
 });
 
@@ -220,6 +243,17 @@ export const documents = sqliteTable("documents", {
     .default("shared"),
   /** Versions of one document share a group key; the file itself is never overwritten. */
   groupKey: text("group_key").notNull().default(""),
+  /** Central Document Control (Phase 4): controlled number, stable across versions. */
+  docNumber: text("doc_number").notNull().default(""),
+  /** Review state, separate from CDE filing status. A named reviewer moves it. */
+  reviewStatus: text("review_status", {
+    enum: ["not_reviewed", "in_review", "approved", "changes_requested", "rejected"],
+  }).notNull().default("not_reviewed"),
+  /** Who may open the file: the workspace, named project team, or approvers only. */
+  accessLevel: text("access_level", { enum: ["workspace", "project_team", "approvers"] })
+    .notNull().default("workspace"),
+  uploadedBy: text("uploaded_by").notNull().default(""),
+  description: text("description").notNull().default(""),
   createdAt: createdAt(),
 });
 
@@ -232,6 +266,9 @@ export const teamMembers = sqliteTable("team_members", {
   firm: text("firm").notNull().default(""),
   contact: text("contact").notNull().default(""),
   division: text("division").notNull().default("connect"),
+  /** What this person may do on the project record. */
+  accessRole: text("access_role", { enum: ["viewer", "contributor", "approver", "admin"] })
+    .notNull().default("contributor"),
   createdAt: createdAt(),
 });
 
@@ -257,6 +294,9 @@ export const directoryEntries = sqliteTable("directory_entries", {
   featured: integer("featured", { mode: "boolean" }).notNull().default(false),
   categories: text("categories").notNull().default(""),
   serviceArea: text("service_area").notNull().default(""),
+  services: text("services").notNull().default(""),
+  qualifications: text("qualifications").notNull().default(""),
+  portfolioUrl: text("portfolio_url").notNull().default(""),
   createdAt: createdAt(),
 });
 
@@ -356,6 +396,13 @@ export const activityLog = sqliteTable("activity_log", {
   action: text("action").notNull(),
   entity: text("entity").notNull().default(""),
   detail: text("detail").notNull().default(""),
+  /** Project Intelligence Timeline fields (Phase 4). */
+  division: text("division").notNull().default(""),
+  entityType: text("entity_type").notNull().default(""),
+  entityId: integer("entity_id"),
+  previousValue: text("previous_value").notNull().default(""),
+  newValue: text("new_value").notNull().default(""),
+  approvalStatus: text("approval_status").notNull().default(""),
   createdAt: createdAt(),
 });
 
@@ -433,6 +480,11 @@ export const aiConversations = sqliteTable("ai_conversations", {
 export const aiMessages = sqliteTable("ai_messages", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   conversationId: integer("conversation_id").notNull(),
+  /** For an assistant answer: the user question it answers. A unique partial
+   * index (migration 0015) makes duplicate answers impossible at the DB level. */
+  questionId: integer("question_id"),
+  /** Client-generated key so a retried/double-fired question is saved once. */
+  idempotencyKey: text("idempotency_key").notNull().default(""),
   role: text("role", { enum: ["user", "assistant"] }).notNull(),
   body: text("body").notNull(),
   /** JSON: facts, assumptions, estimates, recommendations, sources, uncertainty, proposed actions. */
@@ -511,6 +563,21 @@ export const modelElements = sqliteTable("model_elements", {
   lengthM: real("length_m"),
   /** Material specification this element is built to. */
   spec: text("spec").notNull().default(""),
+  /** Plan geometry in metres (Phase 3): openings, furniture, fixtures and
+   * services placed on the Studio plan and clash-checked in Engineering.
+   * Null means the element is registered but not placed. */
+  xM: real("x_m"),
+  yM: real("y_m"),
+  widthM: real("width_m"),
+  depthM: real("depth_m"),
+  rotationDeg: real("rotation_deg").notNull().default(0),
+  /** Building Intelligence Graph properties (Phase 4). Blank = not recorded,
+   * never assumed: fire rating, thermal and acoustic performance as stated
+   * on the specification, and the recorded unit cost behind the quantity. */
+  fireRating: text("fire_rating").notNull().default(""),
+  thermalValue: text("thermal_value").notNull().default(""),
+  acousticValue: text("acoustic_value").notNull().default(""),
+  unitCost: real("unit_cost"),
   sourceModel: text("source_model").notNull().default(""),
   notes: text("notes").notNull().default(""),
   createdAt: createdAt(),
@@ -768,6 +835,9 @@ export const calcSheets = sqliteTable("calc_sheets", {
   results: text("results").notNull().default("[]"),
   status: text("status", { enum: ["draft", "checked"] }).notNull().default("draft"),
   checkedBy: text("checked_by").notNull().default(""),
+  method: text("method").notNull().default(""),
+  assumptions: text("assumptions").notNull().default(""),
+  referenceText: text("reference_text").notNull().default(""),
   notes: text("notes").notNull().default(""),
   createdAt: createdAt(),
 });
@@ -825,6 +895,9 @@ export const meterReadings = sqliteTable("meter_readings", {
   unit: text("unit").notNull().default("kWh"),
   cost: real("cost"),
   notes: text("notes").notNull().default(""),
+  /** Where the reading came from. "Manual reading" unless a named meter/
+   * sensor source is recorded — never presented as a live feed. */
+  source: text("source").notNull().default("Manual reading"),
   createdAt: createdAt(),
 });
 
@@ -908,8 +981,8 @@ export const rolePermissions = sqliteTable("role_permissions", {
 export const appUsers = sqliteTable("app_users", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull(),
-  /** Lower-cased; unique across the platform. */
-  email: text("email").notNull(),
+  /** Lower-cased; unique across the platform (migration 0008 index). */
+  email: text("email").notNull().unique(),
   passwordHash: text("password_hash").notNull(),
   passwordSalt: text("password_salt").notNull(),
   profession: text("profession").notNull().default(""),
@@ -925,8 +998,32 @@ export const appSessions = sqliteTable("app_sessions", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   userId: integer("user_id").notNull(),
   /** SHA-256 hash of the session token; the token itself is never stored. */
-  tokenHash: text("token_hash").notNull(),
+  tokenHash: text("token_hash").notNull().unique(),
   expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+  /** Last authenticated use; drives rotation and the expired-session purge. */
+  lastSeenAt: integer("last_seen_at", { mode: "timestamp_ms" }),
+  createdAt: createdAt(),
+});
+
+/**
+ * Password recovery (Phase 1, 23 Dec 2026). There is no email-sending
+ * service connected, so recovery is honest about that: a user requests a
+ * reset, the founder issues a one-time code from Administration and passes
+ * it to the user directly, and the user sets a new password with it.
+ * Only the SHA-256 hash of the code is stored; codes expire in 2 hours,
+ * work once, and issuing a new one revokes earlier unused codes.
+ */
+export const passwordResets = sqliteTable("password_resets", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: integer("user_id").notNull(),
+  email: text("email").notNull(),
+  status: text("status", { enum: ["requested", "issued", "used", "revoked"] })
+    .notNull()
+    .default("requested"),
+  tokenHash: text("token_hash").notNull().default(""),
+  requestedBy: text("requested_by").notNull().default("self"),
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }),
+  usedAt: integer("used_at", { mode: "timestamp_ms" }),
   createdAt: createdAt(),
 });
 
@@ -1197,6 +1294,8 @@ export const economicIndicators = sqliteTable("economic_indicators", {
   workspaceKey: text("workspace_key").notNull(),
   country: text("country").notNull(),
   countryCode: text("country_code").notNull().default(""),
+  region: text("region").notNull().default(""),
+  city: text("city").notNull().default(""),
   indicator: text("indicator").notNull(),
   value: real("value").notNull(),
   unit: text("unit").notNull().default(""),
@@ -1300,6 +1399,8 @@ export const paymentAttempts = sqliteTable("payment_attempts", {
   workspaceKey: text("workspace_key").notNull().default(""),
   userId: integer("user_id"),
   provider: text("provider", { enum: ["paystack", "flutterwave"] }).notNull(),
+  /** Provider mode at checkout: test or live (blank on pre-Phase-6 rows). */
+  mode: text("mode").notNull().default(""),
   reference: text("reference").notNull(),
   providerTransactionId: text("provider_transaction_id").notNull().default(""),
   amount: real("amount").notNull(),
@@ -1310,6 +1411,309 @@ export const paymentAttempts = sqliteTable("payment_attempts", {
   }).notNull().default("initiated"),
   channel: text("channel").notNull().default(""),
   detail: text("detail").notNull().default(""),
+  createdAt: createdAt(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }),
+});
+
+/* ------------------------------------------------------------------ */
+/* Phase 2 AI test suite results. One row per test per run: the       */
+/* question, expected behaviour, actual result and pass/fail status.  */
+/* Deterministic runs check the orchestration layer itself; live runs */
+/* put the question through real generation. Test fixtures are never  */
+/* written into a workspace as project data.                          */
+/* ------------------------------------------------------------------ */
+
+export const aiTestResults = sqliteTable("ai_test_results", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  workspaceKey: text("workspace_key").notNull(),
+  runId: text("run_id").notNull(),
+  testId: text("test_id").notNull(),
+  category: text("category").notNull(),
+  question: text("question").notNull(),
+  expected: text("expected").notNull(),
+  result: text("result").notNull().default(""),
+  status: text("status", { enum: ["pass", "fail"] }).notNull().default("pass"),
+  mode: text("mode", { enum: ["deterministic", "live"] }).notNull().default("deterministic"),
+  createdAt: createdAt(),
+});
+
+
+/* ------------------------------------------------------------------ */
+/* Phase 3 — core division functionality (23 Dec 2026). Plan          */
+/* snapshots, BOQ change proposals (approval before an approved       */
+/* budget moves) and BOQ revision snapshots.                          */
+/* ------------------------------------------------------------------ */
+
+/** A named, restorable snapshot of the Studio plan (rooms + placed
+ * elements) exactly as modelled when saved. */
+export const planSnapshots = sqliteTable("plan_snapshots", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  name: text("name").notNull(),
+  /** JSON: { rooms: [...], elements: [...] } without ids. */
+  data: text("data").notNull().default("{}"),
+  roomCount: integer("room_count").notNull().default(0),
+  elementCount: integer("element_count").notNull().default(0),
+  createdBy: text("created_by").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/** A proposed BOQ change. The approved budget never moves silently:
+ * model/price drift and awarded quotations land here first, and only a
+ * named person's approval applies them to the BOQ line. */
+export const boqChangeProposals = sqliteTable("boq_change_proposals", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  boqItemId: integer("boq_item_id"),
+  title: text("title").notNull(),
+  reason: text("reason").notNull().default(""),
+  oldQuantity: real("old_quantity"),
+  newQuantity: real("new_quantity"),
+  oldRate: real("old_rate"),
+  newRate: real("new_rate"),
+  source: text("source").notNull().default(""),
+  status: text("status", { enum: ["pending", "approved", "rejected"] })
+    .notNull().default("pending"),
+  proposedBy: text("proposed_by").notNull().default(""),
+  decidedBy: text("decided_by").notNull().default(""),
+  decidedAt: text("decided_at"),
+  createdAt: createdAt(),
+});
+
+/** A frozen BOQ revision: every line and the total, as issued. */
+export const boqRevisions = sqliteTable("boq_revisions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  revision: integer("revision").notNull(),
+  note: text("note").notNull().default(""),
+  total: real("total").notNull().default(0),
+  /** JSON array of BOQ lines at issue. */
+  snapshot: text("snapshot").notNull().default("[]"),
+  createdBy: text("created_by").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/* ------------------------------------------------------------------ */
+/* Phase 4 — platform connections (23 Dec 2026). Explicit graph       */
+/* relationships between components and the records they touch,       */
+/* controlled-document reviews, and design change proposals that      */
+/* only a named approver can apply. Approved information is never     */
+/* silently modified: a proposal carries its simulated impact until  */
+/* a person decides, and applying it is recorded like any change.     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One explicit relationship in the Building Intelligence Graph:
+ * element ↔ room, element ↔ document, element ↔ BOQ line, element ↔
+ * revision, element ↔ asset, room ↔ document and so on. Inferred
+ * relationships (an opening in a wall, a room measured into quantities)
+ * are computed from the record; these are the ones a person states.
+ */
+export const elementLinks = sqliteTable("element_links", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  fromKind: text("from_kind", {
+    enum: ["element", "room", "document", "boq", "revision", "asset", "check", "calc"],
+  }).notNull(),
+  fromId: integer("from_id").notNull(),
+  toKind: text("to_kind", {
+    enum: ["element", "room", "document", "boq", "revision", "asset", "check", "calc"],
+  }).notNull(),
+  toId: integer("to_id").notNull(),
+  /** e.g. "opening in", "supported by", "priced in", "drawn on", "serves". */
+  relation: text("relation").notNull().default("related to"),
+  note: text("note").notNull().default(""),
+  createdBy: text("created_by").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/** One review decision on one controlled document version. */
+export const documentReviews = sqliteTable("document_reviews", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  documentId: integer("document_id").notNull(),
+  projectId: integer("project_id").notNull(),
+  reviewer: text("reviewer").notNull(),
+  status: text("status", {
+    enum: ["in_review", "approved", "changes_requested", "rejected"],
+  }).notNull().default("in_review"),
+  notes: text("notes").notNull().default(""),
+  decidedAt: integer("decided_at", { mode: "timestamp_ms" }),
+  createdAt: createdAt(),
+});
+
+/**
+ * A proposed design change with its simulated impact. Status moves
+ * pending → approved/rejected by a named person; an approved proposal
+ * may then be applied to the model element or room it targets (never
+ * to an approved budget or issued drawing — those get their own
+ * proposal/revision through the existing controls).
+ */
+export const changeProposals = sqliteTable("change_proposals", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  title: text("title").notNull(),
+  description: text("description").notNull().default(""),
+  targetKind: text("target_kind", { enum: ["element", "room", "manual"] }).notNull().default("manual"),
+  targetId: integer("target_id"),
+  targetLabel: text("target_label").notNull().default(""),
+  /** The property proposed to change, e.g. thicknessMm, material, width. */
+  field: text("field").notNull().default(""),
+  fromValue: text("from_value").notNull().default(""),
+  toValue: text("to_value").notNull().default(""),
+  unit: text("unit").notNull().default(""),
+  /** JSON: the simulated impact sections exactly as reported. */
+  impactSummary: text("impact_summary").notNull().default("[]"),
+  /** Priced only from recorded BOQ rates; null means not priceable yet. */
+  costImpact: real("cost_impact"),
+  daysImpact: integer("days_impact"),
+  status: text("status", {
+    enum: ["pending", "approved", "rejected", "applied", "superseded"],
+  }).notNull().default("pending"),
+  requestedFrom: text("requested_from").notNull().default(""),
+  proposedBy: text("proposed_by").notNull().default(""),
+  decidedBy: text("decided_by").notNull().default(""),
+  decidedAt: integer("decided_at", { mode: "timestamp_ms" }),
+  decisionNotes: text("decision_notes").notNull().default(""),
+  approvalId: integer("approval_id"),
+  decisionId: integer("decision_id"),
+  appliedAt: integer("applied_at", { mode: "timestamp_ms" }),
+  createdAt: createdAt(),
+});
+
+/* ------------------------------------------------------------------ */
+/* Phase 5 — advanced intelligence (23 Dec 2026). Local material      */
+/* categories a workspace adds for its own market, and price-         */
+/* movement alerts evaluated against the sourced price ledger.        */
+/* Neither seeds data: categories and alerts exist only when a user   */
+/* creates them, and an alert can only fire on recorded prices.       */
+/* ------------------------------------------------------------------ */
+
+/** A local material category beyond the built-in catalogue. */
+export const materialCategories = sqliteTable("material_categories", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  workspaceKey: text("workspace_key").notNull(),
+  name: text("name").notNull(),
+  note: text("note").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/** Watch a material in a place; fires when recorded prices move past the threshold. */
+export const priceAlerts = sqliteTable("price_alerts", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  workspaceKey: text("workspace_key").notNull(),
+  material: text("material").notNull(),
+  country: text("country").notNull().default(""),
+  region: text("region").notNull().default(""),
+  direction: text("direction", { enum: ["any", "rise", "fall"] }).notNull().default("any"),
+  thresholdPct: real("threshold_pct").notNull().default(5),
+  active: integer("active", { mode: "boolean" }).notNull().default(true),
+  createdBy: text("created_by").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/* ------------------------------------------------------------------ */
+/* Phase 6 — production and global expansion (23 Dec 2026). Supplier  */
+/* submission/verification, sanitised platform monitoring events and  */
+/* timings, the feature acceptance report, and deployment records.    */
+/* Nothing is seeded: every row is a real submission, a measured      */
+/* event, a test that ran, or a deployment the founder recorded.      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One supplier-submitted price or product awaiting verification. It only
+ * enters the material-price ledger / Connect catalogue after a named
+ * verifier (never the submitter) approves it; the decision, verifier and
+ * date stay on the record. No live supplier feed exists — submissions
+ * are manual and labelled as such.
+ */
+export const supplierSubmissions = sqliteTable("supplier_submissions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  workspaceKey: text("workspace_key").notNull(),
+  kind: text("kind", { enum: ["price", "product"] }).notNull().default("price"),
+  supplierName: text("supplier_name").notNull(),
+  submittedBy: text("submitted_by").notNull(),
+  material: text("material").notNull().default(""),
+  productName: text("product_name").notNull().default(""),
+  brand: text("brand").notNull().default(""),
+  specification: text("specification").notNull().default(""),
+  unit: text("unit").notNull().default("item"),
+  price: real("price").notNull(),
+  currency: text("currency").notNull().default("NGN"),
+  country: text("country").notNull().default(""),
+  countryCode: text("country_code").notNull().default(""),
+  region: text("region").notNull().default(""),
+  city: text("city").notNull().default(""),
+  availability: text("availability").notNull().default(""),
+  delivery: text("delivery").notNull().default(""),
+  source: text("source").notNull(),
+  sourceDate: text("source_date").notNull(),
+  notes: text("notes").notNull().default(""),
+  status: text("status", {
+    enum: ["submitted", "under_review", "verified", "rejected", "needs_info"],
+  }).notNull().default("submitted"),
+  verifierName: text("verifier_name").notNull().default(""),
+  verificationNotes: text("verification_notes").notNull().default(""),
+  decidedAt: integer("decided_at", { mode: "timestamp_ms" }),
+  materialPriceId: integer("material_price_id"),
+  productId: integer("product_id"),
+  createdAt: createdAt(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }),
+});
+
+/**
+ * Sanitised monitoring event: a failed action, a slow action, or a
+ * client-measured timing. Messages are scrubbed of emails, keys and
+ * tokens before storage; no request arguments are ever recorded.
+ * subjectHash is a SHA-256 of a normalised identifier (e.g. a sign-in
+ * email) used only for rate limiting — never the identifier itself.
+ */
+export const platformEvents = sqliteTable("platform_events", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  workspaceKey: text("workspace_key").notNull().default(""),
+  category: text("category", {
+    enum: ["ai", "auth", "database", "file", "project", "integration", "payment", "performance", "system"],
+  }).notNull(),
+  severity: text("severity", { enum: ["info", "warning", "error"] }).notNull().default("info"),
+  action: text("action").notNull().default(""),
+  message: text("message").notNull().default(""),
+  durationMs: integer("duration_ms"),
+  subjectHash: text("subject_hash").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/** One feature in the acceptance report, with its evidence and limits. */
+export const acceptanceRecords = sqliteTable("acceptance_records", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  featureKey: text("feature_key").notNull(),
+  feature: text("feature").notNull(),
+  phase: text("phase").notNull().default(""),
+  status: text("status", {
+    enum: ["working", "partially_working", "broken", "not_implemented", "implemented_not_verified"],
+  }).notNull().default("implemented_not_verified"),
+  problem: text("problem").notNull().default(""),
+  changes: text("changes").notNull().default(""),
+  testPerformed: text("test_performed").notNull().default(""),
+  testResult: text("test_result").notNull().default(""),
+  limitations: text("limitations").notNull().default(""),
+  testedBy: text("tested_by").notNull().default(""),
+  testedAt: text("tested_at").notNull().default(""),
+  createdAt: createdAt(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }),
+});
+
+/** A deployment the founder recorded: environment, version, live state. */
+export const deploymentRecords = sqliteTable("deployment_records", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  environment: text("environment", { enum: ["development", "staging", "production"] })
+    .notNull().default("production"),
+  version: text("version").notNull(),
+  commitRef: text("commit_ref").notNull().default(""),
+  url: text("url").notNull().default(""),
+  status: text("status", { enum: ["live", "superseded", "rolled_back", "failed"] })
+    .notNull().default("live"),
+  notes: text("notes").notNull().default(""),
+  recordedBy: text("recorded_by").notNull().default(""),
+  deployedAt: text("deployed_at").notNull().default(""),
   createdAt: createdAt(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }),
 });

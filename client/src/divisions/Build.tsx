@@ -7,6 +7,7 @@ import { DeleteBtn, Empty, ErrorLine, FIELDS, Field, Panel, ProgressBar, errMsg,
 import { MaterialQuantity } from "../Materials";
 import { CommonDataEnvironment, FourDProgramme } from "../BuildCde";
 import { FieldLoop, RfiChain } from "../BuildField";
+import { BoqControlPanel, downloadBoqPdf } from "../BuildBoqTools";
 
 export function BuildDivision({ data, invalidate, goTab }: {
   data: Detail; invalidate: () => void; goTab: (t: string) => void;
@@ -53,10 +54,24 @@ export function BuildDivision({ data, invalidate, goTab }: {
             )}
           </div>
           {sum.committed > 0 && <p className="mt-1 text-xs text-[var(--dim)]">Dark line: value already committed in procurement.</p>}
+          {sum.total <= p.budget && sum.total >= p.budget * 0.9 && (
+            <p className="mt-2 rounded-md border border-[#e8a13a]/60 bg-[#e8a13a]/[0.08] px-3 py-2 text-sm" role="alert">
+              <span className="font-bold">Budget alert:</span> the BOQ is at {((sum.total / p.budget) * 100).toFixed(0)}% of
+              budget with {money(p.currency, p.budget - sum.total)} headroom. Any further change should
+              arrive as a BOQ proposal for a named approver, not a quiet edit.
+            </p>
+          )}
+          {sum.total > p.budget && (
+            <p className="mt-2 rounded-md border border-red-400/60 bg-red-500/[0.06] px-3 py-2 text-sm" role="alert">
+              <span className="font-bold">Over budget by {money(p.currency, sum.total - p.budget)}.</span>{" "}
+              Freeze a BOQ revision so the position is on record, then work the proposals below.
+            </p>
+          )}
         </div>
       )}
       <MaterialQuantity data={data} invalidate={invalidate} goTab={goTab} />
       <Boq data={data} invalidate={invalidate} goTab={goTab} />
+      <BoqControlPanel data={data} invalidate={invalidate} />
       <FourDProgramme data={data} invalidate={invalidate} goTab={goTab} />
       <Programme data={data} invalidate={invalidate} />
       <CommonDataEnvironment data={data} invalidate={invalidate} />
@@ -81,6 +96,9 @@ function Boq({ data, invalidate, goTab }: { data: Detail; invalidate: () => void
   const [source, setSource] = useState("");
   const [sourceDate, setSourceDate] = useState("");
   const [confidence, setConfidence] = useState<"unknown" | "low" | "medium" | "high">("unknown");
+  const [labour, setLabour] = useState("");
+  const [material, setMaterial] = useState("");
+  const [equipment, setEquipment] = useState("");
   const [error, setError] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [query, setQuery] = useState("");
@@ -92,8 +110,10 @@ function Boq({ data, invalidate, goTab }: { data: Detail; invalidate: () => void
       projectId: p.id, section, description: description.trim(), unit,
       quantity: Number(quantity), rate: Number(rate),
       source: source.trim(), sourceDate: sourceDate || null, confidence,
+      labourRate: Number(labour) || 0, materialRate: Number(material) || 0,
+      equipmentRate: Number(equipment) || 0,
     }),
-    onSuccess: () => { setDescription(""); setQuantity(""); setRate(""); setSource(""); setSourceDate(""); setConfidence("unknown"); setError(""); },
+    onSuccess: () => { setDescription(""); setQuantity(""); setRate(""); setSource(""); setSourceDate(""); setConfidence("unknown"); setLabour(""); setMaterial(""); setEquipment(""); setError(""); },
     onError: (e) => setError(errMsg(e, "Couldn't add the line.")),
     onSettled: invalidate,
   });
@@ -109,8 +129,8 @@ function Boq({ data, invalidate, goTab }: { data: Detail; invalidate: () => void
     .concat([...new Set(visible.map((b) => b.section))].filter((s) => !boqSections.includes(s)));
 
   const exportCsv = () => {
-    const rows = [["Section", "Description", "Unit", "Quantity", `Rate (${p.currency})`, `Amount (${p.currency})`, "Rate source", "Rate date", "Confidence"]];
-    for (const b of data.boq) rows.push([b.section, b.description, b.unit, String(b.quantity), String(b.rate), String(b.quantity * b.rate), b.source, b.sourceDate ?? "", b.confidence]);
+    const rows = [["Section", "Description", "Unit", "Quantity", `Rate (${p.currency})`, "Labour", "Material", "Equipment", `Amount (${p.currency})`, "Rate source", "Rate date", "Confidence"]];
+    for (const b of data.boq) rows.push([b.section, b.description, b.unit, String(b.quantity), String(b.rate), String(b.labourRate), String(b.materialRate), String(b.equipmentRate), String(b.quantity * b.rate), b.source, b.sourceDate ?? "", b.confidence]);
     rows.push([], ["", "Subtotal", "", "", "", String(Math.round(sum.subtotal))],
       ["", `Contingency ${p.contingencyPct}%`, "", "", "", String(Math.round(sum.contingency))],
       ["", `Tax ${p.taxPct}%`, "", "", "", String(Math.round(sum.tax))],
@@ -125,7 +145,12 @@ function Boq({ data, invalidate, goTab }: { data: Detail; invalidate: () => void
   return (
     <Panel id="build-boq" title="Bill of quantities"
       sub={gfaOf(data.rooms) ? "Sectioned for this project type, totalled against budget, and fed by the Studio takeoff. Every rate carries source, date and confidence." : "Sectioned for this project type and totalled against budget. Model it in Studio and measured quantities can flow in, priced from your own quotations."}
-      action={data.boq.length ? <button type="button" onClick={exportCsv} className={ghostBtn}>Export CSV</button> : undefined}>
+      action={data.boq.length ? (
+        <span className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => downloadBoqPdf(data)} className={ghostBtn}>Export PDF</button>
+          <button type="button" onClick={exportCsv} className={ghostBtn}>Export CSV</button>
+        </span>
+      ) : undefined}>
       <form className="mt-5 grid gap-2 sm:grid-cols-[minmax(0,1.1fr)_minmax(0,1.6fr)_84px_100px_130px_auto]"
         onSubmit={(e) => {
           e.preventDefault();
@@ -163,9 +188,19 @@ function Boq({ data, invalidate, goTab }: { data: Detail; invalidate: () => void
             <option value="high">High — firm / awarded</option>
           </select>
         </Field>
+        <Field label={`Labour rate (${p.currency})`}>
+          <input inputMode="decimal" step="any" value={labour} onChange={(e) => setLabour(e.target.value)} placeholder="Optional" className={inputCls} {...FIELDS.addBoqItem.labourRate} />
+        </Field>
+        <Field label={`Material rate (${p.currency})`}>
+          <input inputMode="decimal" step="any" value={material} onChange={(e) => setMaterial(e.target.value)} placeholder="Optional" className={inputCls} {...FIELDS.addBoqItem.materialRate} />
+        </Field>
+        <Field label={`Equipment rate (${p.currency})`}>
+          <input inputMode="decimal" step="any" value={equipment} onChange={(e) => setEquipment(e.target.value)} placeholder="Optional" className={inputCls} {...FIELDS.addBoqItem.equipmentRate} />
+        </Field>
         <p className="self-end text-xs leading-relaxed text-slate-500 sm:col-span-3">
           Source, date and confidence travel with the rate into validation, the agents and the
-          CSV export. Leave them blank only if you truly don't know — the record will say so.
+          exports. The labour/material/equipment build-up is optional, but if recorded it must
+          add up to the rate — ARCHSPHERE checks the arithmetic.
         </p>
       </form>
       <ErrorLine error={error} />
@@ -206,6 +241,9 @@ function Boq({ data, invalidate, goTab }: { data: Detail; invalidate: () => void
                           {b.rate === 0 && <span className="ml-2 font-mono text-[10px] font-bold text-[#8a5a06] dark:text-[#e8a13a]">UNPRICED</span>}
                           {b.rate > 0 && !b.source && <span className="ml-2 font-mono text-[10px] font-bold text-[#e8a13a]">NO RATE SOURCE</span>}
                           <span className="block text-[11px] leading-snug text-slate-500">
+                            {b.labourRate + b.materialRate + b.equipmentRate > 0
+                              ? `Build-up L ${money(p.currency, b.labourRate)} · M ${money(p.currency, b.materialRate)} · E ${money(p.currency, b.equipmentRate)} · `
+                              : ""}
                             {b.sourceDate ? `Rate dated ${b.sourceDate}` : "Rate date not recorded"}
                             {b.confidence !== "unknown" ? ` · ${b.confidence} confidence` : " · confidence unknown"}
                             {b.updatedAt ? ` · last changed ${b.updatedAt.slice(0, 10)}` : ""}
@@ -252,6 +290,8 @@ function BoqEditor({ line, currency, projectType, invalidate, onDone }: {
   const [f, setF] = useState({
     ...line, quantity: String(line.quantity), rate: String(line.rate),
     sourceDate: line.sourceDate ?? "",
+    labourRate: String(line.labourRate || ""), materialRate: String(line.materialRate || ""),
+    equipmentRate: String(line.equipmentRate || ""),
   });
   const [error, setError] = useState("");
   const save = useMutation({
@@ -259,6 +299,8 @@ function BoqEditor({ line, currency, projectType, invalidate, onDone }: {
       id: line.id, section: f.section, description: f.description.trim(), unit: f.unit,
       quantity: Number(f.quantity), rate: Number(f.rate),
       source: f.source.trim(), sourceDate: f.sourceDate || null, confidence: f.confidence,
+      labourRate: Number(f.labourRate) || 0, materialRate: Number(f.materialRate) || 0,
+      equipmentRate: Number(f.equipmentRate) || 0,
     }),
     onSuccess: onDone,
     onError: (e) => setError(errMsg(e, "Couldn't save the line.")),
@@ -298,6 +340,9 @@ function BoqEditor({ line, currency, projectType, invalidate, onDone }: {
           <option value="high">High — firm / awarded</option>
         </select>
       </Field>
+      <Field label={`Labour (${currency})`}><input inputMode="decimal" step="any" value={f.labourRate} onChange={(e) => setF({ ...f, labourRate: e.target.value })} placeholder="Optional" className={inputCls} {...FIELDS.updateBoqItem.labourRate} /></Field>
+      <Field label={`Material (${currency})`}><input inputMode="decimal" step="any" value={f.materialRate} onChange={(e) => setF({ ...f, materialRate: e.target.value })} placeholder="Optional" className={inputCls} {...FIELDS.updateBoqItem.materialRate} /></Field>
+      <Field label={`Equipment (${currency})`}><input inputMode="decimal" step="any" value={f.equipmentRate} onChange={(e) => setF({ ...f, equipmentRate: e.target.value })} placeholder="Optional" className={inputCls} {...FIELDS.updateBoqItem.equipmentRate} /></Field>
       <div className="flex gap-1.5 self-end">
         <button type="submit" disabled={save.isPending} className={primaryBtn}>Save</button>
         <button type="button" onClick={onDone} className={ghostBtn}>Cancel</button>
@@ -417,12 +462,19 @@ function Programme({ data, invalidate }: { data: Detail; invalidate: () => void 
                   <div className="grid items-center gap-1 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-0">
                     <button type="button" onClick={() => setEditingId(editingId === i.id ? null : i.id)}
                       className="pr-3 text-left text-sm font-medium leading-tight" title={`${i.name} — tap to edit`}>
-                      {i.name}
+                      {i.milestone ? "◆ " : ""}{i.name}
                       <span className={`ml-1.5 font-mono text-[11px] ${isLate ? "font-bold text-red-600 dark:text-red-400" : "text-[var(--dim)]"}`}>
                         {i.progress}%{isLate ? " LATE" : ""}
+                        {i.baselineEnd && daysFrom(i.baselineEnd, i.endDate) > 0
+                          ? ` · +${daysFrom(i.baselineEnd, i.endDate)}d vs baseline` : ""}
+                        {i.assignee ? ` · ${i.assignee}` : ""}
                       </span>
                     </button>
                     <div className="relative h-7 rounded-md bg-[var(--bg)]">
+                      {i.milestone && (
+                        <span className="absolute top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 text-[#dcb87a]"
+                          style={{ left: `${left + width}%` }} aria-hidden>◆</span>
+                      )}
                       <div className={`absolute inset-y-1 overflow-hidden rounded ${isLate ? "bg-red-500/25" : "bg-[#2fb6d9]/25"}`}
                         style={{ left: `${left}%`, width: `${width}%` }}
                         role="img" aria-label={`${i.name}: ${fmtDate(i.startDate)} to ${fmtDate(i.endDate)}, ${i.progress} percent complete${isLate ? ", late" : ""}`}>
@@ -484,6 +536,28 @@ function ScheduleEditor({ item, today, onSave, onDelete, onProgress }: {
         <Field label="Name"><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} className={inputCls} {...FIELDS.updateScheduleItem.name} /></Field>
         <Field label="Starts"><input type="date" value={f.startDate} onChange={(e) => setF({ ...f, startDate: e.target.value })} className={inputCls} /></Field>
         <Field label="Finishes"><input type="date" value={f.endDate} onChange={(e) => setF({ ...f, endDate: e.target.value })} className={inputCls} /></Field>
+        <Field label="Baseline start"><input type="date" value={f.baselineStart ?? ""} onChange={(e) => setF({ ...f, baselineStart: e.target.value || null })} className={inputCls} aria-label="Baseline start date" /></Field>
+        <Field label="Baseline finish"><input type="date" value={f.baselineEnd ?? ""} onChange={(e) => setF({ ...f, baselineEnd: e.target.value || null })} className={inputCls} aria-label="Baseline finish date" /></Field>
+        <Field label="Assignee"><input value={f.assignee} onChange={(e) => setF({ ...f, assignee: e.target.value })} placeholder="Person or firm responsible" className={inputCls} {...FIELDS.updateScheduleItem.assignee} /></Field>
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <button type="button" aria-pressed={f.milestone} onClick={() => setF({ ...f, milestone: !f.milestone })}
+          className={`min-h-10 rounded-full px-3.5 text-xs font-bold ${f.milestone ? "bg-[#c19a5b] text-[#221806]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+          ◆ Milestone
+        </button>
+        <button type="button" className={ghostBtn}
+          onClick={() => setF({ ...f, baselineStart: f.startDate, baselineEnd: f.endDate })}>
+          Set baseline = current dates
+        </button>
+        {f.baselineEnd && (
+          <span className={`font-mono text-xs ${daysFrom(f.baselineEnd, f.endDate) > 0 ? "font-bold text-red-600 dark:text-red-400" : "text-[var(--dim)]"}`}>
+            {daysFrom(f.baselineEnd, f.endDate) > 0
+              ? `${daysFrom(f.baselineEnd, f.endDate)} days behind baseline`
+              : daysFrom(f.baselineEnd, f.endDate) < 0
+                ? `${-daysFrom(f.baselineEnd, f.endDate)} days ahead of baseline`
+                : "On baseline"}
+          </span>
+        )}
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" onClick={() => onSave(f)} className={primaryBtn}>Save phase</button>
@@ -529,17 +603,22 @@ function Procurement({ data, invalidate, goTab }: { data: Detail; invalidate: ()
     mutationFn: (o: Detail["procurement"][number]) => api.updateProcurement({
       id: o.id, item: o.item, supplier: o.supplier, quantity: o.quantity, unit: o.unit,
       unitCost: o.unitCost, status: o.status, neededBy: o.neededBy,
+      poNumber: o.poNumber, expectedDelivery: o.expectedDelivery,
+      deliveredDate: o.deliveredDate, deliveryNote: o.deliveryNote,
     }),
     onSettled: invalidate,
   });
+  const [editingOrderId, setEditingOrderId] = useState<number | null>(null);
   const remove = useMutation({ mutationFn: (id: number) => api.deleteProcurement({ id }), onSettled: invalidate });
 
   const orders = data.procurement.filter((o) => filter === "all" || o.status === filter);
   const late = data.procurement.filter((o) => o.neededBy && o.neededBy < data.today && !["delivered", "installed"].includes(o.status));
+  const lateDelivery = data.procurement.filter((o) =>
+    o.expectedDelivery && o.expectedDelivery < data.today && !["delivered", "installed"].includes(o.status));
 
   return (
     <Panel id="build-procurement" title="Procurement"
-      sub={`Quoted to installed, with needed-by dates that watch themselves.${late.length ? ` ${late.length} item${late.length === 1 ? " is" : "s are"} late right now.` : ""}`}>
+      sub={`Quoted to installed, purchase orders and delivery tracking included.${late.length ? ` ${late.length} item${late.length === 1 ? " is" : "s are"} past needed-by.` : ""}${lateDelivery.length ? ` ${lateDelivery.length} deliver${lateDelivery.length === 1 ? "y is" : "ies are"} overdue against the promised date.` : ""}`}>
       <form className="mt-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1.2fr)_90px_84px_120px_150px_auto]"
         onSubmit={(e) => {
           e.preventDefault();
@@ -606,11 +685,27 @@ function Procurement({ data, invalidate, goTab }: { data: Detail; invalidate: ()
                     <span className="font-mono text-sm font-bold">{money(p.currency, o.quantity * o.unitCost)}</span>
                     <DeleteBtn label={`Delete order ${o.item}`} onClick={() => remove.mutate(o.id)} />
                   </div>
-                  {o.neededBy && (
-                    <p className={`mt-0.5 font-mono text-[11px] ${isLate ? "font-bold text-red-600 dark:text-red-400" : "text-[var(--dim)]"}`}>
-                      NEEDED {fmtDate(o.neededBy).toUpperCase()}
-                      {!["delivered", "installed"].includes(o.status) ? ` · ${dueLabel(daysFrom(data.today, o.neededBy)).toUpperCase()}` : ""}
-                    </p>
+                  <p className="mt-0.5 font-mono text-[11px] text-[var(--dim)]">
+                    {o.poNumber ? `${o.poNumber} · ` : ""}
+                    {o.neededBy ? (
+                      <span className={isLate ? "font-bold text-red-600 dark:text-red-400" : ""}>
+                        NEEDED {fmtDate(o.neededBy).toUpperCase()}
+                        {!["delivered", "installed"].includes(o.status) ? ` · ${dueLabel(daysFrom(data.today, o.neededBy)).toUpperCase()}` : ""}
+                      </span>
+                    ) : "NEEDED-BY NOT SET"}
+                    {o.expectedDelivery ? ` · EXPECTED ${fmtDate(o.expectedDelivery).toUpperCase()}` : ""}
+                    {o.deliveredDate ? ` · DELIVERED ${fmtDate(o.deliveredDate).toUpperCase()}` : ""}
+                    {o.expectedDelivery && o.expectedDelivery < data.today && !["delivered", "installed"].includes(o.status)
+                      ? <span className="font-bold text-red-600 dark:text-red-400"> · DELIVERY OVERDUE</span> : null}
+                  </p>
+                  {o.deliveryNote && <p className="mt-0.5 text-xs text-[var(--dim)]">{o.deliveryNote}</p>}
+                  <button type="button" onClick={() => setEditingOrderId(editingOrderId === o.id ? null : o.id)}
+                    className="mt-1 min-h-9 px-1 font-mono text-xs text-[var(--accent)]">
+                    {editingOrderId === o.id ? "CLOSE ORDER DETAILS" : "PO & DELIVERY DETAILS"}
+                  </button>
+                  {editingOrderId === o.id && (
+                    <OrderEditor order={o} saving={update.isPending}
+                      onSave={(next) => { update.mutate(next); setEditingOrderId(null); }} />
                   )}
                   <div className="mt-2.5 flex gap-1" role="group" aria-label={`Status of ${o.item}`}>
                     {PROC_STATUSES.map((s, i) => (
@@ -633,5 +728,50 @@ function Procurement({ data, invalidate, goTab }: { data: Detail; invalidate: ()
         </>
       )}
     </Panel>
+  );
+}
+
+function OrderEditor({ order, saving, onSave }: {
+  order: Detail["procurement"][number]; saving: boolean;
+  onSave: (o: Detail["procurement"][number]) => void;
+}) {
+  const [f, setF] = useState({
+    poNumber: order.poNumber,
+    expectedDelivery: order.expectedDelivery ?? "",
+    deliveredDate: order.deliveredDate ?? "",
+    deliveryNote: order.deliveryNote,
+    neededBy: order.neededBy ?? "",
+  });
+  return (
+    <form className="mt-2 grid gap-2 rounded-lg bg-[var(--bg)] p-3 sm:grid-cols-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSave({ ...order, poNumber: f.poNumber.trim(),
+          expectedDelivery: f.expectedDelivery || null,
+          deliveredDate: f.deliveredDate || null,
+          deliveryNote: f.deliveryNote.trim(),
+          neededBy: f.neededBy || null });
+      }}>
+      <Field label="Purchase order number">
+        <input value={f.poNumber} onChange={(e) => setF({ ...f, poNumber: e.target.value })}
+          placeholder="PO-0001 (awarded quotes get one automatically)" className={inputCls} {...FIELDS.updateProcurement.poNumber} />
+      </Field>
+      <Field label="Needed by">
+        <input type="date" value={f.neededBy} onChange={(e) => setF({ ...f, neededBy: e.target.value })} className={inputCls} aria-label="Needed by date" />
+      </Field>
+      <Field label="Expected delivery">
+        <input type="date" value={f.expectedDelivery} onChange={(e) => setF({ ...f, expectedDelivery: e.target.value })} className={inputCls} aria-label="Expected delivery date" />
+      </Field>
+      <Field label="Delivered date">
+        <input type="date" value={f.deliveredDate} onChange={(e) => setF({ ...f, deliveredDate: e.target.value })} className={inputCls} aria-label="Delivered date" />
+      </Field>
+      <Field label="Delivery note" className="sm:col-span-2">
+        <input value={f.deliveryNote} onChange={(e) => setF({ ...f, deliveryNote: e.target.value })}
+          placeholder="Delivery note no., receiver, shortages, damage…" className={inputCls} {...FIELDS.updateProcurement.deliveryNote} />
+      </Field>
+      <div>
+        <button type="submit" disabled={saving} className={primaryBtn}>Save order details</button>
+      </div>
+    </form>
   );
 }

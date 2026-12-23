@@ -22,7 +22,6 @@ type Decision = Connected["decisions"][number];
 type Risk = Connected["risks"][number];
 type Standard = Connected["standards"][number];
 type Submittal = Connected["submittals"][number];
-type Report = ApiResponse<typeof api, "simulateWallChange">;
 
 export function useConnected(projectId: number) {
   return useQuery({
@@ -67,8 +66,9 @@ export function ConnectedTab({ data, invalidate, goTab }: {
         </div>
       </div>
 
+      <DivisionFlow c={c} goTab={goTab} />
       <PerformanceCentre c={c} currency={p.currency} goTab={goTab} />
-      <WallImpact data={data} refresh={refresh} goTab={goTab} />
+      <ChangeImpact data={data} c={c} refresh={refresh} goTab={goTab} />
       <Journey c={c} goTab={goTab} />
       <div className="grid items-start gap-3 xl:grid-cols-2">
         <Decisions c={c} projectId={p.id} refresh={refresh} />
@@ -136,108 +136,293 @@ function PerformanceCentre({ c, currency, goTab }: {
   );
 }
 
+/* ---------------- Shared project identity ---------------- */
+
+function DivisionFlow({ c, goTab }: { c: Connected; goTab: (t: string) => void }) {
+  const flow = c.divisionCounts.filter((d) => d.division !== "intelligence");
+  const intelligence = c.divisionCounts.find((d) => d.division === "intelligence");
+  return (
+    <DarkPanel kicker="SHARED PROJECT DATA · ONE IDENTITY"
+      title="Site → Studio → Engineering → Build → Connect → Twin"
+      sub="The seven divisions share one project record, one permission model, one revision and approval chain, and one event timeline. Intelligence reads across all of them. A change in one division is flagged in the others — never copied, never silently rewritten.">
+      <ol className="flex flex-wrap items-stretch gap-1.5" aria-label="Division flow">
+        {flow.map((d, i) => (
+          <Fragment key={d.division}>
+            {i > 0 && <li className="flex items-center text-[#2fb6d9]" aria-hidden>→</li>}
+            <li className="min-w-[104px] flex-1">
+              <button type="button" onClick={() => goTab(d.tab)}
+                className="h-full w-full rounded-md border border-white/10 bg-white/[0.03] px-3 py-2.5 text-left hover:border-[#2fb6d9]/60">
+                <span className="block font-mono text-[9px] font-bold tracking-[0.16em] text-[#7fd4ec]">
+                  {d.label.toUpperCase()}
+                </span>
+                <span className="mt-0.5 block text-lg font-extrabold leading-none">{d.records}</span>
+                <span className="mt-1 block text-[11px] leading-tight text-slate-400">
+                  {d.records === 1 ? "record" : "records"}
+                  {d.pending > 0 && <span className="font-bold text-[#e8a13a]"> · {d.pending} review{d.pending === 1 ? "" : "s"} pending</span>}
+                </span>
+              </button>
+            </li>
+          </Fragment>
+        ))}
+      </ol>
+      {intelligence && (
+        <button type="button" onClick={() => goTab("intelligence")}
+          className="mt-2 flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-[#c19a5b]/40 bg-[#c19a5b]/[0.07] px-3.5 py-2.5 text-left hover:border-[#dcb87a]">
+          <span className="font-mono text-[9px] font-bold tracking-[0.16em] text-[#dcb87a]">INTELLIGENCE · ACROSS ALL DIVISIONS</span>
+          <span className="text-sm text-slate-300">
+            {intelligence.records} change, decision, risk and proposal records
+            {intelligence.pending > 0
+              ? <span className="font-bold text-[#e8a13a]"> · {intelligence.pending} downstream reviews pending a named person</span>
+              : <span className="text-emerald-300"> · every division reads the current record</span>}
+          </span>
+        </button>
+      )}
+    </DarkPanel>
+  );
+}
+
 /* ---------------- Design Change Impact Engine ---------------- */
 
-function WallImpact({ data, refresh, goTab }: {
-  data: Detail; refresh: () => void; goTab: (t: string) => void;
+type SimReport = ApiResponse<typeof api, "simulateElementChange">;
+type Proposal = Connected["changeProposals"][number];
+
+const FIELD_OPTIONS: Record<string, { field: string; label: string; unit: string }[]> = {
+  Wall: [
+    { field: "thicknessMm", label: "Thickness", unit: "mm" },
+    { field: "material", label: "Material", unit: "" },
+    { field: "quantity", label: "Quantity", unit: "" },
+    { field: "fireRating", label: "Fire rating", unit: "" },
+  ],
+  Slab: [
+    { field: "thicknessMm", label: "Thickness", unit: "mm" },
+    { field: "material", label: "Material", unit: "" },
+    { field: "quantity", label: "Quantity", unit: "" },
+  ],
+  Column: [
+    { field: "thicknessMm", label: "Section size", unit: "mm" },
+    { field: "material", label: "Material", unit: "" },
+    { field: "quantity", label: "Quantity", unit: "" },
+  ],
+  Beam: [
+    { field: "thicknessMm", label: "Section depth", unit: "mm" },
+    { field: "material", label: "Material", unit: "" },
+    { field: "quantity", label: "Quantity", unit: "" },
+  ],
+  Foundation: [
+    { field: "thicknessMm", label: "Thickness", unit: "mm" },
+    { field: "material", label: "Material", unit: "" },
+  ],
+  Roof: [
+    { field: "thicknessMm", label: "Build-up thickness", unit: "mm" },
+    { field: "material", label: "Material", unit: "" },
+  ],
+  Door: [
+    { field: "widthM", label: "Width", unit: "m" },
+    { field: "heightM", label: "Height", unit: "m" },
+    { field: "material", label: "Material / door set", unit: "" },
+    { field: "quantity", label: "Quantity", unit: "" },
+    { field: "fireRating", label: "Fire rating", unit: "" },
+  ],
+  Window: [
+    { field: "widthM", label: "Width", unit: "m" },
+    { field: "heightM", label: "Height", unit: "m" },
+    { field: "material", label: "Material / glazing", unit: "" },
+    { field: "quantity", label: "Quantity", unit: "" },
+  ],
+  Service: [
+    { field: "quantity", label: "Quantity / count", unit: "" },
+    { field: "material", label: "Material / equipment", unit: "" },
+    { field: "spec", label: "Specification", unit: "" },
+  ],
+  Circulation: [
+    { field: "widthM", label: "Width", unit: "m" },
+    { field: "material", label: "Material", unit: "" },
+    { field: "quantity", label: "Quantity", unit: "" },
+  ],
+  Element: [
+    { field: "quantity", label: "Quantity", unit: "" },
+    { field: "material", label: "Material", unit: "" },
+    { field: "thicknessMm", label: "Thickness", unit: "mm" },
+    { field: "lengthM", label: "Length", unit: "m" },
+    { field: "heightM", label: "Height", unit: "m" },
+  ],
+  Space: [
+    { field: "width", label: "Width", unit: "m" },
+    { field: "length", label: "Length", unit: "m" },
+    { field: "wallThicknessMm", label: "Wall thickness", unit: "mm" },
+    { field: "heightM", label: "Clear height", unit: "m" },
+    { field: "finish", label: "Floor finish", unit: "" },
+  ],
+};
+
+function kindOf(elementType: string, discipline: string): string {
+  const t = elementType.toLowerCase();
+  if (/wall|partition/.test(t)) return "Wall";
+  if (/door/.test(t)) return "Door";
+  if (/window|glazing|curtain/.test(t)) return "Window";
+  if (/slab|floor plate|deck/.test(t)) return "Slab";
+  if (/column|pier/.test(t)) return "Column";
+  if (/beam/.test(t)) return "Beam";
+  if (/stair|ramp|lift|escalator/.test(t)) return "Circulation";
+  if (/foundation|footing|pile|raft/.test(t)) return "Foundation";
+  if (/roof/.test(t)) return "Roof";
+  if (["Electrical", "Mechanical", "Plumbing", "Fire"].includes(discipline)) return "Service";
+  return "Element";
+}
+
+function ChangeImpact({ data, c, refresh, goTab }: {
+  data: Detail; c: Connected; refresh: () => void; goTab: (t: string) => void;
 }) {
   const p = data.project!;
   const tools = useTools(p.id);
-  const walls = (tools.data?.elements ?? []).filter((e) => /wall/i.test(e.elementType));
-  const [elementId, setElementId] = useState<number | null>(null);
-  const [reference, setReference] = useState("");
-  const [lengthM, setLengthM] = useState("12.6");
-  const [heightM, setHeightM] = useState("3.1");
-  const [fromMm, setFromMm] = useState("150");
-  const [toMm, setToMm] = useState("200");
-  const [report, setReport] = useState<Report | null>(null);
+  const elements = tools.data?.elements ?? [];
+  const rooms = data.rooms;
+  const [target, setTarget] = useState("");
+  const [field, setField] = useState("thicknessMm");
+  const [fromValue, setFromValue] = useState("");
+  const [toValue, setToValue] = useState("");
+  const [report, setReport] = useState<SimReport | null>(null);
   const [error, setError] = useState("");
-  const [requested, setRequested] = useState(false);
   const [requestedFrom, setRequestedFrom] = useState("");
+  const [daysImpact, setDaysImpact] = useState("");
+  const [proposed, setProposed] = useState(false);
 
-  const pickWall = (id: number | null) => {
-    setElementId(id);
-    setReport(null); setRequested(false);
-    const w = walls.find((x) => x.id === id);
-    if (w) {
-      setReference(w.reference || w.name);
-      if (w.lengthM) setLengthM(String(w.lengthM));
-      if (w.heightM) setHeightM(String(w.heightM));
-      if (w.thicknessMm) { setFromMm(String(w.thicknessMm)); setToMm(String(Math.round(w.thicknessMm * 1.33))); }
-    }
+  const [targetKind, targetIdRaw] = target.split(":");
+  const targetId = Number(targetIdRaw);
+  const element = targetKind === "element" ? elements.find((e) => e.id === targetId) : undefined;
+  const room = targetKind === "room" ? rooms.find((r) => r.id === targetId) : undefined;
+  const kind = element ? kindOf(element.elementType, element.discipline) : "Space";
+  const options = FIELD_OPTIONS[kind] ?? FIELD_OPTIONS.Element!;
+  const option = options.find((o) => o.field === field) ?? options[0]!;
+
+  const currentValue = (f: string): string => {
+    const source = (element ?? room) as unknown as Record<string, unknown> | undefined;
+    const v = source?.[f];
+    return v == null ? "" : String(v);
+  };
+
+  const pickTarget = (value: string) => {
+    setTarget(value);
+    setReport(null); setProposed(false); setError("");
+    const [k, idRaw] = value.split(":");
+    const id = Number(idRaw);
+    const el = k === "element" ? elements.find((e) => e.id === id) : undefined;
+    const rm = k === "room" ? rooms.find((r) => r.id === id) : undefined;
+    const kd = el ? kindOf(el.elementType, el.discipline) : "Space";
+    const first = (FIELD_OPTIONS[kd] ?? FIELD_OPTIONS.Element!)[0]!;
+    setField(first.field);
+    const source = (el ?? rm) as unknown as Record<string, unknown> | undefined;
+    const cur = source?.[first.field];
+    setFromValue(cur == null ? "" : String(cur));
+    setToValue("");
+  };
+
+  const pickField = (f: string) => {
+    setField(f);
+    setReport(null); setProposed(false);
+    setFromValue(currentValue(f));
+    setToValue("");
   };
 
   const simulate = useMutation({
-    mutationFn: () => api.simulateWallChange({
-      projectId: p.id, elementId, reference: reference.trim() || "selected wall",
-      lengthM: Number(lengthM), heightM: Number(heightM),
-      fromMm: Number(fromMm), toMm: Number(toMm),
-    }),
-    onSuccess: (r) => { setReport(r); setError(""); setRequested(false); },
-    onError: (e) => setError(errMsg(e, "The simulation couldn't run. Check the dimensions.")),
-  });
-  const requestApproval = useMutation({
-    mutationFn: () => api.requestChangeApproval({
+    mutationFn: () => api.simulateElementChange({
       projectId: p.id,
-      title: `Wall ${report!.reference}: ${report!.fromMm} mm → ${report!.toMm} mm`,
-      detail: report!.sections.map((s) => `${s.area}: ${s.lines.join(" ")}`).join("\n"),
-      requestedFrom: requestedFrom.trim(),
+      targetKind: targetKind as "element" | "room",
+      targetId, field, fromValue: fromValue.trim(), toValue: toValue.trim(),
     }),
-    onSuccess: () => { setRequested(true); refresh(); },
-    onError: (e) => setError(errMsg(e, "Couldn't raise the approval request.")),
+    onSuccess: (r) => { setReport(r); setError(""); setProposed(false); },
+    onError: (e) => setError(errMsg(e, "The simulation couldn't run. Check the values.")),
   });
 
-  const stateChip = (state: Report["sections"][number]["state"]) =>
+  const propose = useMutation({
+    mutationFn: () => api.proposeChange({
+      projectId: p.id,
+      title: report!.title,
+      description: report!.sections.map((s) => `${s.area}: ${s.lines.join(" ")}`).join("\n").slice(0, 4000),
+      targetKind: targetKind as "element" | "room",
+      targetId,
+      targetLabel: report!.targetLabel,
+      field: report!.field,
+      fromValue: report!.fromValue,
+      toValue: report!.toValue,
+      unit: report!.unit,
+      impactSummary: JSON.stringify(report!.sections),
+      costImpact: report!.costImpact,
+      daysImpact: daysImpact.trim() === "" ? null : Number(daysImpact),
+      requestedFrom: requestedFrom.trim(),
+    }),
+    onSuccess: () => { setProposed(true); setError(""); refresh(); },
+    onError: (e) => setError(errMsg(e, "Couldn't raise the change proposal.")),
+  });
+
+  const stateChip = (state: SimReport["sections"][number]["state"]) =>
     state === "calculated" ? "bg-emerald-500/14 text-emerald-300"
     : state === "needs_review" ? "bg-[#e8a13a]/16 text-[#f2c14e]"
     : "bg-slate-500/16 text-slate-300";
 
   return (
     <DarkPanel kicker="BUILDING INTELLIGENCE GRAPH · DESIGN CHANGE IMPACT ENGINE"
-      title="Change a wall. See everything it touches — before it moves."
-      sub="Pick a recorded wall element — or enter its reference and dimensions — and test a thickness change. The engine calculates what it can from this project's record, flags what needs a specialist, and requests approval. Approved work is never silently modified.">
+      title="Change any component. See everything it touches — before it moves."
+      sub="Rooms, walls, doors, windows, slabs, columns, services and materials: the engine calculates geometry from this project's record, prices only from recorded BOQ rates, flags what needs a named specialist, and raises a proposal for approval. Approved budgets, issued drawings and the model itself are never silently modified.">
       <form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!(Number(lengthM) > 0) || !(Number(fromMm) > 0) || !(Number(toMm) > 0) || fromMm === toMm) {
-            setError("Give a real length and two different thicknesses — a change of nothing has no impact to report.");
+          if (!target) { setError("Pick the room or component to change first."); return; }
+          if (!toValue.trim()) { setError("Give the proposed new value — a change of nothing has no impact to report."); return; }
+          if (fromValue.trim() && fromValue.trim() === toValue.trim()) {
+            setError("The proposed value equals the current value. Change something to see its impact.");
             return;
           }
           simulate.mutate();
         }}>
-        <DarkField label="Wall element">
-          <select aria-label="Wall element" value={elementId ?? ""} className={darkInput}
-            onChange={(e) => pickWall(e.target.value ? Number(e.target.value) : null)}>
-            <option value="">No element linked — enter dimensions manually</option>
-            {walls.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.reference ? `${w.reference} · ` : ""}{w.name}{w.thicknessMm ? ` (${w.thicknessMm} mm)` : ""}
-              </option>
+        <DarkField label="Component or room">
+          <select aria-label="Component or room to change" value={target} className={darkInput}
+            onChange={(e) => pickTarget(e.target.value)}>
+            <option value="">Pick a recorded component or room…</option>
+            {rooms.length > 0 && (
+              <optgroup label="Rooms / spaces">
+                {rooms.map((r) => (
+                  <option key={`room-${r.id}`} value={`room:${r.id}`}>
+                    {r.name} — {r.width} × {r.length} m · floor {r.floor}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {elements.length > 0 && (
+              <optgroup label="Model elements">
+                {elements.map((el) => (
+                  <option key={`element-${el.id}`} value={`element:${el.id}`}>
+                    {el.reference ? `${el.reference} · ` : ""}{el.name} ({kindOf(el.elementType, el.discipline).toLowerCase()} · {el.discipline})
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+        </DarkField>
+        <DarkField label="Property to change">
+          <select aria-label="Property to change" value={field} className={darkInput}
+            onChange={(e) => pickField(e.target.value)} disabled={!target}>
+            {options.map((o) => (
+              <option key={o.field} value={o.field}>{o.label}{o.unit ? ` (${o.unit})` : ""}</option>
             ))}
           </select>
         </DarkField>
-        <DarkField label="Reference">
-          <input {...FIELDS.simulateWallChange.reference} aria-label="Wall reference" value={reference} onChange={(e) => setReference(e.target.value)} className={darkInput} />
-        </DarkField>
         <div className="grid grid-cols-2 gap-2">
-          <DarkField label="Length (m)">
-            <input {...FIELDS.simulateWallChange.lengthM} aria-label="Wall length in metres" inputMode="decimal" value={lengthM} onChange={(e) => setLengthM(e.target.value)} className={darkInput} />
+          <DarkField label={`From${option.unit ? ` (${option.unit})` : ""}`}>
+            <input {...FIELDS.simulateElementChange.fromValue} aria-label="Current value" value={fromValue} onChange={(e) => setFromValue(e.target.value)}
+              placeholder="Recorded value" className={darkInput} />
           </DarkField>
-          <DarkField label="Height (m)">
-            <input {...FIELDS.simulateWallChange.heightM} aria-label="Wall height in metres" inputMode="decimal" value={heightM} onChange={(e) => setHeightM(e.target.value)} className={darkInput} />
+          <DarkField label={`To${option.unit ? ` (${option.unit})` : ""}`}>
+            <input {...FIELDS.simulateElementChange.toValue} aria-label="Proposed value" value={toValue} onChange={(e) => setToValue(e.target.value)}
+              placeholder="Proposed value" className={darkInput} />
           </DarkField>
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          <DarkField label="From (mm)">
-            <input {...FIELDS.simulateWallChange.fromMm} aria-label="Current thickness in millimetres" inputMode="numeric" value={fromMm} onChange={(e) => setFromMm(e.target.value)} className={darkInput} />
-          </DarkField>
-          <DarkField label="To (mm)">
-            <input {...FIELDS.simulateWallChange.toMm} aria-label="Proposed thickness in millimetres" inputMode="numeric" value={toMm} onChange={(e) => setToMm(e.target.value)} className={darkInput} />
-          </DarkField>
-        </div>
-        <div className="flex items-end gap-2">
-          <button type="submit" disabled={simulate.isPending} className={`${bronzeBtn} min-h-11 flex-1 text-sm`}>
+        <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-3">
+          <button type="submit" disabled={simulate.isPending || !target} className={`${bronzeBtn} min-h-11 flex-1 text-sm`}>
             {simulate.isPending ? "Tracing consequences…" : "Run impact report"}
+          </button>
+          <button type="button" className={`${darkBtn} min-h-11`} onClick={() => goTab("system")}>
+            Building Intelligence Graph
           </button>
           <button type="button" className={`${darkBtn} min-h-11`} onClick={() => goTab("engineering")}>
             BIM Explorer
@@ -245,11 +430,12 @@ function WallImpact({ data, refresh, goTab }: {
         </div>
       </form>
       <ErrorLine error={error} />
-      {walls.length === 0 && (
+      {elements.length === 0 && rooms.length === 0 && (
         <p className="mt-3 text-xs leading-relaxed text-slate-500">
-          No wall elements are recorded yet, so this runs as the worked example against your BOQ,
-          revisions and checks. Add walls with references, thickness, material and specification in
-          the BIM Explorer and the graph traces room, openings and spec automatically.
+          No rooms or elements are recorded yet. Draw the plan in Studio and record walls, doors,
+          windows, slabs, columns and services in the BIM Explorer — with geometry, material,
+          fire/thermal/acoustic values and unit cost — and the graph traces every change through
+          quantities, cost, drawings, programme and the Twin.
         </p>
       )}
 
@@ -259,12 +445,12 @@ function WallImpact({ data, refresh, goTab }: {
             <AppIcon name="inspector" className="h-6 w-6 text-[#dcb87a]" />
             <div className="min-w-0 flex-1">
               <p className="font-mono text-[9px] font-bold tracking-[0.2em] text-[#dcb87a]">IMPACT REPORT</p>
-              <p className="text-lg font-bold leading-tight">
-                Wall {report.reference} — thickness {report.fromMm} mm → {report.toMm} mm
-              </p>
+              <p className="text-lg font-bold leading-tight">{report.title}</p>
               <p className="text-xs text-slate-400">
-                {report.roomName}{report.material ? ` · ${report.material}` : ""}{report.spec ? ` · ${report.spec}` : ""}
-                {" "}· Nothing has been modified.
+                {report.costImpact != null
+                  ? <>Priced impact <strong className="text-slate-200">{report.currency} {report.costImpact.toLocaleString("en-US", { maximumFractionDigits: 0 })}</strong> from recorded rates · </>
+                  : "Cost not priceable from recorded rates yet · "}
+                Nothing has been modified.
               </p>
             </div>
           </div>
@@ -297,32 +483,179 @@ function WallImpact({ data, refresh, goTab }: {
               <li key={a} className="text-xs leading-relaxed text-slate-500">Assumption — {a}</li>
             ))}
           </ul>
-          {requested ? (
+          {proposed ? (
             <p className="mt-4 rounded-md border border-emerald-400/35 bg-emerald-500/10 px-4 py-3 text-sm leading-relaxed" role="status">
-              <strong className="text-emerald-300">Approval requested.</strong>{" "}
-              The proposal is in the Decision Register, the approval register and the impact trail —
-              architecture, engineering, quantities, construction and the client each have a named
-              review waiting. The wall itself has not moved.
+              <strong className="text-emerald-300">Change proposal raised.</strong>{" "}
+              It is in the register below, the approval register, the Decision Register and the
+              impact trail — architecture, engineering, quantities, construction, the client and
+              the Twin each have a named review waiting. The component itself has not moved.
             </p>
           ) : (
-            <div className="mt-4 flex flex-wrap items-end gap-2">
-              <DarkField label="Request approval from" className="min-w-56 flex-1">
-                <input {...FIELDS.requestChangeApproval.requestedFrom} aria-label="Request approval from" value={requestedFrom}
+            <div className="mt-4 grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_140px_auto]">
+              <DarkField label="Request approval from">
+                <input {...FIELDS.proposeChange.requestedFrom} aria-label="Request approval from" value={requestedFrom}
                   onChange={(e) => setRequestedFrom(e.target.value)}
                   placeholder="Named architect / client" className={darkInput} />
               </DarkField>
-              <button type="button" disabled={requestApproval.isPending}
-                onClick={() => requestApproval.mutate()} className={`${bronzeBtn} min-h-11 text-sm`}>
-                {requestApproval.isPending ? "Raising…" : "Request approval — change nothing yet"}
+              <DarkField label="Days impact (if known)">
+                <input {...FIELDS.proposeChange.daysImpact} aria-label="Days impact if known" inputMode="numeric" value={daysImpact}
+                  onChange={(e) => setDaysImpact(e.target.value)} placeholder="—" className={darkInput} />
+              </DarkField>
+              <button type="button" disabled={propose.isPending}
+                onClick={() => propose.mutate()} className={`${bronzeBtn} min-h-11 text-sm`}>
+                {propose.isPending ? "Raising…" : "Propose change — change nothing yet"}
               </button>
             </div>
           )}
         </div>
       )}
+
+      <ProposalRegister c={c} currency={p.currency} refresh={refresh} />
     </DarkPanel>
   );
 }
 
+function ProposalRegister({ c, currency, refresh }: {
+  c: Connected; currency: string; refresh: () => void;
+}) {
+  const proposals = c.changeProposals;
+  if (!proposals.length)
+    return (
+      <p className="mt-5 border-t border-white/8 pt-4 text-sm leading-relaxed text-slate-400">
+        No change proposals yet. Run an impact report above and propose the change — it lands here
+        with its report attached, waiting for a named approver.
+      </p>
+    );
+  return (
+    <div className="mt-5 border-t border-white/8 pt-4">
+      <p className="font-mono text-[10px] font-bold tracking-[0.18em] text-[#dcb87a]">
+        CHANGE PROPOSAL REGISTER · {proposals.filter((x) => x.status === "pending").length} PENDING
+      </p>
+      <ul className="mt-3 space-y-2.5">
+        {proposals.map((proposal) => (
+          <ProposalRow key={proposal.id} proposal={proposal} currency={currency} refresh={refresh} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ProposalRow({ proposal, currency, refresh }: {
+  proposal: Proposal; currency: string; refresh: () => void;
+}) {
+  const [decidedBy, setDecidedBy] = useState(proposal.requestedFrom);
+  const [notes, setNotes] = useState("");
+  const [showImpact, setShowImpact] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const decide = useMutation({
+    mutationFn: (decision: "approved" | "rejected" | "applied") =>
+      api.decideChangeProposal({
+        id: proposal.id, decision,
+        decidedBy: decidedBy.trim(), decisionNotes: notes.trim(),
+      }),
+    onSuccess: (r) => { setMessage(r.note); setError(""); refresh(); },
+    onError: (e) => setError(errMsg(e, "Couldn't record that decision.")),
+  });
+  const submit = (decision: "approved" | "rejected" | "applied") => {
+    if (!decidedBy.trim()) {
+      setError("Name the person deciding — anonymous approvals don't move a design.");
+      return;
+    }
+    decide.mutate(decision);
+  };
+  let impactSections: SimReport["sections"] = [];
+  try { impactSections = JSON.parse(proposal.impactSummary) as SimReport["sections"]; }
+  catch { impactSections = []; }
+  const chipCls =
+    proposal.status === "pending" ? "bg-[#e8a13a]/16 text-[#f2c14e]"
+    : proposal.status === "applied" ? "bg-emerald-500/16 text-emerald-300"
+    : proposal.status === "approved" ? "bg-[#2fb6d9]/16 text-[#7fd4ec]"
+    : "bg-slate-500/16 text-slate-300";
+  return (
+    <li className="rounded-md border border-white/10 bg-white/[0.025] px-4 py-3">
+      <div className="flex flex-wrap items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <p className="font-bold leading-snug">{proposal.title}</p>
+          <p className="mt-0.5 font-mono text-[10px] tracking-wide text-slate-500">
+            {fmtDate(proposal.createdAt.slice(0, 10)).toUpperCase()} · PROPOSED BY {proposal.proposedBy.toUpperCase()}
+            {proposal.requestedFrom ? ` · WAITING ON ${proposal.requestedFrom.toUpperCase()}` : ""}
+            {proposal.costImpact != null ? ` · ${currency} ${proposal.costImpact.toLocaleString("en-US", { maximumFractionDigits: 0 })}` : ""}
+            {proposal.daysImpact != null ? ` · ${proposal.daysImpact} DAYS` : ""}
+          </p>
+          {proposal.decidedBy && (
+            <p className="mt-1 text-xs text-slate-400">
+              {proposal.status} by <strong className="text-slate-200">{proposal.decidedBy}</strong>
+              {proposal.decidedAt ? ` · ${fmtDate(proposal.decidedAt.slice(0, 10))}` : ""}
+              {proposal.decisionNotes ? ` · “${proposal.decisionNotes}”` : ""}
+            </p>
+          )}
+        </div>
+        <span className={`rounded px-2 py-0.5 font-mono text-[9px] font-bold tracking-wide ${chipCls}`}>
+          {proposal.status.toUpperCase()}
+        </span>
+      </div>
+      {impactSections.length > 0 && (
+        <>
+          <button type="button" onClick={() => setShowImpact(!showImpact)}
+            className="mt-2 min-h-8 font-mono text-[10px] font-bold tracking-wide text-[#7fd4ec]">
+            {showImpact ? "HIDE IMPACT REPORT" : "VIEW IMPACT REPORT"}
+          </button>
+          {showImpact && (
+            <div className="mt-2 grid items-start gap-2 lg:grid-cols-2">
+              {impactSections.map((s) => (
+                <article key={s.area} className="rounded-md bg-[#0b1624]/70 px-3.5 py-2.5">
+                  <h5 className="text-[13px] font-bold">{s.area}</h5>
+                  <ul className="mt-1 space-y-1">
+                    {s.lines.map((line) => (
+                      <li key={line} className="text-xs leading-relaxed text-slate-400">{line}</li>
+                    ))}
+                  </ul>
+                </article>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+      {(proposal.status === "pending" || proposal.status === "approved") && (
+        <form className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,220px)_minmax(0,1fr)_auto]"
+          onSubmit={(e) => { e.preventDefault(); submit(proposal.status === "pending" ? "approved" : "applied"); }}>
+          <DarkField label="Decided by (named person)">
+            <input {...FIELDS.decideChangeProposal.decidedBy} aria-label={`Who decides ${proposal.title}`} value={decidedBy}
+              onChange={(e) => setDecidedBy(e.target.value)} placeholder="Full name" className={darkInput} />
+          </DarkField>
+          <DarkField label="Decision note (optional)">
+            <input {...FIELDS.decideChangeProposal.decisionNotes} aria-label={`Decision note for ${proposal.title}`} value={notes}
+              onChange={(e) => setNotes(e.target.value)} placeholder="Why, and any conditions" className={darkInput} />
+          </DarkField>
+          <div className="flex flex-wrap items-end gap-2">
+            {proposal.status === "pending" ? (
+              <>
+                <button type="submit" disabled={decide.isPending} className={`${bronzeBtn} min-h-11 text-sm`}>
+                  Approve
+                </button>
+                <button type="button" disabled={decide.isPending} onClick={() => submit("applied")}
+                  className={`${darkBtn} min-h-11 text-sm`}>
+                  Approve &amp; apply
+                </button>
+                <button type="button" disabled={decide.isPending} onClick={() => submit("rejected")}
+                  className="min-h-11 rounded-md border border-red-400/40 px-3.5 text-sm font-bold text-red-300">
+                  Reject
+                </button>
+              </>
+            ) : (
+              <button type="submit" disabled={decide.isPending} className={`${bronzeBtn} min-h-11 text-sm`}>
+                Apply to the model
+              </button>
+            )}
+          </div>
+        </form>
+      )}
+      {message && <p className="mt-2 text-sm leading-relaxed text-emerald-300" role="status">{message}</p>}
+      <ErrorLine error={error} />
+    </li>
+  );
+}
 /* ---------------- 18-step journey ---------------- */
 
 function Journey({ c, goTab }: { c: Connected; goTab: (t: string) => void }) {
@@ -850,45 +1183,111 @@ function Submittals({ c, projectId, refresh }: { c: Connected; projectId: number
 
 /* ---------------- Project Intelligence Timeline ---------------- */
 
+const TIMELINE_DIVISIONS = [
+  ["all", "All divisions"], ["site", "Site"], ["studio", "Studio"],
+  ["engineering", "Engineering"], ["build", "Build"], ["connect", "Connect"],
+  ["twin", "Twin"], ["intelligence", "Intelligence"],
+] as const;
+
 function Timeline({ c, goTab }: { c: Connected; goTab: (t: string) => void }) {
-  const [filter, setFilter] = useState("all");
-  const kinds = [...new Set(c.timeline.map((t) => t.kind.split(" · ")[0]!))];
-  const rows = filter === "all" ? c.timeline : c.timeline.filter((t) => t.kind.startsWith(filter));
+  const [division, setDivision] = useState<string>("all");
+  const [kind, setKind] = useState<string>("all");
+  const [search, setSearch] = useState("");
+  const [shown, setShown] = useState(40);
+  const kinds = [...new Set(c.timeline.map((t) => t.kind))].sort();
+  const q = search.trim().toLowerCase();
+  const filtered = c.timeline.filter((t) =>
+    (division === "all" || t.division === division) &&
+    (kind === "all" || t.kind === kind) &&
+    (!q || [t.title, t.detail, t.actor, t.entity, t.previousValue, t.newValue]
+      .join(" ").toLowerCase().includes(q)));
+  const visible = filtered.slice(0, shown);
+  const approvalChip = (status: string) =>
+    status === "approved" || status === "applied" ? "bg-emerald-500/16 text-emerald-300"
+    : status === "pending" ? "bg-[#e8a13a]/16 text-[#f2c14e]"
+    : status === "rejected" ? "bg-red-500/16 text-red-300"
+    : "bg-slate-500/16 text-slate-300";
   return (
-    <DarkPanel kicker="PROJECT INTELLIGENCE TIMELINE" title="The whole history, with its reasoning"
-      sub="Concept, decisions, approved drawings, engineering reviews, material and cost changes, procurement, construction, inspections and handover — one chronological memory, drawn from the record itself.">
-      {c.timeline.length === 0 ? (
-        <DarkEmpty title="The timeline starts with the first record">
-          Create the site record, draw the plan or record a decision — history writes itself from there.
+    <DarkPanel kicker="PROJECT INTELLIGENCE TIMELINE"
+      title="The project's history — who did what, when, and what it replaced"
+      sub="Project creation, design changes, document uploads and revisions, AI reports, engineering reviews, approvals, budget changes, procurement, construction progress, inspections and handover — one ordered record from the shared project data.">
+      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_180px_180px]">
+        <input aria-label="Search the timeline" value={search} onChange={(e) => { setSearch(e.target.value); setShown(40); }}
+          placeholder="Search what happened, who, which element…" className={darkInput} />
+        <select aria-label="Filter timeline by division" value={division} className={darkInput}
+          onChange={(e) => { setDivision(e.target.value); setShown(40); }}>
+          {TIMELINE_DIVISIONS.map(([id, label]) => (
+            <option key={id} value={id}>{label}</option>
+          ))}
+        </select>
+        <select aria-label="Filter timeline by kind" value={kind} className={darkInput}
+          onChange={(e) => { setKind(e.target.value); setShown(40); }}>
+          <option value="all">All event kinds</option>
+          {kinds.map((k) => <option key={k} value={k}>{k}</option>)}
+        </select>
+      </div>
+      <p className="mt-2 font-mono text-[10px] tracking-wide text-slate-500">
+        SHOWING {visible.length} OF {filtered.length} ENTRIES{c.timeline.length >= 160 ? " · LATEST 160 EVENTS LOADED" : ""}
+      </p>
+      {filtered.length === 0 ? (
+        <DarkEmpty title="Nothing matches that filter">
+          The timeline fills itself as the project moves: create a design, upload a document,
+          propose a change, approve a valuation — each lands here with its author and what it replaced.
         </DarkEmpty>
       ) : (
-        <>
-          <div className="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Filter timeline">
-            {["all", ...kinds].map((k) => (
-              <button key={k} type="button" aria-pressed={filter === k} onClick={() => setFilter(k)}
-                className={`min-h-9 rounded-md border px-3 font-mono text-[10px] font-bold tracking-wide ${
-                  filter === k ? "border-[#dcb87a] bg-[#c19a5b]/18 text-[#f7e3c0]" : "border-white/14 text-slate-400 hover:text-white"}`}>
-                {k.toUpperCase()}
-              </button>
-            ))}
-          </div>
-          <ol className="relative space-y-0 border-l border-white/12 pl-5">
-            {rows.slice(0, 40).map((t) => (
-              <li key={t.key} className="relative pb-4 last:pb-1">
-                <span className="absolute -left-[25px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-[#0c1726] bg-[#2fb6d9]" aria-hidden />
-                <button type="button" onClick={() => goTab(t.tab)} className="block w-full text-left">
-                  <span className="font-mono text-[9px] font-bold tracking-[0.16em] text-[#dcb87a]">
-                    {t.kind.toUpperCase()} · {fmtDate(t.date.slice(0, 10)).toUpperCase()}
-                    {t.actor ? ` · ${t.actor.toUpperCase()}` : ""}
+        <ol className="mt-3">
+          {visible.map((t, i) => (
+            <li key={`${t.date}-${t.kind}-${i}`} className="relative flex gap-3.5 pb-4 last:pb-0">
+              <span className="relative flex w-5 shrink-0 justify-center" aria-hidden>
+                <span className="mt-1.5 h-2.5 w-2.5 rotate-45 bg-[#dcb87a]" />
+                {i < visible.length - 1 && <span className="absolute bottom-[-4px] top-5 w-px bg-white/12" />}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <p className="text-sm font-bold leading-snug">{t.title}</p>
+                  <span className="rounded bg-white/7 px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wide text-slate-400">
+                    {t.division.toUpperCase()}
                   </span>
-                  <span className="block font-semibold leading-snug">{t.title}</span>
-                  {t.detail && <span className="mt-0.5 block text-[13px] leading-relaxed text-slate-400">{t.detail}</span>}
+                  {t.approvalStatus && (
+                    <span className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wide ${approvalChip(t.approvalStatus)}`}>
+                      {t.approvalStatus.toUpperCase()}
+                    </span>
+                  )}
+                </div>
+                <p className="font-mono text-[10px] tracking-wide text-slate-500">
+                  {fmtDate(t.date.slice(0, 10)).toUpperCase()} · {t.kind.toUpperCase()} · {t.actor.toUpperCase()}
+                  {t.entity ? ` · ${t.entity.toUpperCase()}` : ""}
+                </p>
+                {t.detail && <p className="mt-0.5 text-[13px] leading-relaxed text-slate-400">{t.detail}</p>}
+                {(t.previousValue || t.newValue) && (
+                  <p className="mt-1 flex flex-wrap items-center gap-2 text-[13px]">
+                    {t.previousValue && (
+                      <span className="rounded bg-red-500/10 px-2 py-0.5 text-red-200 line-through decoration-red-300/50">
+                        {t.previousValue}
+                      </span>
+                    )}
+                    {t.previousValue && t.newValue && <span className="text-[#2fb6d9]" aria-hidden>→</span>}
+                    {t.newValue && (
+                      <span className="rounded bg-emerald-500/10 px-2 py-0.5 font-semibold text-emerald-200">
+                        {t.newValue}
+                      </span>
+                    )}
+                  </p>
+                )}
+                <button type="button" onClick={() => goTab(t.tab)}
+                  className="mt-1 min-h-7 font-mono text-[10px] font-bold tracking-wide text-[#7fd4ec]">
+                  OPEN →
                 </button>
-              </li>
-            ))}
-          </ol>
-          {rows.length > 40 && <p className="mt-2 text-xs text-slate-500">Showing the latest 40 of {rows.length} events.</p>}
-        </>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+      {filtered.length > shown && (
+        <button type="button" onClick={() => setShown(shown + 60)}
+          className={`${darkBtn} mt-3 min-h-11 w-full text-sm`}>
+          Show more history ({filtered.length - shown} older entries)
+        </button>
       )}
     </DarkPanel>
   );

@@ -560,6 +560,7 @@ export function MassingAndLibrary({ data, invalidate }: { data: Detail; invalida
   const massRooms: Room[] = Array.from({ length: m.floors }, (_, f) => ({
     id: f + 1, floor: f, name: `${floorName(f)} plate`, kind: f === 0 ? "Living room" : "Bedroom",
     width: m.width, length: m.length, x: env?.x ?? 0, y: env?.y ?? 0, finish: "",
+    wallThicknessMm: 225, heightM: m.floorHeight,
   }));
   const gfa = m.width * m.length * m.floors;
   const coverage = metrics.plotArea ? ((m.width * m.length) / metrics.plotArea) * 100 : null;

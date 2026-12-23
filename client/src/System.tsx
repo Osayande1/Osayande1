@@ -133,7 +133,7 @@ export function SystemTab({ projectId, invalidate, goTab }: {
       <NextSteps data={data} goTab={goTab} />
       <ImpactTrail data={data} projectId={projectId} invalidate={invalidate} goTab={goTab} />
       <Validation data={data} goTab={goTab} />
-      <Graph data={data} goTab={goTab} />
+      <Graph data={data} projectId={projectId} invalidate={invalidate} goTab={goTab} />
       <div className="grid items-start gap-3 xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
         <LifecycleEvidence data={data} goTab={goTab} />
         <Provenance data={data} goTab={goTab} />
@@ -400,9 +400,11 @@ function Validation({ data, goTab }: { data: ProjectSystem; goTab: (t: string) =
 /* ---------------- Building Intelligence Graph (live) ---------------- */
 
 const GRAPH_COLUMNS: string[][] = [
-  ["Project", "Site", "Team", "Documents"],
+  ["Project", "Site", "Team"],
   ["Space"],
-  ["Elements", "Checks", "Issue", "Revision"],
+  ["Wall", "Door", "Window", "Slab", "Column", "Beam", "Foundation", "Roof",
+    "Circulation", "Service", "Element", "Elements"],
+  ["Checks", "Issue", "Revision", "Document", "Documents"],
   ["Quantities", "Cost", "Programme"],
   ["Asset"],
 ];
@@ -410,10 +412,17 @@ const NODE_W = 176;
 const NODE_H = 42;
 const COL_GAP = 196;
 const ROW_GAP = 54;
+const LINKABLE = ["element", "room", "document", "boq", "revision", "asset", "check", "calc"];
 
-function Graph({ data, goTab }: { data: ProjectSystem; goTab: (t: string) => void }) {
+function Graph({ data, projectId, invalidate, goTab }: {
+  data: ProjectSystem; projectId: number; invalidate: () => void; goTab: (t: string) => void;
+}) {
+  const refresh = useSystemInvalidate(projectId, invalidate);
   const [selectedId, setSelectedId] = useState<string>("project");
   const [query, setQuery] = useState("");
+  const [linkTarget, setLinkTarget] = useState("");
+  const [linkRelation, setLinkRelation] = useState("related to");
+  const [linkError, setLinkError] = useState("");
   const { nodes, edges } = data.graph;
   const q = query.trim().toLowerCase();
   const matches = q
@@ -438,14 +447,45 @@ function Graph({ data, goTab }: { data: ProjectSystem; goTab: (t: string) => voi
     ? edges.filter((e) => e.from === selected.id || e.to === selected.id)
     : [];
   const labelOf = (id: string) => nodes.find((n) => n.id === id)?.label ?? id;
+  const refLabel = (kind: string, id: number) =>
+    nodes.find((n) => n.refKind === kind && n.refId === id)?.label ?? `${kind} #${id}`;
   const hasModel = nodes.some((n) => n.kind === "Space" || n.kind === "Site");
+  const linkable = nodes.filter((n) =>
+    n.refKind && n.refId != null && LINKABLE.includes(n.refKind) && n.id !== selected?.id);
+  const selectedLinks = selected?.refKind && selected.refId != null
+    ? data.links.filter((l) =>
+      (l.fromKind === selected.refKind && l.fromId === selected.refId) ||
+      (l.toKind === selected.refKind && l.toId === selected.refId))
+    : [];
+
+  const saveLink = useMutation({
+    mutationFn: () => {
+      const [toKind, toIdRaw] = linkTarget.split(":");
+      return api.saveElementLink({
+        projectId,
+        fromKind: selected!.refKind as "element" | "room" | "document" | "boq" | "revision" | "asset" | "check" | "calc",
+        fromId: selected!.refId!,
+        toKind: toKind as "element" | "room" | "document" | "boq" | "revision" | "asset" | "check" | "calc",
+        toId: Number(toIdRaw),
+        relation: linkRelation.trim() || "related to",
+        note: "",
+      });
+    },
+    onSuccess: () => { setLinkTarget(""); setLinkError(""); refresh(); },
+    onError: (e) => setLinkError(errMsg(e, "Couldn't save that relationship.")),
+  });
+  const removeLink = useMutation({
+    mutationFn: (id: number) => api.deleteElementLink({ id }),
+    onSuccess: () => { setLinkError(""); refresh(); },
+    onError: (e) => setLinkError(errMsg(e, "Couldn't remove that relationship.")),
+  });
 
   return (
     <Panel title="Building Intelligence Graph"
-      sub="The live model, not a diagram of one: every node is a real record, every line a real relationship — rooms measured into quantities, quantities priced in the BOQ, rooms built in programme phases, assets located in rooms. Tap a node to inspect it.">
+      sub="Every component carries its geometry, material, cost and fire/thermal/acoustic record, and its relationships: openings in walls, services in rooms, quantities priced in the BOQ, drawings, checks and Twin assets. Tap any node to inspect its properties — and state a relationship the model hasn't inferred yet.">
       <div className="mt-4 grid gap-2 sm:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
         <input aria-label="Search the graph" value={query} onChange={(e) => setQuery(e.target.value)}
-          placeholder="Find a room, asset, issue…" className={inputCls} />
+          placeholder="Find a wall, door, room, drawing…" className={inputCls} />
         {q && (
           <div className="flex flex-wrap items-center gap-1.5">
             {matches.length === 0
@@ -459,11 +499,15 @@ function Graph({ data, goTab }: { data: ProjectSystem; goTab: (t: string) => voi
           </div>
         )}
       </div>
+      <p className="mt-2 font-mono text-[10px] tracking-wide text-slate-500">
+        {nodes.length} COMPONENTS &amp; RECORDS · {edges.length} RELATIONSHIPS · {data.links.length} STATED BY THE TEAM · {data.changeProposals.filter((x) => x.status === "pending").length} CHANGE PROPOSALS PENDING
+      </p>
 
       {!hasModel ? (
         <Empty title="The graph is waiting for its first records">
           Record the site and draw the first rooms in Studio. The graph then grows from the real
-          model — quantities, cost, programme and assets attach themselves as you record them.
+          model — walls, doors, slabs and services attach with their properties, and quantities,
+          cost, programme, drawings and assets follow as you record them.
           <span className="mt-3 flex flex-wrap gap-2">
             <button type="button" onClick={() => goTab("site")} className={primaryBtn}>Record the site</button>
             <button type="button" onClick={() => goTab("studio")} className={ghostBtn}>Draw the plan</button>
@@ -523,26 +567,108 @@ function Graph({ data, goTab }: { data: ProjectSystem; goTab: (t: string) => voi
                   </p>
                   <p className="mt-0.5 text-lg font-bold leading-tight">{selected.label}</p>
                   <p className="mt-1 text-sm leading-relaxed text-slate-300">{selected.detail}</p>
-                  {connected.length > 0 && (
-                    <ul className="mt-2.5 flex flex-wrap gap-1.5">
-                      {connected.slice(0, 14).map((edge, i) => {
-                        const otherId = edge.from === selected.id ? edge.to : edge.from;
-                        return (
-                          <li key={i}>
-                            <button type="button" onClick={() => setSelectedId(otherId)}
-                              className="min-h-9 rounded-full border border-white/16 px-3 text-xs font-semibold text-slate-200 hover:border-[#dcb87a]">
-                              {edge.from === selected.id ? `${edge.label} → ${labelOf(otherId)}` : `${labelOf(otherId)} → ${edge.label}`}
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
                 </div>
-                <button type="button" onClick={() => goTab(selected.tab)} className={primaryBtn}>
-                  Open in {divisionName(selected.division)} →
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  {(selected.refKind === "element" || selected.refKind === "room") && (
+                    <button type="button" onClick={() => goTab("connected")} className={ghostBtn}>
+                      Simulate a change →
+                    </button>
+                  )}
+                  <button type="button" onClick={() => goTab(selected.tab)} className={primaryBtn}>
+                    Open in {divisionName(selected.division)} →
+                  </button>
+                </div>
               </div>
+
+              {selected.properties.length > 0 && (
+                <dl className="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-md border border-white/10 bg-white/10 sm:grid-cols-3 lg:grid-cols-4">
+                  {selected.properties.map((prop) => (
+                    <div key={prop.label} className="bg-[#0c1726] px-3 py-2">
+                      <dt className="font-mono text-[8.5px] font-bold uppercase tracking-[0.14em] text-slate-500">{prop.label}</dt>
+                      <dd className="mt-0.5 break-words text-[13px] font-semibold text-slate-100">{prop.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+
+              {connected.length > 0 && (
+                <>
+                  <p className="mt-3 font-mono text-[9px] font-bold tracking-[0.16em] text-slate-500">
+                    RELATIONSHIPS · {connected.length}
+                  </p>
+                  <ul className="mt-1.5 flex flex-wrap gap-1.5">
+                    {connected.slice(0, 20).map((edge, i) => {
+                      const otherId = edge.from === selected.id ? edge.to : edge.from;
+                      return (
+                        <li key={i}>
+                          <button type="button" onClick={() => setSelectedId(otherId)}
+                            className="min-h-9 rounded-full border border-white/16 px-3 text-xs font-semibold text-slate-200 hover:border-[#dcb87a]">
+                            {edge.from === selected.id ? `${edge.label} → ${labelOf(otherId)}` : `${labelOf(otherId)} → ${edge.label}`}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              )}
+
+              {selected.refKind && selected.refId != null && LINKABLE.includes(selected.refKind) && (
+                <div className="mt-4 border-t border-white/10 pt-3">
+                  <p className="font-mono text-[9px] font-bold tracking-[0.16em] text-slate-500">
+                    STATED RELATIONSHIPS
+                  </p>
+                  {selectedLinks.length > 0 ? (
+                    <ul className="mt-2 space-y-1.5">
+                      {selectedLinks.map((l) => (
+                        <li key={l.id} className="flex flex-wrap items-center gap-2 text-sm text-slate-300">
+                          <span>
+                            {l.fromKind === selected.refKind && l.fromId === selected.refId
+                              ? <>{selected.label} <strong className="text-[#7fd4ec]">{l.relation}</strong> {refLabel(l.toKind, l.toId)}</>
+                              : <>{refLabel(l.fromKind, l.fromId)} <strong className="text-[#7fd4ec]">{l.relation}</strong> {selected.label}</>}
+                            {l.note ? <span className="text-slate-500"> · {l.note}</span> : null}
+                            <span className="text-slate-500"> · by {l.createdBy}</span>
+                          </span>
+                          <button type="button" disabled={removeLink.isPending}
+                            onClick={() => removeLink.mutate(l.id)}
+                            aria-label={`Remove relationship ${l.relation} ${refLabel(l.toKind, l.toId)}`}
+                            className="min-h-8 rounded border border-red-400/35 px-2 text-xs font-bold text-red-300">
+                            Remove
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-1.5 text-[13px] leading-relaxed text-slate-400">
+                      None stated yet. Link this {selected.kind.toLowerCase()} to its drawing,
+                      quantity, check, calculation or asset and the graph — and every impact
+                      report — will carry that relationship.
+                    </p>
+                  )}
+                  <form className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_180px_auto]"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!linkTarget) { setLinkError("Pick what this is related to first."); return; }
+                      saveLink.mutate();
+                    }}>
+                    <select aria-label="Related record" value={linkTarget} className={inputCls}
+                      onChange={(e) => setLinkTarget(e.target.value)}>
+                      <option value="">Related to…</option>
+                      {linkable.map((n) => (
+                        <option key={n.id} value={`${n.refKind}:${n.refId}`}>
+                          {n.kind} · {n.label}
+                        </option>
+                      ))}
+                    </select>
+                    <input {...FIELDS.saveElementLink.relation} aria-label="Relationship" value={linkRelation}
+                      onChange={(e) => setLinkRelation(e.target.value)}
+                      placeholder="shown on / priced in / supports…" className={inputCls} />
+                    <button type="submit" disabled={saveLink.isPending} className={primaryBtn}>
+                      {saveLink.isPending ? "Linking…" : "State relationship"}
+                    </button>
+                  </form>
+                  <ErrorLine error={linkError} />
+                </div>
+              )}
             </div>
           )}
         </>
@@ -550,7 +676,6 @@ function Graph({ data, goTab }: { data: ProjectSystem; goTab: (t: string) => voi
     </Panel>
   );
 }
-
 function LifecycleEvidence({ data, goTab }: { data: ProjectSystem; goTab: (t: string) => void }) {
   return (
     <Panel title="14-stage lifecycle, with evidence"

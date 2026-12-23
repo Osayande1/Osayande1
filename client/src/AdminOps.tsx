@@ -30,9 +30,10 @@ function useRefresh() {
 export const MATRIX_ROLES = [
   "Owner", "Organisation admin", "Project lead", "Architect / engineer",
   "Quantity surveyor / contractor", "Client / investor", "Supplier", "Viewer",
-];
+] as const;
+export type MatrixRole = (typeof MATRIX_ROLES)[number];
 
-const CAPABILITIES: { id: string; name: string; group: string; defaults: string[] }[] = [
+const CAPABILITIES: { id: string; name: string; group: string; defaults: readonly string[] }[] = [
   { id: "view_projects", name: "See assigned projects", group: "Access", defaults: MATRIX_ROLES },
   { id: "view_all", name: "See every project in the organisation", group: "Access", defaults: ["Owner", "Organisation admin"] },
   { id: "invite", name: "Invite people to a project", group: "Access", defaults: ["Owner", "Organisation admin", "Project lead"] },
@@ -41,6 +42,7 @@ const CAPABILITIES: { id: string; name: string; group: string; defaults: string[
   { id: "author_cost", name: "Edit BOQ, programme and procurement", group: "Work", defaults: ["Owner", "Project lead", "Quantity surveyor / contractor"] },
   { id: "see_rates", name: "See internal rates and margins", group: "Work", defaults: ["Owner", "Organisation admin", "Project lead", "Quantity surveyor / contractor"] },
   { id: "field_records", name: "File daily logs, punch items and inspections", group: "Work", defaults: ["Owner", "Project lead", "Architect / engineer", "Quantity surveyor / contractor"] },
+  { id: "manage_documents", name: "Upload and file controlled documents", group: "Work", defaults: ["Owner", "Organisation admin", "Project lead", "Architect / engineer", "Quantity surveyor / contractor"] },
   { id: "issue_revisions", name: "Issue revisions and transmittals", group: "Control", defaults: ["Owner", "Project lead", "Architect / engineer"] },
   { id: "approve", name: "Decide approval records", group: "Control", defaults: ["Owner", "Project lead", "Client / investor"] },
   { id: "certify", name: "Certify valuations", group: "Control", defaults: ["Owner", "Quantity surveyor / contractor"] },
@@ -57,9 +59,9 @@ const CAPABILITIES: { id: string; name: string; group: string; defaults: string[
 export function PermissionMatrix() {
   const ops = useAdminOps();
   const refresh = useRefresh();
-  const [role, setRole] = useState("Project lead");
+  const [role, setRole] = useState<MatrixRole>("Project lead");
   const set = useMutation({
-    mutationFn: (v: { role: string; capability: string; allowed: boolean }) => api.setRolePermission(v),
+    mutationFn: (v: { role: MatrixRole; capability: string; allowed: boolean }) => api.setRolePermission(v),
     onSettled: refresh,
   });
   const overrides = ops.data?.permissions ?? [];
@@ -70,8 +72,8 @@ export function PermissionMatrix() {
   };
   const groups = [...new Set(CAPABILITIES.map((c) => c.group))];
   return (
-    <Panel title="Permission matrix — yours to set"
-      sub="Defaults come from section 08 of the overview; every change you make here is stored and audit-logged. Accounts and private workspaces are enforced on the server today; this matrix is the enforcement table for shared-project team roles as they open.">
+    <Panel title="Permission matrix — enforced on the server"
+      sub="Defaults come from section 08 of the overview; every change you make here is stored, audit-logged and enforced on gated writes from the next request. An account an organisation lists as an active internal member holds that role; any other account owns its workspace. Shared-project login for invited team members is still on the roadmap, so a team member's access role also gates who can be recorded as an approver.">
       <nav className="mt-4 flex flex-wrap gap-1.5" aria-label="Roles">
         {MATRIX_ROLES.map((r) => (
           <button key={r} type="button" aria-pressed={role === r} onClick={() => setRole(r)}
@@ -119,8 +121,10 @@ export function PermissionMatrix() {
       </div>
       <p className="mt-4 text-sm leading-relaxed text-[var(--dim)]">
         Two rules aren't switches. AI never approves anything — an approval record requires a named
-        person, enforced on the server. And hidden isn't protected: workspace separation already
-        runs in every server action, not in the interface — team-role checks will join it there.
+        person, enforced on the server. And hidden isn't protected: workspace separation and these
+        capability checks run in the server actions themselves, not in the interface. Read-side
+        switches (see rates, see every project, audit) apply where those surfaces exist —
+        Administration and export are founder/owner-gated today.
       </p>
     </Panel>
   );

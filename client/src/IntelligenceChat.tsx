@@ -5,6 +5,7 @@ import { AGENT_LIST, AgentAnswer, FirstTakeCard, useAskAgent } from "./Agents";
 import { divisionById } from "./data";
 import { AppIcon } from "./AppIcons";
 import { DeleteBtn, ErrorLine, FIELDS } from "./ui";
+import { AiTestSuite } from "./AiTests";
 
 export type ChatProject = { id: number; name: string; type: string };
 
@@ -31,12 +32,17 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
   const project = projects.find((p) => p.id === currentProjectId) ?? null;
   const projectId = project?.id ?? null;
 
+  // Paginated: latest 20 conversations, each with its latest 60
+  // messages. Load-more widens the page; older messages load per
+  // conversation. The server never ships the whole history at once.
+  const [conversationLimit, setConversationLimit] = useState(20);
+  const [olderMessages, setOlderMessages] = useState<Record<number, { messages: { id: number; role: "user" | "assistant"; body: string; structured: string; reviewStatus: "pending" | "accepted" | "rejected" | "needs_professional"; createdAt: string }[]; hasOlder: boolean }>>({});
   const intelligence = useQuery({
-    queryKey: ["intelligence", projectId ?? "general"],
-    queryFn: () => api.getIntelligence({ projectId }),
+    queryKey: ["intelligence", projectId ?? "general", conversationLimit],
+    queryFn: () => api.getIntelligence({ projectId, conversationLimit }),
   });
   const refresh = () => {
-    qc.invalidateQueries({ queryKey: ["intelligence", projectId ?? "general"] });
+    qc.invalidateQueries({ queryKey: ["intelligence"] });
     qc.invalidateQueries({ queryKey: ["dashboard"] });
     if (projectId != null) qc.invalidateQueries({ queryKey: ["project", projectId] });
   };
@@ -49,9 +55,9 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
     onSuccess: () => setConversationId(null),
     onSettled: refresh,
   });
-  const { ask, submit: submitAsk, recovering, expanding, firstTake } = useAskAgent({
+  const { ask, submit: submitAsk, recovering, expanding, expandNote, firstTake } = useAskAgent({
     projectId, agentId, conversations,
-    queryKey: ["intelligence", projectId ?? "general"], refresh,
+    queryKey: ["intelligence", projectId ?? "general", conversationLimit], refresh,
     onOpen: setConversationId, onClearMessage: () => setMessage(""), setError,
   });
   const submit = (text: string) => submitAsk(text, active?.id ?? null);
@@ -144,9 +150,11 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
           <div className="app-panel-head px-4 py-3">
             <h2 className="font-bold tracking-tight">Specialised agents</h2>
             <p className="mt-0.5 text-xs leading-relaxed text-[var(--dim)]">
-              Not one generic chatbot — each agent keeps its remit but reads the same record
-              across divisions, and traces a change's consequences instead of answering inside
-              one screen.
+              Eleven specialist workflows over one shared record. Each agent has its own
+              method and reads its own slice first — Cost reads BOQ and recorded prices,
+              Regulations reads standards and jurisdiction, Engineering reads checks, Site
+              reads site and weather. Ask the Coordinator and your question is classified by
+              discipline and routed to the right specialist.
             </p>
           </div>
           <div className="px-3 py-3">
@@ -205,7 +213,7 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
                     className="min-w-0 flex-1 text-left">
                     <span className="block truncate text-sm font-semibold">{c.title}</span>
                     <span className="font-mono text-[10px] text-[var(--dim)]">
-                      {c.messages.length} MESSAGES · {c.createdAt.slice(0, 10)}
+                      {c.messageTotal} MESSAGES · {c.createdAt.slice(0, 10)}
                       {c.messages.some((m) => m.reviewStatus === "needs_professional") ? " · REVIEW FLAGGED" : ""}
                     </span>
                   </button>
@@ -213,6 +221,12 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
                     onClick={() => removeConversation.mutate(c.id)} />
                 </div>
               ))}
+              {intelligence.data?.hasMoreConversations && (
+                <button type="button" onClick={() => setConversationLimit((n) => n + 20)}
+                  className="min-h-11 w-full rounded-md border border-dashed border-[#2fb6d9]/60 px-3.5 text-sm font-bold text-[#7fd4ec]">
+                  Load older conversations ({intelligence.data.totalConversations} total)
+                </button>
+              )}
               {mine.length === 0 && !intelligence.isPending && (
                 <p className="text-sm leading-relaxed text-[var(--dim)]">
                   No conversations with this agent yet{project ? ` about ${project.name}` : ""}.
@@ -260,8 +274,23 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
               </div>
             )}
 
+            {active?.hasOlderMessages && (
+              <button type="button"
+                onClick={async () => {
+                  const loaded = olderMessages[active.id]?.messages ?? [];
+                  const beforeId = loaded[0]?.id ?? active.messages[0]?.id ?? null;
+                  const r = await api.getConversationMessages({ conversationId: active.id, beforeId });
+                  setOlderMessages((prev) => ({
+                    ...prev,
+                    [active.id]: { messages: [...r.messages, ...loaded], hasOlder: r.hasOlderMessages },
+                  }));
+                }}
+                className="mb-4 min-h-10 rounded-md border border-dashed border-[#2fb6d9]/60 px-3.5 text-xs font-bold text-[#7fd4ec]">
+                Load earlier messages ({active.messageTotal} in this conversation)
+              </button>
+            )}
             <div className="space-y-5">
-              {active?.messages.map((m) => m.role === "user" ? (
+              {[...(active ? olderMessages[active.id]?.messages ?? [] : []), ...(active?.messages ?? [])].map((m) => m.role === "user" ? (
                 <div key={m.id} className="ml-auto max-w-[88%] rounded-lg bg-[#132a44] px-4 py-3 text-white">
                   <p className="font-mono text-[9px] tracking-[0.16em] text-[#dcb87a]">
                     YOU · {m.createdAt.slice(0, 10)}
@@ -278,6 +307,9 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
               )}
               {expanding && !ask.isPending && (
                 <p className="text-xs text-[var(--dim)]" role="status">Adding more detail to that answer…</p>
+              )}
+              {expandNote && !expanding && (
+                <p className="text-xs text-[var(--dim)]" role="status">{expandNote}</p>
               )}
             </div>
           </div>
@@ -315,6 +347,8 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
           </form>
         </section>
       </div>
+
+      <AiTestSuite projectId={projectId} onOpenConversation={(id) => { setAgentId("coordinator"); setConversationId(id); refresh(); }} />
     </div>
   );
 }

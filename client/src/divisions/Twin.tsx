@@ -40,12 +40,23 @@ export function TwinDivision({ data, invalidate }: { data: Detail; invalidate: (
         ["Maintenance spend", spend ? compactMoney(p.currency, spend) : "—", scheduled.length ? `${scheduled.length} visit${scheduled.length === 1 ? "" : "s"} scheduled` : undefined],
       ]} />
 
-      {(overdue.length > 0 || warrantySoon.length > 0) && (
-        <div className="rounded-xl border border-[#e8a13a]/60 bg-[#e8a13a]/[0.07] px-5 py-4">
-          <p className="font-mono text-[11px] font-bold tracking-wide text-[#8a5a06] dark:text-[#e8a13a]">THE BUILDING IS ASKING FOR ATTENTION</p>
+      {(overdue.length > 0 || dueSoon.length > 0 || warrantySoon.length > 0) && (
+        <div className="rounded-xl border border-[#e8a13a]/60 bg-[#e8a13a]/[0.07] px-5 py-4" role="alert">
+          <p className="font-mono text-[11px] font-bold tracking-wide text-[#8a5a06] dark:text-[#e8a13a]">
+            SERVICE NOTIFICATIONS · {overdue.length} OVERDUE · {dueSoon.length} DUE WITHIN 30 DAYS
+          </p>
           <ul className="mt-2 space-y-1 text-sm">
             {overdue.map((a) => (
-              <li key={`o${a.id}`}><span className="font-semibold">{a.name}</span> — service was due {fmtDate(a.nextService)} ({dueLabel(daysFrom(data.today, a.nextService!)).toLowerCase()}).</li>
+              <li key={`o${a.id}`}>
+                <span className="font-semibold">{a.name}</span> — service was due {fmtDate(a.nextService)} ({dueLabel(daysFrom(data.today, a.nextService!)).toLowerCase()}).
+                {" "}<button type="button" onClick={() => setEditing(a)} className="font-semibold text-[var(--accent)] underline">Open asset to log service</button>
+              </li>
+            ))}
+            {dueSoon.map((a) => (
+              <li key={`d${a.id}`}>
+                <span className="font-semibold">{a.name}</span> — service due {fmtDate(a.nextService)} ({dueLabel(daysFrom(data.today, a.nextService!)).toLowerCase()}). Book it now.
+                {" "}<button type="button" onClick={() => setEditing(a)} className="font-semibold text-[var(--accent)] underline">Open asset</button>
+              </li>
             ))}
             {warrantySoon.map((a) => (
               <li key={`w${a.id}`}><span className="font-semibold">{a.name}</span> — warranty ends {fmtDate(a.warrantyEnd)}. Log any defects before it does.</li>
@@ -53,6 +64,8 @@ export function TwinDivision({ data, invalidate }: { data: Detail; invalidate: (
           </ul>
         </div>
       )}
+
+      {assets.length > 0 && <AsBuiltCompleteness assets={assets} onEdit={setEditing} />}
 
       <Panel id="twin-assets" title="Asset register"
         sub="Every system and piece of equipment worth maintaining, with its warranty, condition and service rhythm. Logging a service resets the clock automatically."
@@ -281,5 +294,56 @@ function AssetForm({ asset, data, invalidate, onDone }: {
         <button type="button" onClick={onDone} className={ghostBtn}>Cancel</button>
       </div>
     </form>
+  );
+}
+
+/** How complete the as-built record actually is: manufacturer, model,
+ * serial, warranty, install date and location per asset, with the gaps
+ * named so handover can close them. */
+function AsBuiltCompleteness({ assets, onEdit }: {
+  assets: Asset[]; onEdit: (a: Asset) => void;
+}) {
+  const fields: [string, (a: Asset) => boolean][] = [
+    ["manufacturer", (a) => Boolean(a.manufacturer)],
+    ["model", (a) => Boolean(a.modelNo)],
+    ["serial number", (a) => Boolean(a.serial)],
+    ["warranty end", (a) => Boolean(a.warrantyEnd)],
+    ["installed date", (a) => Boolean(a.installedDate)],
+    ["location", (a) => Boolean(a.locationInBuilding)],
+    ["service interval", (a) => a.serviceIntervalMonths != null],
+  ];
+  const totalCells = assets.length * fields.length;
+  const filled = assets.reduce((s, a) => s + fields.filter(([, f]) => f(a)).length, 0);
+  const pct = totalCells ? Math.round((filled / totalCells) * 100) : 0;
+  const incomplete = assets
+    .map((a) => ({ a, missing: fields.filter(([, f]) => !f(a)).map(([label]) => label) }))
+    .filter((x) => x.missing.length > 0);
+  return (
+    <Panel title="As-built record completeness"
+      sub={`${pct}% of the handover record is filled (${filled} of ${totalCells} fields across ${assets.length} assets). A Twin is only as good as this record — serial numbers and warranties are what make claims and replacements possible.`}>
+      <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-[var(--bg)]" role="img"
+        aria-label={`As-built record ${pct} percent complete`}>
+        <div className={`h-full rounded-full ${pct >= 85 ? "bg-emerald-500" : pct >= 55 ? "bg-[#e8a13a]" : "bg-red-500"}`}
+          style={{ width: `${pct}%` }} />
+      </div>
+      {incomplete.length === 0 ? (
+        <p className="mt-3 text-sm text-[var(--dim)]">Every asset carries manufacturer, model, serial, warranty, install date, location and a service interval. Handover-grade.</p>
+      ) : (
+        <ul className="mt-3 divide-y divide-[var(--border)] text-sm">
+          {incomplete.slice(0, 10).map(({ a, missing }) => (
+            <li key={a.id} className="flex flex-wrap items-center gap-2 py-2">
+              <span className="min-w-40 flex-1">
+                <span className="font-semibold">{a.name}</span>
+                <span className="block text-xs text-[var(--dim)]">Missing: {missing.join(", ")}</span>
+              </span>
+              <button type="button" onClick={() => onEdit(a)} className={ghostBtn}>Complete record</button>
+            </li>
+          ))}
+          {incomplete.length > 10 && (
+            <li className="py-2 text-xs text-[var(--dim)]">…and {incomplete.length - 10} more incomplete assets below.</li>
+          )}
+        </ul>
+      )}
+    </Panel>
   );
 }

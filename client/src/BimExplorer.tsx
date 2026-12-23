@@ -255,6 +255,11 @@ export function BimExplorer({ data, invalidate, goTab }: {
         </button>
         <span className="flex-1" />
         <button type="button" onClick={exportGrid} disabled={!rows.length} className={darkBtn}>Export for Excel (CSV)</button>
+        <button type="button" disabled={!rows.length} className={darkBtn}
+          onClick={() => { downloadFile(`${slugName(p.name)}-model.ifc`, buildIfc4(data, elements), "application/octet-stream");
+            setMessage("IFC4 file exported: project, site, building, storeys, spaces and the element register with discipline, material and status properties. Solid geometry is not written yet, and IFC import is not supported — federated discipline files stay referenced by version above until the full IFC4 milestone lands."); }}>
+          Export IFC4
+        </button>
         <input ref={importRef} type="file" accept=".csv,text/csv" className="sr-only" id="bim-import"
           onChange={(e) => importGrid(e.target.files?.[0])} />
         <label htmlFor="bim-import" className={`${darkBtn} inline-flex cursor-pointer items-center`}>Import edited CSV</label>
@@ -440,6 +445,10 @@ function ElementForm({ data, existing, onDone, compact }: {
     lengthM: existing?.lengthM?.toString() ?? "",
     heightM: existing?.heightM?.toString() ?? "",
     spec: existing?.spec ?? "",
+    fireRating: existing?.fireRating ?? "",
+    thermalValue: existing?.thermalValue ?? "",
+    acousticValue: existing?.acousticValue ?? "",
+    unitCost: existing?.unitCost?.toString() ?? "",
   });
   const [error, setError] = useState("");
   const save = useMutation({
@@ -453,6 +462,11 @@ function ElementForm({ data, existing, onDone, compact }: {
       lengthM: f.lengthM === "" ? null : Number(f.lengthM),
       heightM: f.heightM === "" ? null : Number(f.heightM),
       spec: f.spec,
+      fireRating: f.fireRating, thermalValue: f.thermalValue, acousticValue: f.acousticValue,
+      unitCost: f.unitCost === "" ? null : Number(f.unitCost),
+      widthM: existing?.widthM ?? null, depthM: existing?.depthM ?? null,
+      xM: existing?.xM ?? null, yM: existing?.yM ?? null,
+      rotationDeg: existing?.rotationDeg ?? 0,
     }),
     onSuccess: onDone,
     onError: (e) => setError(errMsg(e, "Couldn't save the element.")),
@@ -523,7 +537,19 @@ function ElementForm({ data, existing, onDone, compact }: {
           <input {...FIELDS.saveElement.heightM} inputMode="decimal" value={f.heightM} onChange={(e) => setF({ ...f, heightM: e.target.value })} className={darkInput} />
         </DarkField>
         <DarkField label="Specification" className="sm:col-span-2">
-          <input {...FIELDS.saveElement.spec} value={f.spec} onChange={(e) => setF({ ...f, spec: e.target.value })} placeholder="Build-up, finish, fire/acoustic rating as specified" className={darkInput} />
+          <input {...FIELDS.saveElement.spec} value={f.spec} onChange={(e) => setF({ ...f, spec: e.target.value })} placeholder="Build-up and finish as specified" className={darkInput} />
+        </DarkField>
+        <DarkField label="Fire rating">
+          <input {...FIELDS.saveElement.fireRating} value={f.fireRating} onChange={(e) => setF({ ...f, fireRating: e.target.value })} placeholder="e.g. 60 min" className={darkInput} />
+        </DarkField>
+        <DarkField label="Thermal value">
+          <input {...FIELDS.saveElement.thermalValue} value={f.thermalValue} onChange={(e) => setF({ ...f, thermalValue: e.target.value })} placeholder="e.g. U 0.30 W/m²K" className={darkInput} />
+        </DarkField>
+        <DarkField label="Acoustic value">
+          <input {...FIELDS.saveElement.acousticValue} value={f.acousticValue} onChange={(e) => setF({ ...f, acousticValue: e.target.value })} placeholder="e.g. Rw 45 dB" className={darkInput} />
+        </DarkField>
+        <DarkField label="Unit cost (recorded)">
+          <input {...FIELDS.saveElement.unitCost} inputMode="decimal" value={f.unitCost} onChange={(e) => setF({ ...f, unitCost: e.target.value })} placeholder="Per unit, project currency" className={darkInput} />
         </DarkField>
         <DarkField label="Notes">
           <input {...FIELDS.saveElement.notes} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} className={darkInput} />
@@ -690,14 +716,55 @@ export function CoordinationTopics({ data, invalidate, goTab }: {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [newTopic, setNewTopic] = useState(false);
+  const bcfRef = useRef<HTMLInputElement>(null);
   const topics = record.data?.issues ?? [];
   const comments = tools.data?.comments ?? [];
   const flags = coordinationFlags(data);
 
+  /* Geometry clashes: placed elements from different disciplines whose
+   * plan footprints overlap on the same level, and openings/fixtures
+   * sitting inside structural elements. Measured from the model the
+   * user placed in Studio — no geometry, no invented clash. */
+  const geometryClashes = (() => {
+    const els = (tools.data?.elements ?? []).filter(
+      (e) => e.xM != null && e.yM != null && e.widthM && e.depthM);
+    const out: { title: string; discipline: string; severity: "high" | "medium" | "low";
+      description: string; sourceKey: string; viewpoint: string; roomIds: string; assignee: string }[] = [];
+    const roleFor = (d: string) => d === "Structure" ? "Structural engineer"
+      : d === "Electrical" ? "Electrical engineer"
+      : d === "Mechanical" ? "Mechanical engineer"
+      : d === "Plumbing" ? "Plumbing engineer" : "Architect";
+    for (let i = 0; i < els.length; i++) {
+      for (let j = i + 1; j < els.length; j++) {
+        const a = els[i]!, b = els[j]!;
+        if (a.level !== b.level || a.discipline === b.discipline) continue;
+        const ox = Math.min(a.xM! + a.widthM!, b.xM! + b.widthM!) - Math.max(a.xM!, b.xM!);
+        const oy = Math.min(a.yM! + a.depthM!, b.yM! + b.depthM!) - Math.max(a.yM!, b.yM!);
+        if (ox <= 0.02 || oy <= 0.02) continue;
+        const structural = a.discipline === "Structure" || b.discipline === "Structure";
+        const opening = /door|window/i.test(`${a.elementType} ${b.elementType}`);
+        out.push({
+          title: `Clash: ${a.name} (${a.discipline}) × ${b.name} (${b.discipline})`.slice(0, 240),
+          discipline: structural ? "Structure" : "Coordination",
+          severity: structural || opening ? "high" : "medium",
+          description: `Plan footprints overlap by ${(ox * oy).toFixed(2)} m² on the ${floorName(a.level).toLowerCase()} floor. ` +
+            (structural && opening
+              ? "An opening inside a structural element needs the structural engineer's detail before it is cut."
+              : "Move one element in Studio, or record why the overlap is intentional (sleeve, riser, shared zone)."),
+          sourceKey: `geom-clash-${Math.min(a.id, b.id)}-${Math.max(a.id, b.id)}`,
+          viewpoint: `Studio plan · ${floorName(a.level)} floor · ${a.name} at ${a.xM}, ${a.yM} m × ${b.name} at ${b.xM}, ${b.yM} m`,
+          roomIds: JSON.stringify([a.roomId, b.roomId].filter((x): x is number => x != null)),
+          assignee: roleFor(structural ? "Structure" : b.discipline),
+        });
+      }
+    }
+    return out.slice(0, 60);
+  })();
+
   const run = useMutation({
     mutationFn: () => api.runCoordinationTopics({
       projectId: p.id,
-      topics: flags.map((f) => {
+      topics: [...geometryClashes, ...flags.map((f) => {
         const rooms = (f.roomIds ?? []).map((id) => data.rooms.find((r) => r.id === id)).filter(Boolean);
         return {
           title: f.title.slice(0, 240), discipline: f.system, severity: f.severity,
@@ -706,8 +773,9 @@ export function CoordinationTopics({ data, invalidate, goTab }: {
             ? `Studio model · ${floorName(rooms[0]!.floor)} floor · ${rooms.map((r) => `${r!.name} at ${r!.x}, ${r!.y} m`).join(" + ")}`
             : "Project record — no single viewpoint",
           roomIds: JSON.stringify(f.roomIds ?? []),
+          assignee: "",
         };
-      }),
+      })],
     }),
     onSuccess: (r) => setMessage(
       r.created
@@ -740,18 +808,52 @@ ${thread.map((c) => `    <Comment Author="${xml(c.author)}" Date="${xml(c.create
     setMessage(`${topics.length} topics exported in the BCF shape — viewpoint, markup, components and the whole comment thread travel with each one.`);
   };
 
+  const importBcf = async (file: File | undefined) => {
+    if (!file) return;
+    setError("");
+    try {
+      const doc = new DOMParser().parseFromString(await file.text(), "text/xml");
+      const nodes = Array.from(doc.querySelectorAll("Topic"));
+      if (!nodes.length) { setError("No Topic elements found in that file — BCF-style XML with Topic entries is what imports here."); return; }
+      const text = (node: { querySelector: (t: string) => { textContent: string | null } | null }, tag: string) => node.querySelector(tag)?.textContent?.trim() ?? "";
+      const parsed = nodes.slice(0, 200).map((node) => {
+        const severityRaw = (text(node, "Priority") || node.getAttribute("Priority") || "").toLowerCase();
+        const statusRaw = (node.getAttribute("TopicStatus") || text(node, "TopicStatus") || "open").toLowerCase().replace(/[\s-]+/g, "_");
+        return {
+          title: (text(node, "Title") || "Imported coordination topic").slice(0, 240),
+          discipline: (node.getAttribute("TopicType") || text(node, "TopicType") || "Coordination").slice(0, 60),
+          severity: (["low", "medium", "high"].includes(severityRaw) ? severityRaw : "medium") as "low" | "medium" | "high",
+          status: (["open", "in_review", "resolved", "closed"].includes(statusRaw) ? statusRaw : "open") as "open" | "in_review" | "resolved" | "closed",
+          assignee: text(node, "AssignedTo").slice(0, 120),
+          description: text(node, "Description").slice(0, 2000),
+          sourceKey: `bcf-${node.getAttribute("Guid") || text(node, "Title")}`.slice(0, 120),
+        };
+      });
+      const result = await api.importBcfTopics({ projectId: p.id, topics: parsed });
+      setMessage(`BCF import done: ${result.created} topics added with their status and assignee${result.alreadyOpen ? `, ${result.alreadyOpen} already open and skipped` : ""}. Viewpoints and snapshots from packaged BCF 3.0 files are not read yet — that stays part of the interoperability milestone.`);
+      refresh();
+    } catch (e) {
+      setError(errMsg(e, "That BCF file couldn't be imported."));
+    } finally {
+      if (bcfRef.current) bcfRef.current.value = "";
+    }
+  };
+
   const visible = filter === "open" ? topics.filter((t) => t.status === "open" || t.status === "in_review") : topics;
 
   return (
     <DarkPanel id="coordination-topics" kicker="COORDINATION TOPICS · BCF PATTERN"
       title="Issues that remember where you were standing"
-      sub="A topic isn't a line in a spreadsheet. It carries the viewpoint it was found from, the rooms it touches, markup, an owner, a status and the conversation — and the clash run raises them itself."
+      sub="A topic isn't a line in a spreadsheet. It carries the viewpoint it was found from, the rooms it touches, markup, an owner, a status and the conversation. The clash run checks model flags plus placed-element geometry across disciplines — doors and windows inside structure, services through each other — and raises assigned topics itself."
       action={(
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={run.isPending} onClick={() => run.mutate()} className={bronzeBtn}>
-            {run.isPending ? "Running…" : `Run clashes → topics (${flags.length})`}
+            {run.isPending ? "Running…" : `Run clashes → topics (${flags.length + geometryClashes.length})`}
           </button>
           <button type="button" disabled={!topics.length} onClick={exportBcf} className={darkBtn}>BCF-style export</button>
+          <input ref={bcfRef} type="file" accept=".xml,.bcfxml,text/xml,application/xml" className="sr-only" id="bcf-import"
+            onChange={(e) => void importBcf(e.target.files?.[0])} />
+          <label htmlFor="bcf-import" className={`${darkBtn} inline-flex cursor-pointer items-center`}>Import BCF topics</label>
           <button type="button" onClick={() => setNewTopic((n) => !n)} className={darkBtn}>+ Topic</button>
         </div>
       )}>
@@ -953,4 +1055,102 @@ function TopicForm({ data, onDone }: { data: Detail; onDone: () => void }) {
       </div>
     </form>
   );
+}
+
+/* ---------------- IFC4 export (register-level) ---------------- */
+
+const IFC_CLASS: Record<string, string> = {
+  Wall: "IFCWALL", Column: "IFCCOLUMN", Beam: "IFCBEAM", Slab: "IFCSLAB",
+  Foundation: "IFCFOOTING", Roof: "IFCROOF", Stair: "IFCSTAIR", Door: "IFCDOOR",
+  Window: "IFCWINDOW", "Distribution board": "IFCELECTRICDISTRIBUTIONBOARD",
+  "Cable tray": "IFCCABLECARRIERSEGMENT", "Light fitting": "IFCLIGHTFIXTURE",
+  Duct: "IFCDUCTSEGMENT", "AHU / FCU": "IFCUNITARYEQUIPMENT",
+  "Pipe run": "IFCPIPESEGMENT", "Sanitary set": "IFCSANITARYTERMINAL",
+  "Water tank": "IFCTANK", "Fire door": "IFCDOOR", Detector: "IFCSENSOR",
+  "Drainage run": "IFCPIPESEGMENT",
+};
+const stepStr = (v: string) => `'${v.replace(/[^\x20-\x7E]/g, "-").replace(/'/g, "''").slice(0, 120)}'`;
+const guid22 = (seed: string) => {
+  const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
+  let h = 2166136261;
+  let out = "";
+  for (let i = 0; i < 22; i++) {
+    h = Math.imul(h ^ seed.charCodeAt(i % Math.max(1, seed.length)) ^ i, 16777619) >>> 0;
+    // A compressed IFC GlobalId's first character is restricted to 0-3.
+    out += i === 0 ? String(h % 4) : alphabet[h % 64];
+  }
+  return out;
+};
+
+/**
+ * Register-level IFC4 (STEP) export of the recorded model: spatial
+ * structure, spaces and elements with ARCHSPHERE properties. Solid
+ * geometry is deliberately not claimed — placed dimensions travel as
+ * properties until full geometry exchange lands.
+ */
+function buildIfc4(data: Detail, elements: Element[]): string {
+  const p = data.project!;
+  const lines: string[] = [];
+  let n = 0;
+  const add = (body: string) => { lines.push(`#${++n}=${body};`); return n; };
+  const owner = add("IFCOWNERHISTORY($,$,$,.ADDED.,$,$,$,0)");
+  const project = add(`IFCPROJECT('${guid22(`project-${p.id}`)}',#${owner},${stepStr(p.name)},$,$,$,$,$,$)`);
+  const site = add(`IFCSITE('${guid22(`site-${p.id}`)}',#${owner},${stepStr([p.location, p.country].filter(Boolean).join(", ") || "Site")},$,$,$,$,$,.ELEMENT.,$,$,$,$,$)`);
+  const building = add(`IFCBUILDING('${guid22(`building-${p.id}`)}',#${owner},${stepStr(p.name)},$,$,$,$,$,.ELEMENT.,$,$,$)`);
+  add(`IFCRELAGGREGATES('${guid22(`agg-site-${p.id}`)}',#${owner},$,$,#${project},(#${site}))`);
+  add(`IFCRELAGGREGATES('${guid22(`agg-building-${p.id}`)}',#${owner},$,$,#${site},(#${building}))`);
+  const floors = [...new Set([...data.rooms.map((r) => r.floor), ...elements.map((e) => e.level)])].sort((a, b) => a - b);
+  const storeyByFloor = new Map<number, number>();
+  for (const floor of floors.length ? floors : [0]) {
+    const storey = add(`IFCBUILDINGSTOREY('${guid22(`storey-${p.id}-${floor}`)}',#${owner},${stepStr(floorName(floor))},$,$,$,$,$,.ELEMENT.,${(floor * 3.1).toFixed(2)})`);
+    storeyByFloor.set(floor, storey);
+    add(`IFCRELAGGREGATES('${guid22(`agg-storey-${p.id}-${floor}`)}',#${owner},$,$,#${building},(#${storey}))`);
+  }
+  const propsFor = (target: number, seed: string, props: [string, string][]) => {
+    const filled = props.filter(([, v]) => v);
+    if (!filled.length) return;
+    const ids = filled.map(([k, v]) =>
+      add(`IFCPROPERTYSINGLEVALUE(${stepStr(k)},$,IFCLABEL(${stepStr(v)}),$)`));
+    const pset = add(`IFCPROPERTYSET('${guid22(seed)}',#${owner},'ARCHSPHERE',$,(${ids.map((i) => `#${i}`).join(",")}))`);
+    add(`IFCRELDEFINESBYPROPERTIES('${guid22(`${seed}-rel`)}',#${owner},$,$,(#${target}),#${pset})`);
+  };
+  for (const room of data.rooms) {
+    const space = add(`IFCSPACE('${guid22(`room-${room.id}`)}',#${owner},${stepStr(room.name)},${stepStr(room.kind)},$,$,$,$,.ELEMENT.,.INTERNAL.,$)`);
+    const storey = storeyByFloor.get(room.floor);
+    if (storey) add(`IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid22(`contain-room-${room.id}`)}',#${owner},$,$,(#${space}),#${storey})`);
+    propsFor(space, `room-props-${room.id}`, [
+      ["WidthM", String(room.width)], ["LengthM", String(room.length)],
+      ["AreaM2", (room.width * room.length).toFixed(2)], ["Kind", room.kind],
+    ]);
+  }
+  for (const el of elements) {
+    const cls = IFC_CLASS[el.elementType] ?? "IFCBUILDINGELEMENTPROXY";
+    const id = add(`${cls}('${guid22(`element-${el.id}`)}',#${owner},${stepStr(el.name)},${stepStr(el.spec || el.notes)},${stepStr(el.elementType)},$,$,${stepStr(el.reference || String(el.id))})`);
+    const storey = storeyByFloor.get(el.level);
+    if (storey) add(`IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid22(`contain-el-${el.id}`)}',#${owner},$,$,(#${id}),#${storey})`);
+    propsFor(id, `el-props-${el.id}`, [
+      ["Discipline", el.discipline], ["Material", el.material], ["Status", el.status],
+      ["SourceModel", el.sourceModel],
+      ["Quantity", el.quantity != null ? `${el.quantity} ${el.unit}` : ""],
+      ["ThicknessMm", el.thicknessMm != null ? String(el.thicknessMm) : ""],
+      ["HeightM", el.heightM != null ? String(el.heightM) : ""],
+      ["LengthM", el.lengthM != null ? String(el.lengthM) : ""],
+      ["FireRating", el.fireRating], ["ThermalValue", el.thermalValue],
+      ["AcousticValue", el.acousticValue],
+    ]);
+  }
+  const stamp = new Date().toISOString().slice(0, 19);
+  return [
+    "ISO-10303-21;",
+    "HEADER;",
+    `FILE_DESCRIPTION(('ARCHSPHERE register-level IFC4 export - spatial structure, spaces and element register with properties; solid geometry not included'),'2;1');`,
+    `FILE_NAME(${stepStr(`${slugName(p.name)}-model.ifc`)},'${stamp}',('ARCHSPHERE'),('ARCHSPHERE'),'ARCHSPHERE','','');`,
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    ...lines,
+    "ENDSEC;",
+    "END-ISO-10303-21;",
+    "",
+  ].join("\n");
 }

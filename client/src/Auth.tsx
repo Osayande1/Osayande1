@@ -32,6 +32,10 @@ export function AuthScreen({ mode, onMode, onDone, onBack }: {
   });
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
+  const [forgot, setForgot] = useState(false);
+  const [reset, setReset] = useState({ code: "", newPassword: "" });
+  const [resetMessage, setResetMessage] = useState("");
+  const [resetError, setResetError] = useState("");
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) =>
     setForm({ ...form, [k]: e.target.value });
 
@@ -44,6 +48,23 @@ export function AuthScreen({ mode, onMode, onDone, onBack }: {
       : await api.signIn({ email: form.email.trim(), password: form.password }),
     onSuccess: (r) => { setSessionToken(r.token); setError(""); onDone(r.user); },
     onError: (e) => setError(errMsg(e, "That didn't work. Check your details and try again.")),
+  });
+
+  const requestReset = useMutation({
+    mutationFn: () => api.requestPasswordReset({ email: form.email.trim() }),
+    onSuccess: (r) => { setResetError(""); setResetMessage(r.message); },
+    onError: (e) => { setResetMessage(""); setResetError(errMsg(e, "Couldn't record that request. Check your connection and try again.")); },
+  });
+  const doReset = useMutation({
+    mutationFn: () => api.resetPassword({
+      email: form.email.trim(), code: reset.code.trim(), newPassword: reset.newPassword,
+    }),
+    onSuccess: (r) => {
+      setResetError(""); setResetMessage(r.message);
+      setReset({ code: "", newPassword: "" });
+      setForm({ ...form, password: "" });
+    },
+    onError: (e) => { setResetMessage(""); setResetError(errMsg(e, "That reset code didn't work.")); },
   });
 
   const onSubmit = (e: FormEvent) => {
@@ -204,6 +225,68 @@ export function AuthScreen({ mode, onMode, onDone, onBack }: {
                     className="min-h-9 font-bold text-[#7fd4ec]">Create an account</button></>
               )}
             </p>
+            {mode === "signin" && (
+              <div className="border-t border-white/10 pt-3">
+                <button type="button" aria-expanded={forgot}
+                  onClick={() => { setForgot((v) => !v); setResetError(""); }}
+                  className="min-h-11 text-sm font-bold text-[#7fd4ec]">
+                  Forgot your password?
+                </button>
+                {forgot && (
+                  <div className="mt-1 space-y-3 rounded-md border border-white/12 bg-black/25 px-3.5 py-3.5">
+                    <p className="text-sm leading-relaxed text-[var(--dim)]">
+                      ARCHSPHERE has no email service connected yet, so there is no automatic
+                      reset email. Request a reset and the founder will pass you a one-time
+                      code directly; enter it here with a new password. Codes expire in
+                      2 hours and work once.
+                    </p>
+                    <button type="button" disabled={requestReset.isPending}
+                      onClick={() => {
+                        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.email.trim())) {
+                          setResetError("Enter your account email above first."); return;
+                        }
+                        setResetError(""); requestReset.mutate();
+                      }}
+                      className="min-h-11 w-full rounded-md border border-[#2fb6d9]/60 px-4 text-sm font-bold text-[#7fd4ec] disabled:opacity-60">
+                      {requestReset.isPending ? "Recording your request…" : "Request a reset code from the founder"}
+                    </button>
+                    <label className="block">
+                      <span className={labelCls}>Reset code from the founder</span>
+                      <input aria-label="Reset code from the founder" autoComplete="one-time-code"
+                        value={reset.code} onChange={(e) => setReset({ ...reset, code: e.target.value })}
+                        placeholder="Paste the code you were given"
+                        className={`${inputCls} mt-1.5`} {...FIELDS.resetPassword.code} />
+                    </label>
+                    <label className="block">
+                      <span className={labelCls}>New password</span>
+                      <input aria-label="New password" type="password" autoComplete="new-password"
+                        value={reset.newPassword}
+                        onChange={(e) => setReset({ ...reset, newPassword: e.target.value })}
+                        placeholder="At least 8 characters"
+                        className={`${inputCls} mt-1.5`} {...FIELDS.resetPassword.newPassword} />
+                    </label>
+                    <ErrorLine error={resetError} />
+                    {resetMessage && (
+                      <p role="status" className="text-sm font-semibold leading-relaxed text-emerald-300">{resetMessage}</p>
+                    )}
+                    <button type="button" disabled={doReset.isPending}
+                      onClick={() => {
+                        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.email.trim())) {
+                          setResetError("Enter your account email above first."); return;
+                        }
+                        if (!reset.code.trim()) { setResetError("Enter the reset code the founder gave you."); return; }
+                        if (reset.newPassword.length < 8) {
+                          setResetError("Use at least 8 characters for your new password."); return;
+                        }
+                        setResetError(""); doReset.mutate();
+                      }}
+                      className="min-h-11 w-full rounded-md bg-[#2fb6d9] px-4 text-sm font-bold text-[#03202b] disabled:opacity-60">
+                      {doReset.isPending ? "Resetting…" : "Set new password"}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
             <p className="border-t border-white/10 pt-3 font-mono text-[9.5px] leading-relaxed tracking-wide text-slate-500">
               YOUR WORKSPACE IS PRIVATE ON THE SERVER — OTHER ACCOUNTS CANNOT SEE YOUR PROJECTS.
               AI GUIDANCE IS NOT PROFESSIONAL APPROVAL.

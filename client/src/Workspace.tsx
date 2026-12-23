@@ -1,26 +1,27 @@
-import { useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { DIVISIONS, STAGES, compactMoney, daysFrom, divisionById, dueLabel, fmtDate, money, starterTasksForType } from "./data";
 import { boqSummary, coordinationFlags, gfaOf, type Detail } from "./analysis";
-import { HealthChip, Notes, Stats, Tasks, type Rag } from "./ui";
-import { ProjectForm } from "./ProjectForm";
-import { IntelligenceDivision } from "./divisions/Intelligence";
-import { SiteDivision } from "./divisions/Site";
-import { StudioDivision } from "./divisions/Studio";
-import { EngineeringDivision } from "./divisions/Engineering";
-import { BuildDivision } from "./divisions/Build";
-import { TwinDivision } from "./divisions/Twin";
-import { Documents } from "./divisions/Documents";
-import { ProjectConnect } from "./Connect";
-import { ProjectRecordTab } from "./ProjectRecord";
-import { Inspector } from "./Inspector";
-import { ConnectOps } from "./ConnectOps";
-import { EngineeringCalcs } from "./EngineeringCalcs";
-import { BuildCommercial } from "./BuildCommercial";
-import { TwinOps } from "./TwinOps";
-import { StudioDrawings } from "./StudioDrawings";
-import { SiteEnvironment } from "./SiteEnvironment";
+import { HealthChip, Notes, Stats, Tasks, errMsg, type Rag } from "./ui";
+const ProjectForm = lazy(() => import("./ProjectForm").then((m) => ({ default: m.ProjectForm })));
+const IntelligenceDivision = lazy(() => import("./divisions/Intelligence").then((m) => ({ default: m.IntelligenceDivision })));
+const SiteDivision = lazy(() => import("./divisions/Site").then((m) => ({ default: m.SiteDivision })));
+const StudioDivision = lazy(() => import("./divisions/Studio").then((m) => ({ default: m.StudioDivision })));
+const EngineeringDivision = lazy(() => import("./divisions/Engineering").then((m) => ({ default: m.EngineeringDivision })));
+const BuildDivision = lazy(() => import("./divisions/Build").then((m) => ({ default: m.BuildDivision })));
+const TwinDivision = lazy(() => import("./divisions/Twin").then((m) => ({ default: m.TwinDivision })));
+const Documents = lazy(() => import("./divisions/Documents").then((m) => ({ default: m.Documents })));
+const ProjectConnect = lazy(() => import("./Connect").then((m) => ({ default: m.ProjectConnect })));
+const ProjectRecordTab = lazy(() => import("./ProjectRecord").then((m) => ({ default: m.ProjectRecordTab })));
+const Inspector = lazy(() => import("./Inspector").then((m) => ({ default: m.Inspector })));
+const ConnectOps = lazy(() => import("./ConnectOps").then((m) => ({ default: m.ConnectOps })));
+const EngineeringCalcs = lazy(() => import("./EngineeringCalcs").then((m) => ({ default: m.EngineeringCalcs })));
+const BuildCommercial = lazy(() => import("./BuildCommercial").then((m) => ({ default: m.BuildCommercial })));
+const TwinOps = lazy(() => import("./TwinOps").then((m) => ({ default: m.TwinOps })));
+const ReportsPanel = lazy(() => import("./Reports").then((m) => ({ default: m.ReportsPanel })));
+const StudioDrawings = lazy(() => import("./StudioDrawings").then((m) => ({ default: m.StudioDrawings })));
+const SiteEnvironment = lazy(() => import("./SiteEnvironment").then((m) => ({ default: m.SiteEnvironment })));
 import { Model3D } from "./tools";
 import { SystemSummary, SystemTab, useProjectSystem } from "./System";
 import { ConnectedTab, SubmittalsPanel } from "./Connected";
@@ -29,6 +30,10 @@ import { AppIcon, divisionIcon, type AppIconName } from "./AppIcons";
 import { TypeProfilePanel, TypeSchematic } from "./TypeProfile";
 import { LocationWeatherCard, WeatherPanel, WeatherStrip } from "./Weather";
 import { profileHeadline } from "./global";
+
+function TabLoading() {
+  return <div className="app-panel mt-3 px-5 py-8" role="status"><p className="font-mono text-[10px] tracking-[0.22em] text-[#7fd4ec]">LOADING DIVISION</p><div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full w-1/3 animate-pulse rounded-full bg-[#2fb6d9]" /></div></div>;
+}
 
 export function Workspace({ projectId, tab, onTabChange, onBack, openConnect }: {
   projectId: number; tab: string; onTabChange: (t: string) => void;
@@ -51,9 +56,11 @@ export function Workspace({ projectId, tab, onTabChange, onBack, openConnect }: 
     queryClient.invalidateQueries({ queryKey: ["record", projectId] });
   };
   const system = useProjectSystem(projectId);
+  const [deleteError, setDeleteError] = useState("");
   const deleteProject = useMutation({
     mutationFn: () => api.deleteProject({ id: projectId }),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["dashboard"] }); onBack(); },
+    onError: (e) => setDeleteError(errMsg(e, "Couldn't delete this project. Check your connection and try again — nothing was deleted.")),
   });
 
   if (detail.isPending)
@@ -65,6 +72,25 @@ export function Workspace({ projectId, tab, onTabChange, onBack, openConnect }: 
         </div>
       </div>
     );
+  if (detail.isError) {
+    return (
+      <div className="mx-auto max-w-6xl px-3 py-10 sm:px-4">
+        <div className="app-panel px-5 py-8" role="alert">
+          <p className="font-bold">Couldn't load this project.</p>
+          <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+            The project may still be there — the connection or server didn't answer. Nothing was changed.
+          </p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button type="button" disabled={detail.isFetching} onClick={() => void detail.refetch()}
+              className="min-h-11 rounded-md bg-[#c19a5b] px-5 text-sm font-bold text-[#221806] disabled:opacity-60">
+              {detail.isFetching ? "Retrying…" : "Retry"}
+            </button>
+            <button type="button" onClick={onBack} className="app-tool min-h-11">← Back to projects</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
   const data = detail.data;
   if (!data?.project) {
     return (
@@ -156,6 +182,7 @@ export function Workspace({ projectId, tab, onTabChange, onBack, openConnect }: 
           <button type="button" onClick={() => setConfirmDelete(false)} className="app-tool min-h-11">
             Keep it
           </button>
+          {deleteError && <p role="alert" className="w-full text-sm font-semibold text-red-300">{deleteError}</p>}
         </div>
       )}
 
@@ -166,7 +193,7 @@ export function Workspace({ projectId, tab, onTabChange, onBack, openConnect }: 
             <h2 className="font-bold tracking-tight">Edit project details</h2>
           </div>
           <div className="p-4">
-            <ProjectForm existing={p} onDone={() => { setEditing(false); invalidate(); }} onCancel={() => setEditing(false)} />
+            <Suspense fallback={<TabLoading />}><ProjectForm existing={p} onDone={() => { setEditing(false); invalidate(); }} onCancel={() => setEditing(false)} /></Suspense>
           </div>
         </section>
       )}
@@ -198,6 +225,7 @@ export function Workspace({ projectId, tab, onTabChange, onBack, openConnect }: 
           badge={system.data?.pendingImpacts || undefined} alert={!!system.data?.pendingImpacts} />
       </nav>
 
+      <Suspense fallback={<TabLoading />}>
       {tab === "overview" && <Overview data={data} invalidate={invalidate} goTab={goTab} />}
       {tab === "connected" && <ConnectedTab data={data} invalidate={invalidate} goTab={goTab} />}
       {tab === "system" && <SystemTab projectId={projectId} invalidate={invalidate} goTab={goTab} />}
@@ -209,6 +237,7 @@ export function Workspace({ projectId, tab, onTabChange, onBack, openConnect }: 
       {DIVISIONS.some((d) => d.id === tab) && (
         <DivisionPanel key={tab} divisionId={tab} data={data} invalidate={invalidate} goTab={goTab} openConnect={openConnect} onInspector={() => setInspector(true)} />
       )}
+      </Suspense>
     </div>
   );
 }
@@ -659,6 +688,7 @@ function Overview({ data, invalidate, goTab }: { data: Detail; invalidate: () =>
           )}
         </div>
       </div>
+      <ReportsPanel data={data} />
     </section>
   );
 }

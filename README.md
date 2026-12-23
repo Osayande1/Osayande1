@@ -15,8 +15,11 @@ schedule, procurement), Connect (firms, suppliers, marketplace), Twin
 - `client/` — React 19 + Tailwind client (the whole workspace UI).
 - `server/src/` — server actions: projects, BOQ, engineering, billing,
   payments, weather, commercial model.
-- `drizzle/` — Drizzle SQL migrations 0001–0014, including 0013 (commercial
-  model + removal of all demonstration data) and 0014 (payment providers).
+- `drizzle/` — Drizzle SQL migrations 0001–0020, including 0013 (commercial
+  model + removal of all demonstration data), 0014 (payment providers) and
+  0015–0020 (Phases 1–6: reliability, AI test results, core division
+  functionality, platform connections, advanced intelligence, production /
+  global expansion).
 - `DATA-PLAN.md` — the data plan for the app.
 - `space.json` — Muse/Hatch Space metadata (slug `archsphere`).
 
@@ -45,14 +48,16 @@ schedule, procurement), Connect (firms, suppliers, marketplace), Twin
 This is a **Muse (Hatch) TypeScript Space**, not a plain Vite/Next.js app.
 It is built with Bun, uses `@hatch/space-sdk` for the client↔server action
 bridge (`client/src/api.ts` posts to `./actions`), Drizzle ORM with a local
-libsql/SQLite database, and Open-Meteo (public, no key) for weather.
+libsql/SQLite database, and Open-Meteo (public, no key) for weather. The
+server defines 211 actions (Phases 1–6, Dec 2026).
 
 - In the Hatch runtime it runs as-is (see `AGENTS.md` in this repo).
-- It does **not** run on Vercel as-is. A Vercel deployment needs a port:
-  the React client as a static site, the server actions re-hosted as Vercel
-  serverless functions, and the SQLite database replaced with a hosted
-  libsql/Turso (or equivalent) database. That port has not been done yet —
-  see `VERCEL_DEPLOY_NOTES.md`.
+- It does **not** run on Vercel as-is. The Vercel port lives in `vercel/` in
+  this repo (see `vercel/README.md`) and is deployed at
+  https://archsphere-odj2.vercel.app — the React client as a static site,
+  the server actions re-hosted as Vercel serverless functions, and the
+  SQLite database in a private Vercel Blob store with migrations applied
+  incrementally (never wiped) by `vercel/scripts/migrate-live.mjs`.
 
 ## What is NOT in this repo
 

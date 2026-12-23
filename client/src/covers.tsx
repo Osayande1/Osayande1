@@ -1,8 +1,18 @@
-import residential from "./assets/cover-residential.webp";
-import commercial from "./assets/cover-commercial.webp";
-import construction from "./assets/cover-construction.webp";
-import heroBlueprint from "./assets/hero-blueprint.webp";
-import twin from "./assets/twin.webp";
+import residential640 from "./assets/cover-residential-640.webp";
+import residential1024 from "./assets/cover-residential-1024.webp";
+import residential1600 from "./assets/cover-residential-1600.webp";
+import commercial640 from "./assets/cover-commercial-640.webp";
+import commercial1024 from "./assets/cover-commercial-1024.webp";
+import commercial1600 from "./assets/cover-commercial-1600.webp";
+import construction640 from "./assets/cover-construction-640.webp";
+import construction1024 from "./assets/cover-construction-1024.webp";
+import construction1600 from "./assets/cover-construction-1600.webp";
+import hero640 from "./assets/hero-blueprint-640.webp";
+import hero1024 from "./assets/hero-blueprint-1024.webp";
+import hero1600 from "./assets/hero-blueprint-1600.webp";
+import twin640 from "./assets/twin-640.webp";
+import twin1024 from "./assets/twin-1024.webp";
+import twin1600 from "./assets/twin-1600.webp";
 import { TypeSchematic } from "./TypeProfile";
 import { projectFamily } from "./global";
 
@@ -16,19 +26,20 @@ import { projectFamily } from "./global";
 
 export type CoverKind = "residential" | "commercial" | "construction" | "concept" | "twin" | "bridge" | "road";
 
-export const COVERS: Record<CoverKind, { src: string; label: string }> = {
-  residential: { src: residential, label: "Residential at dusk" },
-  commercial: { src: commercial, label: "Commercial tower" },
-  construction: { src: construction, label: "Construction & digital twin" },
-  concept: { src: heroBlueprint, label: "Concept model" },
-  twin: { src: twin, label: "Digital twin" },
-  bridge: { src: heroBlueprint, label: "Bridge / civil structure" },
-  road: { src: heroBlueprint, label: "Road / infrastructure" },
+const set = (a: string, b: string, c: string) => `${a} 640w, ${b} 1024w, ${c} 1600w`;
+export const COVERS: Record<CoverKind, { src: string; srcSet: string; label: string }> = {
+  residential: { src: residential1024, srcSet: set(residential640, residential1024, residential1600), label: "Residential at dusk" },
+  commercial: { src: commercial1024, srcSet: set(commercial640, commercial1024, commercial1600), label: "Commercial tower" },
+  construction: { src: construction1024, srcSet: set(construction640, construction1024, construction1600), label: "Construction & digital twin" },
+  concept: { src: hero1024, srcSet: set(hero640, hero1024, hero1600), label: "Concept model" },
+  twin: { src: twin1024, srcSet: set(twin640, twin1024, twin1600), label: "Digital twin" },
+  bridge: { src: hero1024, srcSet: set(hero640, hero1024, hero1600), label: "Bridge / civil structure" },
+  road: { src: hero1024, srcSet: set(hero640, hero1024, hero1600), label: "Road / infrastructure" },
 };
 
 export function coverFor(p: {
   coverKind?: string; type: string; currentStage?: number; status?: string;
-}): { src: string; label: string; kind: CoverKind } {
+}): { src: string; srcSet: string; label: string; kind: CoverKind } {
   const chosen = (Object.keys(COVERS) as CoverKind[]).find((k) => k === p.coverKind);
   if (chosen) return { ...COVERS[chosen], kind: chosen };
   const stage = p.currentStage ?? 0;
@@ -55,7 +66,7 @@ export function ProjectCover({ project, className = "h-36", rounded = "" }: {
       {schematic ? (
         <span className="absolute inset-0"><TypeSchematic project={project} /></span>
       ) : (
-        <img src={cover.src} alt={`Concept visual for ${project.name} — ${cover.label.toLowerCase()}, illustration not a photograph`}
+        <img src={cover.src} srcSet={cover.srcSet} sizes="(max-width: 640px) 100vw, (max-width: 1280px) 50vw, 1024px" alt={`Concept visual for ${project.name} — ${cover.label.toLowerCase()}, illustration not a photograph`}
           className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
       )}
       <span className="absolute inset-0 bg-gradient-to-t from-[#060c14]/88 via-[#060c14]/18 to-transparent" aria-hidden />

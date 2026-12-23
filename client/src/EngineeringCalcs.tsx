@@ -21,8 +21,10 @@ type Ctx = { gfa: number; floors: number; plot: number; rooms: number; baths: nu
 type Result = [string, string, string];
 type CalcDef = {
   id: string; discipline: string; name: string; what: string; method: string;
+  assumptions: string; references: string;
   inputs: Input[]; run: (v: Record<string, number>) => Result[];
 };
+const STD_REF = "Verify against the codes adopted in the project jurisdiction (e.g. Eurocodes / BS, ACI/ASCE, local building code) — this sheet names no code as satisfied.";
 
 const n = (x: number, d = 1) => x.toLocaleString("en-GB", { maximumFractionDigits: d, minimumFractionDigits: 0 });
 
@@ -31,6 +33,8 @@ const CALCS: CalcDef[] = [
     id: "column-foundation", discipline: "Structural", name: "Column load & pad footing",
     what: "Take-down for one column and the pad it needs on the recorded soil.",
     method: "Service load = tributary area × floors × (dead + imposed), plus column self-weight. Ultimate uses 1.4DL + 1.6IL. Pad area = service load ÷ allowable bearing pressure — the bearing figure must come from a soil investigation, not a guess.",
+    assumptions: "Loads are uniformly distributed over the tributary area; no moments, wind or seismic actions; soil is uniform at foundation depth.",
+    references: "Soil investigation report for bearing pressure; Verify against the codes adopted in the project jurisdiction — this sheet names no code as satisfied.",
     inputs: [
       { key: "trib", label: "Tributary area per floor", unit: "m²", def: (c) => Math.max(9, Math.round((c.gfa / Math.max(1, c.floors)) / 8) || 16) },
       { key: "floors", label: "Floors carried", unit: "no.", def: (c) => Math.max(1, c.floors) },
@@ -65,6 +69,8 @@ const CALCS: CalcDef[] = [
     id: "slab-beam", discipline: "Structural", name: "Slab & beam depths",
     what: "Span-to-depth sizing so the floor zone is right before services are coordinated.",
     method: "Span/effective-depth ratios for deflection control, then cover and bar allowance added. Continuous spans earn a shallower section; cantilevers don't.",
+    assumptions: "Regular grid, no openings or point loads on the slab; deflection governs, strength checked separately.",
+    references: "Verify against the codes adopted in the project jurisdiction — this sheet names no code as satisfied.",
     inputs: [
       { key: "slabSpan", label: "Slab span (shorter direction)", unit: "m", def: () => 4 },
       { key: "slabRatio", label: "Slab span/depth ratio", unit: "—", def: () => 26, hint: "20 simply supported, 26 continuous, 7 cantilever" },
@@ -91,6 +97,8 @@ const CALCS: CalcDef[] = [
     id: "electrical", discipline: "Electrical", name: "Load schedule & supply size",
     what: "Connected load, diversified demand, current and the generator question.",
     method: "Lighting and small power by area, fixed appliances by count, then a diversity factor on the whole. Current from kVA at the stated voltage and phases.",
+    assumptions: "Loads as scheduled; no motor starting or harmonic allowance; supply voltage as stated.",
+    references: "Local wiring regulations and utility requirements; Verify against the codes adopted in the project jurisdiction — this sheet names no code as satisfied.",
     inputs: [
       { key: "area", label: "Floor area served", unit: "m²", def: (c) => Math.round(c.gfa) || 200 },
       { key: "lighting", label: "Lighting", unit: "W/m²", def: () => 8 },
@@ -129,6 +137,8 @@ const CALCS: CalcDef[] = [
     id: "hvac", discipline: "Mechanical / HVAC", name: "Cooling load",
     what: "Sensible cooling for a space, in kW, BTU/h and split units.",
     method: "Fabric and solar gain by area, people at 75W sensible, lighting and equipment in full, plus fresh air. Shading and roof insulation move the fabric figure more than any machine choice.",
+    assumptions: "Steady-state sensible load only; latent load excluded; internal gains at the stated values.",
+    references: "Manufacturer selection data; Verify against the codes adopted in the project jurisdiction — this sheet names no code as satisfied.",
     inputs: [
       { key: "area", label: "Conditioned area", unit: "m²", def: (c) => Math.round(c.gfa * 0.8) || 160 },
       { key: "fabric", label: "Fabric + solar gain", unit: "W/m²", def: () => 70, hint: "45 well shaded and insulated, 70 typical, 110 west glass, no shading" },
@@ -161,6 +171,8 @@ const CALCS: CalcDef[] = [
     id: "water", discipline: "Plumbing & drainage", name: "Water demand & storage",
     what: "Daily demand, tank size and pump duty for the building.",
     method: "Occupants × allowance per head, storage for the days of autonomy you choose, peak flow from a peak factor on the average hour.",
+    assumptions: "Occupancy and allowance as stated; no fire-fighting reserve unless added to storage days.",
+    references: "Local plumbing code and water authority requirements; Verify against the codes adopted in the project jurisdiction — this sheet names no code as satisfied.",
     inputs: [
       { key: "people", label: "Occupants", unit: "no.", def: () => 8 },
       { key: "allowance", label: "Allowance per person", unit: "L/day", def: () => 150, hint: "120 frugal, 150–200 comfortable residential" },
@@ -191,6 +203,8 @@ const CALCS: CalcDef[] = [
     id: "stormwater", discipline: "Civil & drainage", name: "Stormwater & drain capacity",
     what: "Runoff from the plot in a design storm, and whether the drain carries it.",
     method: "Rational method Q = C·i·A/3600 for the plot, Manning's equation for the pipe running full. Intensity must come from local rainfall data — tropical storms are not gentle.",
+    assumptions: "Rational method for a small catchment; uniform rainfall intensity; pipe flows full without surcharge.",
+    references: "Local rainfall intensity-duration data; Verify against the codes adopted in the project jurisdiction — this sheet names no code as satisfied.",
     inputs: [
       { key: "area", label: "Drained area", unit: "m²", def: (c) => Math.round(c.plot) || 600 },
       { key: "coeff", label: "Runoff coefficient", unit: "—", def: () => 0.75, hint: "0.9 roofs and paving, 0.3 grass, blend the plot" },
@@ -222,6 +236,8 @@ const CALCS: CalcDef[] = [
     id: "fire", discipline: "Fire protection", name: "Occupancy & escape width",
     what: "How many people the floor holds and how much exit width they need.",
     method: "Area ÷ occupancy factor, then exit width per person with one exit discounted. Travel distances, compartmentation and alarms need the fire engineer's strategy, not this sheet.",
+    assumptions: "Occupancy factor and width-per-person as stated; one exit discounted; no phased evacuation.",
+    references: "Local fire code and authority approval; Verify against the codes adopted in the project jurisdiction — this sheet names no code as satisfied.",
     inputs: [
       { key: "area", label: "Largest floor area", unit: "m²", def: (c) => Math.round(c.gfa / Math.max(1, c.floors)) || 200 },
       { key: "factor", label: "Occupancy factor", unit: "m²/person", def: () => 10, hint: "Offices 6–10, assembly 0.5–1, residential by bedrooms" },
@@ -249,6 +265,8 @@ const CALCS: CalcDef[] = [
     id: "concrete", discipline: "Structural", name: "Concrete mix quantities",
     what: "Cement, sand, granite and water for a pour, with wastage.",
     method: "Dry volume factor 1.54 on the wet volume, split by the mix parts. Site batching varies — test cubes are what make a mix real.",
+    assumptions: "Dry volume factor 1.54; aggregates at standard bulking; site batching, not ready-mix design.",
+    references: "Mix design and cube testing by the engineer; Verify against the codes adopted in the project jurisdiction — this sheet names no code as satisfied.",
     inputs: [
       { key: "volume", label: "Wet concrete volume", unit: "m³", def: () => 20 },
       { key: "cement", label: "Mix — cement parts", unit: "—", def: () => 1 },
@@ -272,6 +290,164 @@ const CALCS: CalcDef[] = [
       ];
     },
   },
+  {
+    id: "beam-bending", discipline: "Structural", name: "Beam bending & shear (preliminary)",
+    what: "Simply-supported beam under uniform load: moment, shear, steel area and deflection.",
+    method: "M = wL²/8, V = wL/2 at ultimate load; steel from M ÷ (0.87·fy·0.9·d); deflection from 5wL⁴/384EI at service load with cracked-section stiffness taken as 0.5·Ig.",
+    assumptions: "Simply supported, uniform load, no torsion or concentrated loads; singly reinforced section.",
+    references: STD_REF,
+    inputs: [
+      { key: "span", label: "Span", unit: "m", def: () => 5 },
+      { key: "dead", label: "Dead load on beam", unit: "kN/m", def: () => 18 },
+      { key: "imposed", label: "Imposed load on beam", unit: "kN/m", def: () => 8 },
+      { key: "width", label: "Beam width", unit: "mm", def: () => 225 },
+      { key: "depth", label: "Beam overall depth", unit: "mm", def: () => 450 },
+      { key: "cover", label: "Cover + links + bar allowance", unit: "mm", def: () => 60 },
+      { key: "fy", label: "Steel yield strength", unit: "N/mm²", def: () => 460 },
+      { key: "fcu", label: "Concrete strength", unit: "N/mm²", def: () => 25 },
+    ],
+    run: (v) => {
+      const L = v.span!;
+      const wUlt = 1.4 * v.dead! + 1.6 * v.imposed!;
+      const wSer = v.dead! + v.imposed!;
+      const M = wUlt * L * L / 8;
+      const V = wUlt * L / 2;
+      const d = v.depth! - v.cover!;
+      const As = M * 1e6 / (0.87 * v.fy! * 0.9 * d);
+      const bars = [12, 16, 20, 25].map((dia) => ({ dia, count: Math.ceil(As / (Math.PI * dia * dia / 4)) }));
+      const shearStress = V * 1000 / (v.width! * d);
+      const Ig = v.width! * v.depth! ** 3 / 12;
+      const E = 5000 * Math.sqrt(v.fcu!) ;
+      const defl = 5 * wSer * (L * 1000) ** 4 / (384 * E * 0.5 * Ig);
+      return [
+        ["Ultimate moment", `${n(M, 1)} kNm`, `At ${n(wUlt, 1)} kN/m ultimate`],
+        ["Ultimate shear", `${n(V, 1)} kN`, `Shear stress ${n(shearStress, 2)} N/mm²`],
+        ["Tension steel needed", `${n(As, 0)} mm²`, bars.map((b) => `${b.count}×T${b.dia}`).join(" or ")],
+        ["Steel ratio", `${n(As / (v.width! * d) * 100, 2)}%`, As / (v.width! * d) > 0.04 ? "Over 4% — deepen the beam" : "Within a workable range"],
+        ["Service deflection", `${n(defl, 1)} mm`, `Span/${Math.round(L * 1000 / Math.max(0.1, defl))} — most codes ask span/250 or better`],
+        ["Links, rule of thumb", shearStress > 0.8 ? "T8 at 150mm centres near supports" : "T8 at 200mm centres minimum", "The engineer designs shear properly, including curtailment"],
+      ];
+    },
+  },
+  {
+    id: "voltage-drop", discipline: "Electrical", name: "Cable size & voltage drop",
+    what: "Whether the run from board to load keeps voltage drop inside limits, and the cable it needs.",
+    method: "Drop = 2·I·L·(mV/A/m) ÷ 1000 for single phase (√3 factor for three phase), using typical copper PVC values. Thermal rating and fault protection are separate checks.",
+    assumptions: "Copper conductors, resistive load, cable in conduit/trunking at ambient temperature; grouping factors not applied.",
+    references: "Local wiring regulations for drop limits (commonly 3% lighting, 5% other); " + STD_REF,
+    inputs: [
+      { key: "loadKw", label: "Load", unit: "kW", def: () => 7 },
+      { key: "length", label: "Cable run length", unit: "m", def: () => 35 },
+      { key: "phases", label: "Phases (1 or 3)", unit: "—", def: () => 1 },
+      { key: "pf", label: "Power factor", unit: "—", def: () => 0.9 },
+      { key: "limit", label: "Voltage drop limit", unit: "%", def: () => 5 },
+    ],
+    run: (v) => {
+      const three = v.phases! >= 3;
+      const volts = three ? 415 : 230;
+      const amps = v.loadKw! * 1000 / ((three ? Math.sqrt(3) * 415 : 230) * Math.max(0.5, v.pf!));
+      const sizes: [number, number, number][] = [
+        [1.5, 29, 15], [2.5, 18, 20], [4, 11, 27], [6, 7.3, 36], [10, 4.4, 50],
+        [16, 2.8, 68], [25, 1.75, 89], [35, 1.25, 110], [50, 0.93, 134], [70, 0.63, 171],
+      ];
+      const drop = (mv: number) => (three ? Math.sqrt(3) : 2) * amps * v.length! * mv / 1000;
+      const chosen = sizes.find(([, mv, rating]) => drop(mv) <= volts * v.limit! / 100 && rating >= amps);
+      return [
+        ["Load current", `${n(amps, 1)} A`, three ? "Three phase, 415V" : "Single phase, 230V"],
+        ["Cable needed", chosen ? `${chosen[0]} mm² copper` : "Over 70 mm² — split the load or move the board",
+          chosen ? `Drop ${n(drop(chosen[1]), 1)} V (${n(drop(chosen[1]) / volts * 100, 1)}%), thermal rating about ${chosen[2]} A` : ""],
+        ["Drop on 2.5 mm² for comparison", `${n(drop(18) / volts * 100, 1)}%`, drop(18) / volts * 100 > v.limit! ? "Over the limit — lights would dip" : "Inside the limit"],
+        ["Breaker, rule of thumb", `${[6, 10, 16, 20, 32, 40, 63, 80, 100, 125, 160].find((a) => a >= amps * 1.1) ?? 200} A`, "Must also protect the chosen cable — the electrician confirms"],
+      ];
+    },
+  },
+  {
+    id: "drainage-gradient", discipline: "Plumbing & drainage", name: "Drain gradient & stack sizing",
+    what: "Fall for a branch drain, and the stack diameter the discharge units ask for.",
+    method: "Gradient from the chosen fall; self-cleansing velocity by Manning at half bore; stack size from total discharge units against standard capacity bands.",
+    assumptions: "Smooth plastic pipe, no bends allowance; discharge units as entered; venting designed separately.",
+    references: "Local plumbing code for gradients and discharge-unit tables; " + STD_REF,
+    inputs: [
+      { key: "length", label: "Drain run", unit: "m", def: () => 18 },
+      { key: "fall", label: "Gradient (1 in …)", unit: "—", def: () => 60, hint: "1:40 for 100mm WC branches, 1:60–1:100 for larger" },
+      { key: "diameter", label: "Pipe diameter", unit: "mm", def: () => 110 },
+      { key: "units", label: "Total discharge units", unit: "DU", def: (c) => Math.max(10, c.baths * 14) },
+      { key: "fixtures", label: "Fixtures connected", unit: "no.", def: (c) => Math.max(4, c.baths * 4) },
+    ],
+    run: (v) => {
+      const dropMm = v.length! * 1000 / Math.max(1, v.fall!);
+      const d = v.diameter! / 1000;
+      const velocity = (1 / 0.011) * (d / 4) ** (2 / 3) * Math.sqrt(1 / Math.max(1, v.fall!));
+      const stack = v.units! <= 30 ? 75 : v.units! <= 120 ? 110 : v.units! <= 400 ? 160 : 200;
+      return [
+        ["Total fall over the run", `${n(dropMm, 0)} mm`, `Check the invert levels at both ends actually allow it`],
+        ["Velocity at half bore", `${n(velocity, 2)} m/s`, velocity < 0.75 ? "Below self-cleansing — steepen the gradient" : "Self-cleansing"],
+        ["Stack diameter", `${stack} mm`, `For ${v.units} discharge units — vented stack, bends at the base radiused`],
+        ["Rodding access", `${Math.max(1, Math.ceil(v.length! / 12))} point(s)`, "Access at every change of direction and at most 12m apart"],
+        ["Fixtures per stack", `${n(v.fixtures!, 0)} no.`, v.fixtures! > 24 ? "Consider a second stack to shorten branches" : "Reasonable for one stack"],
+      ];
+    },
+  },
+  {
+    id: "access-ramp", discipline: "Civil & drainage", name: "Access road & ramp gradient",
+    what: "Whether vehicles and wheelchairs can actually use the levels you have.",
+    method: "Gradient = rise ÷ run. Vehicle ramps are checked against 1:6 maximum (1:10 comfortable); pedestrian ramps against 1:12 maximum with landings, 1:20 preferred.",
+    assumptions: "Straight ramp, no transition curves; headroom and turning checked on the drawing, not here.",
+    references: "Local highway/accessibility standards and fire-appliance access requirements; " + STD_REF,
+    inputs: [
+      { key: "rise", label: "Level change", unit: "m", def: () => 1.2 },
+      { key: "run", label: "Ramp run available", unit: "m", def: () => 9 },
+      { key: "width", label: "Ramp width", unit: "m", def: () => 3.5 },
+      { key: "turning", label: "Turning area diameter", unit: "m", def: () => 12 },
+    ],
+    run: (v) => {
+      const grad = v.rise! / Math.max(0.1, v.run!);
+      const oneIn = Math.round(1 / Math.max(0.001, grad));
+      return [
+        ["Gradient", `1 in ${oneIn} (${n(grad * 100, 1)}%)`, ""],
+        ["Vehicles", oneIn >= 10 ? "Comfortable" : oneIn >= 6 ? "Steep but passable — check grounding on long cars" : "Too steep for cars",
+          "Basement ramps also need drainage at the bottom and headroom of 2.2m+"],
+        ["Wheelchair access", oneIn >= 20 ? "Preferred standard met" : oneIn >= 12 ? "Maximum gradient — landings every 10m" : "Not accessible — lengthen or add a lift",
+          `Run needed at 1:12 is ${n(v.rise! * 12, 1)} m; at 1:20, ${n(v.rise! * 20, 1)} m`],
+        ["Width", v.width! >= 3.5 ? "One vehicle lane" : "Narrow — passing impossible",
+          v.width! >= 5.5 ? "Two-way traffic works" : "Two-way needs about 5.5m"],
+        ["Turning", v.turning! >= 12 ? "Cars can turn" : "Tight — swept-path check needed",
+          "Fire appliances typically need far more; confirm with the authority"],
+      ];
+    },
+  },
+  {
+    id: "cut-fill", discipline: "Civil & drainage", name: "Terrain cut & fill",
+    what: "Earthworks volumes from levels across the plot, and whether the site balances.",
+    method: "Average end-area: plot area × average cut/fill depth, bulking for loose spoil, compaction factor for placed fill. A level survey grid refines this properly.",
+    assumptions: "Depths are averages over the stated areas; topsoil strip excluded; no rock or groundwater allowance.",
+    references: "Topographic survey and geotechnical report; " + STD_REF,
+    inputs: [
+      { key: "plot", label: "Plot area", unit: "m²", def: (c) => Math.round(c.plot) || 600 },
+      { key: "cutArea", label: "Area in cut", unit: "%", def: () => 50 },
+      { key: "cutDepth", label: "Average cut depth", unit: "m", def: () => 0.6 },
+      { key: "fillDepth", label: "Average fill depth", unit: "m", def: () => 0.5 },
+      { key: "bulking", label: "Bulking factor (loose ÷ bank)", unit: "—", def: () => 1.25 },
+      { key: "compaction", label: "Compaction (placed ÷ loose)", unit: "—", def: () => 0.9 },
+    ],
+    run: (v) => {
+      const cutA = v.plot! * v.cutArea! / 100;
+      const fillA = v.plot! - cutA;
+      const cut = cutA * v.cutDepth!;
+      const fill = fillA * v.fillDepth!;
+      const looseCut = cut * v.bulking!;
+      const looseNeeded = fill / Math.max(0.5, v.compaction!);
+      const balance = looseCut - looseNeeded;
+      return [
+        ["Cut (bank measure)", `${n(cut, 0)} m³`, `${n(looseCut, 0)} m³ loose after bulking`],
+        ["Fill (placed)", `${n(fill, 0)} m³`, `Needs ${n(looseNeeded, 0)} m³ loose`],
+        ["Balance", balance >= 0 ? `${n(balance, 0)} m³ surplus to cart away` : `${n(-balance, 0)} m³ to import`,
+          balance >= 0 ? `${Math.ceil(balance / 6)} six-cubic-metre truck loads` : "Check imported fill is suitable and compactable"],
+        ["Topsoil strip, 150mm", `${n(v.plot! * 0.15, 0)} m³`, "Stockpile for landscaping — it is not structural fill"],
+        ["Compaction", "In 150–200mm layers", "With density testing if anything structural sits on the fill"],
+      ];
+    },
+  },
 ];
 
 export function EngineeringCalcs({ data, invalidate }: { data: Detail; invalidate: () => void }) {
@@ -290,6 +466,8 @@ export function EngineeringCalcs({ data, invalidate }: { data: Detail; invalidat
   const [values, setValues] = useState<Record<string, Record<string, string>>>({});
   const [title, setTitle] = useState("");
   const [checkedBy, setCheckedBy] = useState("");
+  const [assumptions, setAssumptions] = useState("");
+  const [references, setReferences] = useState("");
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
 
@@ -308,6 +486,9 @@ export function EngineeringCalcs({ data, invalidate }: { data: Detail; invalidat
       results: JSON.stringify(results),
       status, checkedBy: status === "checked" ? checkedBy.trim() : "",
       notes: def.method,
+      method: def.method,
+      assumptions: assumptions.trim() || def.assumptions,
+      referenceText: references.trim() || def.references,
     }),
     onSuccess: (_r, status) => { setSaved(status === "checked" ? "Saved as checked, with the checker's name on it." : "Sheet saved to the project record."); setError(""); },
     onError: (e) => setError(errMsg(e, "Couldn't save the sheet.")),
@@ -335,7 +516,7 @@ export function EngineeringCalcs({ data, invalidate }: { data: Detail; invalidat
       <nav className="mt-6 flex flex-wrap gap-1.5" aria-label="Calculators">
         {CALCS.map((c) => (
           <button key={c.id} type="button" aria-pressed={calcId === c.id}
-            onClick={() => { setCalcId(c.id); setSaved(""); setTitle(""); }}
+            onClick={() => { setCalcId(c.id); setSaved(""); setTitle(""); setAssumptions(""); setReferences(""); }}
             className={`min-h-10 rounded-full px-4 text-sm font-semibold ${
               calcId === c.id ? "bg-[var(--ink)] text-white dark:bg-[#c19a5b] dark:text-[#221806]" : "border border-[var(--border)] bg-[var(--surface)]"
             }`}>
@@ -348,6 +529,14 @@ export function EngineeringCalcs({ data, invalidate }: { data: Detail; invalidat
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
           <span className="font-mono text-[11px] font-bold text-[#8a6a35] dark:text-[#dcb87a]">METHOD </span>
           {def.method}
+        </p>
+        <p className="mt-1.5 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
+          <span className="font-mono text-[11px] font-bold text-[#8a6a35] dark:text-[#dcb87a]">ASSUMPTIONS </span>
+          {def.assumptions}
+        </p>
+        <p className="mt-1.5 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
+          <span className="font-mono text-[11px] font-bold text-[#8a6a35] dark:text-[#dcb87a]">REFERENCES </span>
+          {def.references}
         </p>
         <div className="mt-5 grid items-start gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
@@ -381,7 +570,17 @@ export function EngineeringCalcs({ data, invalidate }: { data: Detail; invalidat
           </div>
         </div>
 
-        <div className="mt-5 grid gap-3 border-t border-[var(--border)] pt-4 sm:grid-cols-3">
+        <div className="mt-5 grid gap-3 sm:grid-cols-2">
+          <Field label="Assumptions for this sheet (blank keeps the standard ones)">
+            <textarea value={assumptions} rows={2} className={inputCls} {...FIELDS.saveCalcSheet.assumptions}
+              placeholder={def.assumptions} onChange={(e) => setAssumptions(e.target.value)} />
+          </Field>
+          <Field label="References / codes consulted">
+            <textarea value={references} rows={2} className={inputCls} {...FIELDS.saveCalcSheet.referenceText}
+              placeholder="Name the actual code, clause or report you used" onChange={(e) => setReferences(e.target.value)} />
+          </Field>
+        </div>
+        <div className="mt-4 grid gap-3 border-t border-[var(--border)] pt-4 sm:grid-cols-3">
           <Field label="Sheet title">
             <input value={title} {...FIELDS.saveCalcSheet.title} onChange={(e) => setTitle(e.target.value)} className={inputCls} placeholder={`${def.name} — grid B3`} />
           </Field>
@@ -418,6 +617,12 @@ export function EngineeringCalcs({ data, invalidate }: { data: Detail; invalidat
                       <p className="text-sm text-[var(--dim)]">
                         {res.slice(0, 3).map((r) => `${r[0]}: ${r[1]}`).join(" · ")}
                       </p>
+                      {(s.assumptions || s.referenceText) && (
+                        <p className="mt-0.5 text-xs leading-relaxed text-[var(--dim)]">
+                          {s.assumptions && <>Assumptions: {s.assumptions} </>}
+                          {s.referenceText && <>References: {s.referenceText}</>}
+                        </p>
+                      )}
                     </div>
                     <span className={pill(s.status === "checked" ? "ok" : "warn")}>{s.status.toUpperCase()}</span>
                     <button type="button" className={ghostBtn} onClick={() => downloadFile(
@@ -425,7 +630,10 @@ export function EngineeringCalcs({ data, invalidate }: { data: Detail; invalidat
                       [
                         `ARCHSPHERE — Preliminary calculation sheet`, `Project: ${p.name}`,
                         `${s.discipline} · ${s.title}`, `Status: ${s.status}${s.checkedBy ? ` by ${s.checkedBy}` : ""}`,
-                        ``, `METHOD`, s.notes, ``, `INPUTS`,
+                        ``, `METHOD`, s.method || s.notes,
+                        ``, `ASSUMPTIONS`, s.assumptions || "As recorded on the sheet",
+                        ``, `REFERENCES`, s.referenceText || "None named — verify against local codes",
+                        ``, `INPUTS`,
                         ...ins.map((r) => `  ${r[0]}: ${r[1]}`), ``, `RESULTS`,
                         ...res.map((r) => `  ${r[0]}: ${r[1]}${r[2] ? `  (${r[2]})` : ""}`),
                         ``, `Preliminary sizing only. This is not certified design and does not`,
@@ -440,7 +648,65 @@ export function EngineeringCalcs({ data, invalidate }: { data: Detail; invalidat
           </ul>
         )}
       </Panel>
+
+      <EquipmentSchedule data={data} />
     </div>
+  );
+}
+
+/** Equipment schedule from the model register and the Twin asset list —
+ * the same records, so procurement and handover price what engineering
+ * specified. Nothing appears here that nobody recorded. */
+function EquipmentSchedule({ data }: { data: Detail }) {
+  const p = data.project!;
+  const ops = useOps(p.id);
+  const elements = (ops.data?.elements ?? []).filter((e) =>
+    ["Electrical", "Mechanical", "Plumbing", "Fire"].includes(e.discipline) ||
+    /board|unit|pump|tank|generator|lift|hvac|ac |boiler|heater/i.test(`${e.elementType} ${e.name}`));
+  const assets = data.assets ?? [];
+  const rows = [
+    ...elements.map((e) => ({
+      name: e.name, system: e.discipline, qty: e.quantity ?? 1, unit: e.unit,
+      spec: e.spec || e.material || "Specification not recorded",
+      source: `Model element · level ${e.level} · ${e.status}`,
+    })),
+    ...assets.map((a) => ({
+      name: a.name, system: a.system, qty: 1, unit: "no.",
+      spec: [a.manufacturer, a.modelNo].filter(Boolean).join(" ") || "Manufacturer/model not recorded",
+      source: `Twin asset · ${a.locationInBuilding || "location not recorded"} · ${a.condition}`,
+    })),
+  ];
+  return (
+    <Panel className="mt-6" title="Equipment schedule"
+      sub="Electrical, mechanical, plumbing and fire equipment from the placed model elements and the Twin asset register. Add equipment in Studio or BIM Explorer and it is scheduled here for procurement and handover.">
+      {rows.length === 0 ? (
+        <Empty title="No equipment recorded yet">
+          Place a distribution board or AC unit on the Studio plan, or register assets in Twin —
+          the schedule builds itself from those records.
+        </Empty>
+      ) : (
+        <>
+          <ul className="mt-3 divide-y divide-[var(--border)] text-sm">
+            {rows.map((r, i) => (
+              <li key={i} className="flex flex-wrap items-baseline gap-x-3 py-2">
+                <span className="min-w-40 flex-1 font-medium">{r.name}</span>
+                <span className="font-mono text-xs text-[var(--dim)]">{r.system.toUpperCase()}</span>
+                <span className="font-mono text-xs">{r.qty} {r.unit}</span>
+                <span className="w-full text-xs text-[var(--dim)]">{r.spec} · {r.source}</span>
+              </li>
+            ))}
+          </ul>
+          <button type="button" className={`${ghostBtn} mt-3`} onClick={() => downloadFile(
+            `${slugName(p.name)}-equipment-schedule.csv`,
+            ["name,system,quantity,unit,specification,source",
+              ...rows.map((r) => [r.name, r.system, r.qty, r.unit, r.spec, r.source]
+                .map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))].join("\n"),
+            "text/csv")}>
+            Download equipment schedule (CSV)
+          </button>
+        </>
+      )}
+    </Panel>
   );
 }
 

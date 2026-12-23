@@ -5,7 +5,7 @@ import { floorName, roomColor } from "./data";
 import { gfaOf, type Detail, type Room } from "./analysis";
 import { Empty, ErrorLine, Field, Panel, errMsg, ghostBtn, inputCls, primaryBtn, FIELDS } from "./ui";
 import { OpsHeading, selectCls, useOpsInvalidate } from "./ops";
-import { downloadFile, slugName } from "./tools";
+import { downloadFile, slugName, useTools, type Element } from "./tools";
 import { PdfBuilder } from "./pdf";
 
 /**
@@ -21,6 +21,8 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 export function StudioDrawings({ data, invalidate }: { data: Detail; invalidate: () => void }) {
   const p = data.project!;
   const refresh = useOpsInvalidate(p.id, invalidate);
+  const tools = useTools(p.id);
+  const elements = tools.data?.elements ?? [];
   const floors = [...new Set(data.rooms.map((r) => r.floor))].sort((a, b) => a - b);
   const [sheet, setSheet] = useState("plan-0");
   const [floorHeight, setFloorHeight] = useState("3.2");
@@ -88,7 +90,7 @@ export function StudioDrawings({ data, invalidate }: { data: Detail; invalidate:
     <div>
       <OpsHeading code="03 STUDIO · DOCUMENTATION & VISUALISATION"
         title="Sheets and massing, from the same model"
-        sub="Plans with dimensions and areas, elevations and a section cut where you choose, and a site plan showing the envelope — each with a title block, each issuable into the revision register. Openings and construction details aren't in the room model, so these sheets don't invent them." />
+        sub="Plans with dimensions and areas, front/rear/side elevations, a section cut where you choose, and a site plan showing the envelope — each with a title block, drawing number and revision, each issuable into the revision register. Door, window and material schedules below come from the elements placed on the plan; anything not modelled is not invented." />
 
       <div className="mt-5 grid gap-3 sm:grid-cols-4">
         <Field label="Floor to floor (m)"><input type="number" step="0.1" value={floorHeight} onChange={(e) => setFloorHeight(e.target.value)} className={inputCls} /></Field>
@@ -133,7 +135,7 @@ export function StudioDrawings({ data, invalidate }: { data: Detail; invalidate:
             onClick={() => downloadFile(`${slugName(p.name)}-${current!.no}-${slugName(current!.title)}-${revision}.svg`, svg, "image/svg+xml")}>
             Download SVG sheet
           </button>
-          <button type="button" className={ghostBtn} onClick={() => downloadPdfPack(data, sheets, revision, status, fh, rise)}>
+          <button type="button" className={ghostBtn} onClick={() => downloadPdfPack(data, sheets, revision, status, fh, rise, elements)}>
             Download PDF drawing pack
           </button>
           <button type="button" className={ghostBtn} onClick={() => {
@@ -147,6 +149,8 @@ export function StudioDrawings({ data, invalidate }: { data: Detail; invalidate:
       </div>
       <ErrorLine error={error} />
       {message && <p className="mt-2 text-sm font-medium text-emerald-700 dark:text-emerald-300" role="status">{message}</p>}
+
+      <SchedulesPanel data={data} elements={elements} revision={revision} />
 
       <Panel className="mt-8" title="Shaded massing & material direction"
         sub="The model's real volumes in a material palette, turned to the view you want. It's massing for decisions and client conversations — photoreal rendering stays an integration with Chaos or Twinmotion on the roadmap, not a filter pretending to be one.">
@@ -195,6 +199,78 @@ export function StudioDrawings({ data, invalidate }: { data: Detail; invalidate:
         </dl>
       </Panel>
     </div>
+  );
+}
+
+function SchedulesPanel({ data, elements, revision }: { data: Detail; elements: Element[]; revision: string }) {
+  const doors = elements.filter((e) => e.elementType === "Door");
+  const windows = elements.filter((e) => e.elementType === "Window");
+  const others = elements.filter((e) => e.elementType !== "Door" && e.elementType !== "Window");
+  const roomName = (id: number | null) => data.rooms.find((r) => r.id === id)?.name ?? "—";
+  const size = (e: Element) => e.widthM
+    ? `${Math.round(e.widthM * 1000)} × ${e.heightM ? Math.round(e.heightM * 1000) : "—"} mm`
+    : "size not recorded";
+  const finishes = new Map<string, number>();
+  for (const r of data.rooms) if (r.finish) finishes.set(r.finish, (finishes.get(r.finish) ?? 0) + r.width * r.length);
+  const materials = new Map<string, number>();
+  for (const e of elements) if (e.material) materials.set(e.material, (materials.get(e.material) ?? 0) + 1);
+
+  const table = (title: string, list: Element[], empty: string) => (
+    <div>
+      <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-[var(--dim)]">{title} · {list.length}</p>
+      {list.length === 0 ? <p className="mt-1.5 text-sm text-[var(--dim)]">{empty}</p> : (
+        <ul className="mt-1.5 divide-y divide-[var(--border)] text-sm">
+          {list.map((e) => (
+            <li key={e.id} className="flex flex-wrap items-baseline gap-x-2 py-1.5">
+              <span className="min-w-0 flex-1 truncate font-medium">{e.name}</span>
+              <span className="font-mono text-xs text-[var(--dim)]">{size(e)}</span>
+              <span className="text-xs text-[var(--dim)]">{floorName(e.level)} · {roomName(e.roomId)}</span>
+              {e.material && <span className="text-xs">{e.material}</span>}
+              {e.spec && <span className="w-full text-xs text-[var(--dim)]">{e.spec}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+
+  return (
+    <Panel className="mt-8" title={`Schedules — revision ${revision || "P01"}`}
+      sub="Door, window, fixture and material schedules measured from the placed model elements and room finishes. Place or edit elements on the plan above and these follow immediately.">
+      <div className="mt-4 grid items-start gap-6 lg:grid-cols-2">
+        {table("DOOR SCHEDULE", doors, "No doors placed yet — add them from the palette on the plan.")}
+        {table("WINDOW SCHEDULE", windows, "No windows placed yet — add them from the palette on the plan.")}
+        {table("FIXTURES, STAIRS & EQUIPMENT", others, "No fixtures or equipment elements yet.")}
+        <div>
+          <p className="font-mono text-[10px] font-bold tracking-[0.16em] text-[var(--dim)]">MATERIAL / FINISH SCHEDULE</p>
+          {finishes.size === 0 && materials.size === 0 ? (
+            <p className="mt-1.5 text-sm text-[var(--dim)]">No finishes or element materials recorded yet.</p>
+          ) : (
+            <ul className="mt-1.5 divide-y divide-[var(--border)] text-sm">
+              {[...finishes.entries()].map(([finish, area]) => (
+                <li key={finish} className="flex justify-between gap-2 py-1.5">
+                  <span>{finish} (floor)</span><span className="font-mono text-xs">{area.toFixed(1)} m²</span>
+                </li>
+              ))}
+              {[...materials.entries()].map(([material, count]) => (
+                <li key={material} className="flex justify-between gap-2 py-1.5">
+                  <span>{material}</span><span className="font-mono text-xs">{count} element{count === 1 ? "" : "s"}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="mt-3 font-mono text-[10px] font-bold tracking-[0.16em] text-[var(--dim)]">WALLS</p>
+          <ul className="mt-1.5 divide-y divide-[var(--border)] text-sm">
+            {[...new Set(data.rooms.map((r) => r.wallThicknessMm))].sort((a, b) => a - b).map((mm) => (
+              <li key={mm} className="flex justify-between gap-2 py-1.5">
+                <span>{mm} mm walls</span>
+                <span className="font-mono text-xs">{data.rooms.filter((r) => r.wallThicknessMm === mm).length} spaces</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </Panel>
   );
 }
 
@@ -500,6 +576,7 @@ function downloadPdfPack(
   status: "draft" | "for_review" | "issued",
   floorHeight: number,
   roofRise: number,
+  elements: Element[] = [],
 ) {
   const p = data.project!;
   const pdf = new PdfBuilder(true);
@@ -566,15 +643,29 @@ function downloadPdfPack(
   let y = 96;
   for (const r of data.rooms) {
     pdf.text(56, y, `${r.name} · ${floorName(r.floor)}`, 9.5, false, 0.2);
-    pdf.text(430, y, `${r.width.toFixed(1)} x ${r.length.toFixed(1)} m · ${(r.width * r.length).toFixed(1)} m2`, 9, false, 0.35);
+    pdf.text(430, y, `${r.width.toFixed(1)} x ${r.length.toFixed(1)} m · ${(r.width * r.length).toFixed(1)} m2 · ${r.wallThicknessMm}mm walls`, 9, false, 0.35);
     y += 15;
     if (y > 500) { block({ no: "A-401", title: "Room schedule" }); pdf.newPage(true).frame(); y = 72; }
   }
   y += 12;
+  const sched = (title: string, list: Element[]) => {
+    pdf.text(56, y, `${title} (${list.length})`, 11, true, 0.15); y += 16;
+    if (!list.length) { pdf.text(56, y, "None placed on the model.", 9, false, 0.4); y += 15; }
+    for (const e of list) {
+      pdf.text(56, y, `${e.name} · ${floorName(e.level)}${e.material ? ` · ${e.material}` : ""}`, 9.5, false, 0.2);
+      pdf.text(500, y, e.widthM ? `${Math.round(e.widthM * 1000)} x ${e.heightM ? Math.round(e.heightM * 1000) : "-"} mm` : "size not recorded", 9, false, 0.35);
+      y += 15;
+      if (y > 500) { block({ no: "A-401", title: "Schedules" }); pdf.newPage(true).frame(); y = 72; }
+    }
+    y += 8;
+  };
+  sched("Door schedule", elements.filter((e) => e.elementType === "Door"));
+  sched("Window schedule", elements.filter((e) => e.elementType === "Window"));
+  sched("Fixtures, stairs & equipment", elements.filter((e) => e.elementType !== "Door" && e.elementType !== "Window"));
   pdf.paragraph(56, y,
     `${p.name} · ${p.type}${p.location || p.country ? ` · ${[p.location, p.country].filter(Boolean).join(", ")}` : ""}. ` +
     `Modelled area ${gfaOf(data.rooms).toFixed(0)} m2 across ${floors.length} level(s). ` +
-    "Door/window counts, material schedules and preliminary quantities are produced from the coordinated model and BOQ in the workspace; they are not invented on this sheet.",
+    "Schedules above are measured from the elements placed on the Studio plan at this revision. Preliminary quantities live in the BOQ in Build; nothing on this sheet is invented.",
     104, 10, 15, 0.3);
   block({ no: "A-401", title: "Room schedule & summary" });
   pdf.download(`${slugName(p.name)}-drawing-pack-${revision || "P01"}.pdf`);
