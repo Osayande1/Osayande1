@@ -40,9 +40,10 @@ const FILES = [
   "server/src/actions.ts",
   "server/src/schema.ts",
   "client/dist/index.html",
-  "client/dist/assets/index-x6nj7bmt.js",
-  "client/dist/assets/index-7ywyb72f.css",
+  "client/dist/assets/index-e7j6k1hk.js",
+  "client/dist/assets/index-yv4rn7v8.css",
   "client/src/cover-images.ts",
+  "client/src/example-images.ts",
 ];
 
 async function fetchFile(rel) {
