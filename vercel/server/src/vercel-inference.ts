@@ -12,6 +12,12 @@
 //      facts-based brief for project briefs — clearly labelled in the
 //      saved message's uncertainty as guidance, never certification.
 //      It never invents prices, codes, soil results or approvals.
+//      The fallback covers the shapes the chat actually uses: a plain
+//      string, the short opening ({ answer }), and the full structured
+//      agent answer ({ body, facts, assumptions, estimates,
+//      recommendations, missing, uncertainty, limitations }) — without
+//      those, Intelligence could never answer on a deployment with no
+//      LLM key (2026-12-23).
 //
 // The client already shows an instant "first take" while this runs, so
 // the fallback answer landing in the thread is the full answer the user
@@ -199,6 +205,44 @@ async function openAiComplete<T extends z.ZodType>(
   }
 }
 
+/** Short opening from the deterministic answer: first two sentences, max 60 words. */
+function shortOpening(text: string): string {
+  const sentences = text.split(/(?<=[.!?])\s+/).filter(Boolean);
+  const two = sentences.slice(0, 2).join(" ");
+  const words = two.split(/\s+/);
+  return words.length > 60 ? `${words.slice(0, 60).join(" ")}…` : two;
+}
+
+/** Full structured agent answer, built deterministically from the prompt.
+ * Facts come only from the prompt's recorded-facts section; nothing is
+ * invented, nothing is priced, and the uncertainty says plainly that no
+ * live model was used. */
+function deterministicAgentAnswer(prompt: string): Record<string, unknown> {
+  const text = deterministicChatAnswer(prompt);
+  const factsSection = section(prompt, "PROJECT FACTS (use these; do not invent beyond them)", "\nQUESTION")
+    || section(prompt, "CONTEXT", "\nQUESTION");
+  const factLines = factsSection.split("\n").map((l) => l.trim())
+    .filter((l) => l && !/empty workspace|nothing is recorded|not yet started/i.test(l)
+      && /Project record|BOQ:|Tasks:|Lifecycle:/.test(factsSection)).slice(0, 3);
+  const hasRecord = factLines.length > 0;
+  return {
+    body: text,
+    verified: [],
+    facts: factLines,
+    assumptions: hasRecord
+      ? ["The recorded facts above are taken as given; anything else in this answer is general programme guidance, not a finding about this specific project."]
+      : ["No project record exists yet, so this is general programme guidance for the building type described — not advice about a specific plot, budget or jurisdiction."],
+    estimates: [],
+    recommendations: [
+      "Create the project with its real location, then turn this into a Design Studio conceptual plan pack.",
+      "Record plot size, budget range and local rules before pricing — Build prices the BOQ from sourced rates, not guesses.",
+    ],
+    missing: ["Country/city and plot size", "Budget range", "Local planning rules and approvals"],
+    uncertainty: "Deterministic guidance from the question and the recorded facts only — no live model was used on this deployment, so treat this as a starting programme, not a design.",
+    limitations: "AI guidance is never certified engineering, compliance or safety approval; a qualified professional must review anything structural, regulatory or safety-critical.",
+  };
+}
+
 export const vercelInference: InferenceClient = {
   async complete(prompt, options) {
     const schema = options.schema;
@@ -222,6 +266,12 @@ export const vercelInference: InferenceClient = {
       const shape = (schema as z.ZodObject).shape as Record<string, unknown>;
       if ("headline" in shape && "priorities" in shape && "nextTasks" in shape) {
         return schema.parse(deterministicBrief(prompt)) as z.infer<typeof schema>;
+      }
+      if ("answer" in shape) {
+        return schema.parse({ answer: shortOpening(deterministicChatAnswer(prompt)) }) as z.infer<typeof schema>;
+      }
+      if ("body" in shape && "facts" in shape && "missing" in shape) {
+        return schema.parse(deterministicAgentAnswer(prompt)) as z.infer<typeof schema>;
       }
     }
     throw new Error(
