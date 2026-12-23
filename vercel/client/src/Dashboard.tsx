@@ -13,7 +13,7 @@ import { DIVISIONS, STAGES, compactMoney, divisionById, dueLabel, fmtDate, money
 import { HealthChip, Panel, ProgressBar, RAG, errMsg, type Rag } from "./ui";
 import { ModelPreview, ProjectHero } from "./EcosystemHome";
 import { AppIcon } from "./AppIcons";
-import { STRUCTURE_TYPES, StructureGallery, StructureModel, startProjectLabel, structureKindForType } from "./Structures";
+import { ExampleTypeImage, STRUCTURE_TYPES, StructureGallery, StructureModel, startProjectLabel, structureKindForType } from "./Structures";
 import { Model3D } from "./tools";
 const ProjectStructure = lazy(() => import("./ProjectStructure").then((m) => ({ default: m.ProjectStructure })));
 import { divisionIcon } from "./AppIcons";
@@ -314,11 +314,13 @@ export function Dashboard({
                 </div>
               </div>
               <div className="relative order-first sm:order-none" aria-hidden>
-                <StructureModel kind={picked?.kind ?? structureKindForType(pendingType)}
-                  className="h-36 sm:h-full sm:min-h-44"
-                  label={`Example ${label.toLowerCase()} type`} />
+                <ExampleTypeImage kind={picked?.kind ?? structureKindForType(pendingType)}
+                  className="h-36 sm:h-full sm:min-h-44" />
                 <span className="absolute left-2.5 top-2.5 rounded bg-black/55 px-2 py-1 text-[11px] font-bold tracking-wide text-white">
                   EXAMPLE TYPE · {label.toUpperCase()}
+                </span>
+                <span className="absolute bottom-2.5 right-2.5 rounded bg-black/55 px-2 py-1 font-mono text-[10px] font-bold tracking-[0.14em] text-white/90">
+                  CONCEPT VISUAL
                 </span>
               </div>
             </div>
