@@ -6,7 +6,9 @@
 // them from raw.githubusercontent.com, pinned to one commit SHA.
 //
 // Files fetched:
-//   server/src/actions.ts            (250 actions)
+//   server/src/actions.ts            (269 actions)
+//   server/src/schema.ts             (110 KB — over the connector's ~128 KB
+//                                      per-argument upload cap, like actions.ts)
 //   client/dist/index.html           (built client entry)
 //   client/dist/assets/index-*.js    (built client bundle, ~4.1 MB)
 //   client/dist/assets/index-*.css   (built client styles, ~218 KB)
@@ -36,6 +38,7 @@ const COMMIT = process.env.ARCHSPHERE_GITHUB_COMMIT || "3d07aa476e51324a53e213bd
 
 const FILES = [
   "server/src/actions.ts",
+  "server/src/schema.ts",
   "client/dist/index.html",
   "client/dist/assets/index-r5jpgb36.js",
   "client/dist/assets/index-7ywyb72f.css",
