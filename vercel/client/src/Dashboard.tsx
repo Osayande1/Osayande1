@@ -63,10 +63,13 @@ const selForItem = (i: OpenItem): DetailSel => ({
 });
 
 export function Dashboard({
-  data, loading, error, focus, currentProjectId, onOpen, onOpenTab, onSelectProject, onCreate, openConnect, onChat, onDesign, onMarket, onBilling, onRetry,
+  data, loading, error, errorMessage, onSignIn, focus, currentProjectId, onOpen, onOpenTab, onSelectProject, onCreate, openConnect, onChat, onDesign, onMarket, onBilling, onRetry,
   onGoProjects, pendingType, onClearPendingType,
 }: {
   data: Dash | undefined; loading: boolean; error: boolean;
+  /** The server's own words for the failure — never a guessed cause. */
+  errorMessage?: string;
+  onSignIn?: () => void;
   focus: "home" | "projects";
   currentProjectId: number | null;
   onOpen: (id: number) => void;
@@ -105,19 +108,35 @@ export function Dashboard({
         </div>
       </div>
     );
-  if (error || !data)
+  if (error || !data) {
+    // Say what the server actually said. A sign-in refusal is not a
+    // connection failure, and calling it one sends the user hunting
+    // for a network problem that does not exist (2026-12-23 live bug:
+    // a lost session showed as "the connection didn't answer").
+    const needsSignIn = /sign in to open your workspace/i.test(errorMessage ?? "");
     return (
       <div className="mx-auto max-w-6xl px-3 py-10 sm:px-4">
         <div className="app-panel px-5 py-8" role="alert">
           <p className="font-bold">Couldn't load the Command Centre.</p>
-          <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">The connection or server didn't answer. Your projects are unchanged.</p>
-          {onRetry && (
-            <button type="button" onClick={onRetry}
-              className="mt-4 min-h-11 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)]">Retry</button>
-          )}
+          <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+            {errorMessage || "The connection or server didn't answer."} Your projects are unchanged.
+          </p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {needsSignIn && onSignIn && (
+              <button type="button" onClick={onSignIn}
+                className="min-h-11 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)]">Sign in</button>
+            )}
+            {onRetry && (
+              <button type="button" onClick={onRetry}
+                className={`min-h-11 rounded-md px-5 text-sm font-bold ${needsSignIn && onSignIn
+                  ? "border border-[var(--border)] hover:border-[var(--accent)]"
+                  : "bg-[var(--accent)] text-[var(--on-accent)]"}`}>Retry</button>
+            )}
+          </div>
         </div>
       </div>
     );
+  }
 
   // Home and Projects are different screens: the capturing Command
   // Centre below is Home only. Projects is the browser, even when empty.

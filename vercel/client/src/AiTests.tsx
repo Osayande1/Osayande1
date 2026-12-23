@@ -96,9 +96,15 @@ export function AiTestSuite({ projectId, onOpenConversation }: {
           {liveNote && <p className="mt-2 text-sm text-[var(--success)]" role="status">{liveNote}</p>}
           {suite.isPending && <p className="mt-4 text-sm text-[var(--dim)]">Reading the test suite…</p>}
           {suite.isError && (
-            <p role="alert" className="mt-4 text-sm text-[var(--danger-soft)]">
-              The test suite couldn't be loaded. Reload to try again.
-            </p>
+            <div role="alert" className="mt-4">
+              <p className="text-sm text-[var(--danger-soft)]">
+                The test suite couldn't be loaded. {errMsg(suite.error, "The server didn't answer.")}
+              </p>
+              <button type="button" onClick={() => void suite.refetch()}
+                className="mt-2 min-h-11 rounded-md border border-[var(--border)] px-4 text-sm font-bold hover:border-[var(--accent)]">
+                Retry
+              </button>
+            </div>
           )}
 
           {categories.map((category) => (

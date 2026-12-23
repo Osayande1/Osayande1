@@ -377,6 +377,30 @@ export function App() {
       window.removeEventListener("popstate", onHash);
     };
   }, []);
+
+  /* Session-lost guard. The boot effect only runs once, so a session
+     that stops resolving mid-visit (expired, revoked, or — the
+     2026-12-23 live bug — lost by the hosting layer) used to leave the
+     user inside a workspace shell where every screen refused them as a
+     guest while the header still showed their initials. When the
+     server says "guest" and the view needs a workspace, say so plainly
+     and go to sign-in, remembering where they were. A network error is
+     not a guest verdict: access.data is undefined then, and nothing
+     moves. */
+  useEffect(() => {
+    if (oauthCallback || view.kind === "boot" || isPublicView(view)) return;
+    const a = access.data;
+    if (!a || a.isOwner || a.user || a.mfaSetupRequired) return;
+    intendedRef.current = view;
+    setUserOverride(null);
+    setSessionToken(null);
+    setAuthInitialError(
+      "Your session couldn't be verified, so the workspace closed to protect your projects. Sign in again to continue — if sign-in says the email and password don't match, create the account again with the same email.",
+    );
+    setView({ kind: "auth", mode: "signin" });
+    window.history.replaceState(null, "", "#/signin");
+  }, [access.data, view, oauthCallback]);
+
   // The public launch page never loads workspace data.
   const dashboard = useQuery({
     queryKey: ["dashboard"],
@@ -787,6 +811,8 @@ export function App() {
             : dashboard.data}
           loading={dashboard.isPending}
           error={dashboard.isError}
+          errorMessage={dashboard.error instanceof Error ? dashboard.error.message : undefined}
+          onSignIn={() => go({ kind: "auth", mode: "signin" })}
           focus={view.focus ?? "home"}
           currentProjectId={currentProjectId}
           onOpen={(id) => openProjectTab(id, "overview")}
