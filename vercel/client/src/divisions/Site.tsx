@@ -6,6 +6,8 @@ import { feasibility, footprintOf, orientationNote, siteMetrics, type Detail } f
 import { Empty, ErrorLine, FIELDS, Field, Panel, ProgressBar, Stats, errMsg, ghostBtn, inputCls, labelCls, numOrNull, primaryBtn } from "../ui";
 import { SiteSelection } from "../SiteSelection";
 import { useProjectWeather } from "../Weather";
+import { PdfBuilder } from "../pdf";
+import { slugName } from "../tools";
 
 export function SiteDivision({ data, invalidate, goTab }: {
   data: Detail; invalidate: () => void; goTab: (t: string) => void;
@@ -93,6 +95,10 @@ export function SiteDivision({ data, invalidate, goTab }: {
                   ["Prevailing wind", site.prevailingWind],
                   ["Rainfall & seasons", site.rainfall],
                   ["Elevation & slope", site.elevation],
+                  ["Slope", site.slopePct != null ? `${site.slopePct}% (about 1 in ${site.slopePct > 0 ? Math.round(100 / site.slopePct) : "—"})` : ""],
+                  ["Nearby infrastructure", site.nearbyInfrastructure],
+                  ["Drainage", site.drainageNotes],
+                  ["Planning notes", site.planningNotes],
                   ["Coordinates", p.latitude != null && p.longitude != null ? `${p.latitude}, ${p.longitude}${p.timezone ? ` · ${p.timezone}` : ""}` : site.latitude != null && site.longitude != null ? `${site.latitude}, ${site.longitude}` : ""],
                   ["Data source", site.sourceName ? `${site.sourceName}${site.sourceDate ? ` (${site.sourceDate})` : ""}` : ""],
                   ["Confidence", site.confidence === "unknown" ? "Not stated" : site.confidence[0]!.toUpperCase() + site.confidence.slice(1)],
@@ -376,6 +382,9 @@ function SiteForm({ data, invalidate, onDone }: { data: Detail; invalidate: () =
     climate: s?.climate ?? "", prevailingWind: s?.prevailingWind ?? "", rainfall: s?.rainfall ?? "",
     elevation: s?.elevation ?? "", latitude: s?.latitude?.toString() ?? "", longitude: s?.longitude?.toString() ?? "",
     sourceName: s?.sourceName ?? "", sourceDate: s?.sourceDate ?? "",
+    nearbyInfrastructure: s?.nearbyInfrastructure ?? "",
+    slopePct: s?.slopePct?.toString() ?? "",
+    drainageNotes: s?.drainageNotes ?? "", planningNotes: s?.planningNotes ?? "",
     confidence: (s?.confidence ?? "unknown") as "unknown" | "low" | "medium" | "high",
   });
   const [utilities, setUtilities] = useState<string[]>(
@@ -399,6 +408,8 @@ function SiteForm({ data, invalidate, onDone }: { data: Detail; invalidate: () =
       climate: f.climate, prevailingWind: f.prevailingWind, rainfall: f.rainfall,
       elevation: f.elevation, latitude: numOrNull(f.latitude), longitude: numOrNull(f.longitude),
       sourceName: f.sourceName, sourceDate: f.sourceDate || null, confidence: f.confidence,
+      nearbyInfrastructure: f.nearbyInfrastructure, slopePct: numOrNull(f.slopePct),
+      drainageNotes: f.drainageNotes, planningNotes: f.planningNotes,
     }),
     onSuccess: onDone,
     onError: (e) => setError(errMsg(e, "Couldn't save the site analysis. Check the numbers.")),
@@ -461,6 +472,10 @@ function SiteForm({ data, invalidate, onDone }: { data: Detail; invalidate: () =
             {num("Max coverage (%)", "maxCoveragePct", "50")}
             {num("Max floors / levels", "maxFloors", "If applicable")}
           </div>
+          <Field label="Planning notes" className="mt-3">
+            <textarea value={f.planningNotes} onChange={set("planningNotes")} rows={2} className={inputCls} {...FIELDS.saveSite.planningNotes}
+              placeholder="Consent route, pre-application advice, authority requirements, approval timeline…" />
+          </Field>
           <Field label="Constraints" className="mt-3">
             <textarea value={f.constraints} onChange={set("constraints")} rows={3} className={inputCls} {...FIELDS.saveSite.constraints}
               placeholder="Watercourse, utilities, rights of way, protected habitat, live operations, neighbouring assets…" />
@@ -474,6 +489,15 @@ function SiteForm({ data, invalidate, onDone }: { data: Detail; invalidate: () =
             <Field label="Prevailing wind"><input value={f.prevailingWind} onChange={set("prevailingWind")} placeholder="Recorded prevailing wind and season" className={inputCls} {...FIELDS.saveSite.prevailingWind} /></Field>
             <Field label="Rainfall & seasons"><input value={f.rainfall} onChange={set("rainfall")} placeholder="Recorded rainfall/seasons with source" className={inputCls} {...FIELDS.saveSite.rainfall} /></Field>
             <Field label="Elevation & slope"><input value={f.elevation} onChange={set("elevation")} placeholder="Elevation, slope, water level…" className={inputCls} {...FIELDS.saveSite.elevation} /></Field>
+            <Field label="Nearby infrastructure" className="sm:col-span-2">
+              <input value={f.nearbyInfrastructure} onChange={set("nearbyInfrastructure")} className={inputCls} {...FIELDS.saveSite.nearbyInfrastructure}
+                placeholder="Roads, rail, port, power, water, sewer, schools, hospital — what is actually near, and how far" />
+            </Field>
+            {num("Slope (%)", "slopePct", "e.g. 4 for a gentle fall")}
+            <Field label="Drainage notes">
+              <input value={f.drainageNotes} onChange={set("drainageNotes")} className={inputCls} {...FIELDS.saveSite.drainageNotes}
+                placeholder="Outfall, watercourse, soakaway, standing water…" />
+            </Field>
             {num("Latitude", "latitude", p.latitude != null ? String(p.latitude) : "e.g. 52.5200")}
             {num("Longitude", "longitude", p.longitude != null ? String(p.longitude) : "e.g. 13.4050")}
           </div>
@@ -572,6 +596,9 @@ function FeasibilityReport({ data }: { data: Detail }) {
       `- Place/corridor: ${site.plotWidth ?? "?"} x ${site.plotLength ?? "?"} m${metrics.plotArea ? ` (${Math.round(metrics.plotArea)} m²)` : ""}`,
       `- Zoning: ${site.zoning || "not recorded"} · Flood risk: ${site.floodRisk} · Soil: ${site.soil || "not recorded"}`,
       `- Climate: ${site.climate || "not recorded"} · Wind: ${site.prevailingWind || "not recorded"} · Rainfall: ${site.rainfall || "not recorded"}`,
+      `- Slope: ${site.slopePct != null ? `${site.slopePct}%` : "not recorded"} · Drainage: ${site.drainageNotes || "not recorded"}`,
+      `- Nearby infrastructure: ${site.nearbyInfrastructure || "not recorded"}`,
+      `- Planning notes: ${site.planningNotes || "not recorded"}`,
       `- Planning limits: setbacks F/S/R ${site.setbackFront ?? "?"}/${site.setbackSide ?? "?"}/${site.setbackRear ?? "?"} m, coverage cap ${site.maxCoveragePct ?? "?"}%, max floors ${site.maxFloors ?? "?"}`,
       `- Source: ${site.sourceName || "NOT RECORDED"}${site.sourceDate ? `, dated ${site.sourceDate}` : ", no source date"} · confidence ${site.confidence} · last edited ${site.updatedAt.slice(0, 10)}`,
       ``,
@@ -609,8 +636,13 @@ function FeasibilityReport({ data }: { data: Detail }) {
 
   return (
     <Panel title="Feasibility report"
-      sub="The appraisal as a document you could hand to a partner or a lender: sources with dates, confidence, sensitivity, limitations and what's still missing."
-      action={<button type="button" onClick={download} className={ghostBtn}>Download report</button>}>
+      sub="Two documents from the same record: the site analysis report (PDF) — place, terrain, environment, planning, feasibility, sources and what's unavailable — and the feasibility appraisal (.md) with sensitivity and limitations."
+      action={(
+        <span className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => downloadSitePdf(data)} className={ghostBtn}>Site analysis report (PDF)</button>
+          <button type="button" onClick={download} className={ghostBtn}>Feasibility report (.md)</button>
+        </span>
+      )}>
       <div className="mt-4 grid gap-3 sm:grid-cols-3">
         <div className="rounded-xl border border-[var(--border)] px-4 py-3">
           <p className="font-mono text-[10px] font-bold tracking-[0.14em] text-[var(--dim)]">SOURCE</p>
@@ -677,4 +709,98 @@ function FeasibilityReport({ data }: { data: Detail }) {
       </div>
     </Panel>
   );
+}
+
+/** Downloadable site analysis report (PDF). Every line is a recorded
+ * fact with its source, or is named as not recorded / unavailable.
+ * No GIS, contours, neighbours or regulations are invented. */
+function downloadSitePdf(data: Detail) {
+  const p = data.project!;
+  const site = data.site!;
+  const metrics = siteMetrics(site, p);
+  const feas = feasibility(data);
+  const pdf = new PdfBuilder(false);
+  const date = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  const nr = (v: string | number | null | undefined, suffix = "") =>
+    v == null || v === "" ? "Not recorded / unavailable" : `${v}${suffix}`;
+
+  pdf.frame();
+  pdf.text(48, 70, "ARCHSPHERE — SITE ANALYSIS REPORT", 10, true, 0.4);
+  pdf.text(48, 98, p.name.slice(0, 52), 22, true, 0.08);
+  pdf.text(48, 120, `${p.type} · ${[p.location, p.jurisdiction, p.country].filter(Boolean).join(", ") || "place not recorded"} · ${date}`, 11, false, 0.35);
+  let y = 152;
+  const section = (title: string, rows: [string, string][]) => {
+    if (y > 700) { pdf.newPage(false).frame(); y = 70; }
+    pdf.text(48, y, title, 13, true, 0.12); y += 8;
+    pdf.line(48, y, 547, y, 0.8, 0.5); y += 20;
+    for (const [k, v] of rows) {
+      if (y > 760) { pdf.newPage(false).frame(); y = 70; }
+      pdf.text(48, y, k, 10, true, 0.3);
+      y = pdf.paragraph(210, y, v, 62, 10.5, 14, 0.18) + 4;
+    }
+    y += 14;
+  };
+
+  section("1 · Place & plot", [
+    ["Coordinates", p.latitude != null && p.longitude != null
+      ? `${p.latitude}, ${p.longitude}${p.timezone ? ` · ${p.timezone}` : ""}`
+      : "Not recorded / unavailable — pick the place in Weather & climate"],
+    ["Plot dimensions", site.plotWidth && site.plotLength
+      ? `${site.plotWidth} x ${site.plotLength} m${metrics.plotArea ? ` · ${Math.round(metrics.plotArea).toLocaleString()} m2` : ""}${metrics.perimeter ? ` · boundary ${metrics.perimeter.toFixed(0)} m` : ""}`
+      : "Not recorded / unavailable"],
+    ["Frontage faces", nr(site.orientation)],
+    ["Developable envelope", metrics.envelope
+      ? `${metrics.envelope.width.toFixed(1)} x ${metrics.envelope.length.toFixed(1)} m (${Math.round(metrics.envelope.area).toLocaleString()} m2) after recorded setbacks`
+      : "Cannot be derived — dimensions or setbacks not recorded"],
+    ["Access", nr(site.accessRoad)],
+    ["Nearby infrastructure", nr(site.nearbyInfrastructure)],
+    ["Utilities recorded", nr(site.utilities)],
+  ]);
+  section("2 · Terrain, soil & drainage", [
+    ["Terrain", nr(site.terrain)],
+    ["Slope", site.slopePct != null ? `${site.slopePct}%` : "Not recorded / unavailable"],
+    ["Elevation", nr(site.elevation)],
+    ["Soil", nr(site.soil)],
+    ["Flood risk", site.floodRisk === "unknown" ? "Not assessed" : site.floodRisk],
+    ["Drainage", nr(site.drainageNotes)],
+  ]);
+  section("3 · Environment & climate (recorded notes)", [
+    ["Climate", nr(site.climate)],
+    ["Prevailing wind", nr(site.prevailingWind)],
+    ["Rainfall & seasons", nr(site.rainfall)],
+    ["Sun & orientation", orientationNote(site.orientation, p.latitude ?? site.latitude) ?? "Orientation or latitude not recorded"],
+    ["Live weather & typical climate",
+      "Sourced in the workspace from Open-Meteo for the recorded coordinates (current/forecast plus 2015-2024 typical climate), with fetch dates shown there. This report does not reprint forecast values, which change daily."],
+  ]);
+  section("4 · Planning & constraints", [
+    ["Zoning / consent context", nr(site.zoning)],
+    ["Setbacks F / S / R", [site.setbackFront, site.setbackSide, site.setbackRear].some((n) => n != null)
+      ? `${site.setbackFront ?? "-"} / ${site.setbackSide ?? "-"} / ${site.setbackRear ?? "-"} m`
+      : "Not recorded / unavailable"],
+    ["Coverage cap / max floors",
+      `${site.maxCoveragePct != null ? `${site.maxCoveragePct}%` : "not recorded"} / ${site.maxFloors != null ? site.maxFloors : "not recorded"}`],
+    ["Constraints", nr(site.constraints)],
+    ["Planning notes", nr(site.planningNotes)],
+  ]);
+  section("5 · Feasibility summary (recorded inputs)", feas ? [
+    ["Modelled area", `${Math.round(feas.gfa)} m2 (${feas.gfaSource === "model" ? "measured from the Studio model" : "envelope maximum — no model drawn yet"})`],
+    ["Land cost", site.landCost ? money(p.currency, site.landCost) : "Not recorded"],
+    ["Build cost", feas.buildCost ? `${money(p.currency, feas.buildCost)}${site.buildCostPerM2 ? ` at ${money(p.currency, site.buildCostPerM2)}/m2` : ""}` : "Not recorded"],
+    ["Total development cost", feas.totalCost ? money(p.currency, feas.totalCost) : "Not enough inputs"],
+    ["Expected value", site.expectedValue ? money(p.currency, site.expectedValue) : "Not recorded"],
+  ] : [["Appraisal", "Not enough inputs recorded to appraise."]]);
+  section("6 · Sources, confidence & limitations", [
+    ["Source", nr(site.sourceName)],
+    ["Source date", nr(site.sourceDate)],
+    ["Confidence", site.confidence],
+    ["Last edited", site.updatedAt.slice(0, 10)],
+    ["Limitations",
+      "Boundaries, contours and neighbouring plots are drawn from recorded dimensions only — this is not a cadastral/GIS survey. Planning limits are the values recorded for this jurisdiction and must be confirmed with the authority. Soil, flood and drainage statements need investigation before design relies on them."],
+  ]);
+
+  pdf.titleBlock([
+    ["Project", p.name], ["Report", "Site analysis"],
+    ["Date", date], ["Status", "Working record — not professional approval"],
+  ], "Site analysis");
+  pdf.download(`${slugName(p.name)}-site-analysis-${data.today}.pdf`);
 }

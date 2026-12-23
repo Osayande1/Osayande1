@@ -64,21 +64,8 @@ export function Shell({
   const [drawer, setDrawer] = useState(false);
   const [menu, setMenu] = useState<"none" | "notifications" | "help" | "profile">("none");
   const [focusMode, setFocusMode] = useState(false);
-  const [splash, setSplash] = useState(() => {
-    try { return sessionStorage.getItem("archsphere-splash-seen") !== "1"; }
-    catch { return true; }
-  });
   const current = projects.find((p) => p.id === currentProjectId) ?? null;
   const overdue = attention.filter((a) => a.severity === "overdue").length;
-
-  useEffect(() => {
-    if (!splash) return;
-    const t = window.setTimeout(() => {
-      setSplash(false);
-      try { sessionStorage.setItem("archsphere-splash-seen", "1"); } catch { /* session only */ }
-    }, 1250);
-    return () => window.clearTimeout(t);
-  }, [splash]);
 
   // Escape closes any open sheet/menu and returns to the screen underneath,
   // whose scroll position is untouched because overlays never move it.
@@ -102,33 +89,6 @@ export function Shell({
 
   return (
     <div className="archsphere-app flex h-[100dvh] overflow-hidden text-[var(--text)]">
-      {splash && (
-        <button type="button" aria-label="Enter ARCHSPHERE workspace"
-          onClick={() => setSplash(false)}
-          className="app-splash fixed inset-0 z-[70] flex items-center justify-center overflow-hidden bg-[#050b13] px-6 text-center text-white">
-          <span className="blueprint-grid absolute inset-0 opacity-80" aria-hidden />
-          <span className="absolute left-1/2 top-1/2 h-[34rem] w-[34rem] -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#2fb6d9]/15" aria-hidden />
-          <span className="absolute left-1/2 top-1/2 h-[24rem] w-[24rem] -translate-x-1/2 -translate-y-1/2 rounded-full border border-dashed border-[#c19a5b]/25 app-splash-ring" aria-hidden />
-          <span className="relative flex max-w-md flex-col items-center">
-            <BrandMark className="h-24 w-24" />
-            <span className="mt-6 font-mono text-2xl font-semibold tracking-[0.34em] sm:text-3xl">ARCHSPHERE</span>
-            <span className="mt-2 font-mono text-[10px] tracking-[0.24em] text-[#dcb87a]">
-              DESIGN · ENGINEER · BUILD · OPERATE
-            </span>
-            <span className="mt-7 text-sm leading-relaxed text-slate-300">
-              {current ? `Opening ${current.name} and its connected project record…` : "Opening your connected building ecosystem…"}
-            </span>
-            <span className="mt-6 flex gap-1.5" aria-hidden>
-              {DIVISIONS.map((d, i) => (
-                <span key={d.id} className="h-1.5 w-7 rounded-full bg-[#2fb6d9] opacity-30 animate-pulse"
-                  style={{ animationDelay: `${i * 110}ms` }} />
-              ))}
-            </span>
-            <span className="mt-4 font-mono text-[10px] tracking-[0.18em] text-slate-500">TAP TO ENTER</span>
-          </span>
-        </button>
-      )}
-
       {/* Desktop module rail */}
       <aside className="relative z-20 hidden w-[78px] shrink-0 flex-col border-r border-white/10 bg-[#08111d]/96 pt-safe lg:flex"
         aria-label="ARCHSPHERE modules">
@@ -156,6 +116,8 @@ export function Shell({
           <RailItem active={active === "market"} icon="inspector" label="Market" onClick={() => go("market")} />
           <RailItem active={active === "billing"} icon="money" label="Billing" onClick={() => go("billing")} />
           <p className="mb-1 mt-3 text-center font-mono text-[8px] tracking-[0.16em] text-slate-600">PLATFORM</p>
+          <RailItem active={active === "standards"} icon="record" label="Standards" onClick={() => go("standards")} />
+          <RailItem active={active === "integrations"} icon="layers" label="Integrate" onClick={() => go("integrations")} />
           <RailItem active={active === "roadmap"} icon="roadmap" label="Roadmap" onClick={() => go("roadmap")} />
           <RailItem active={active === "admin"} icon="admin" label={isOwner ? "Admin" : "Account"} onClick={() => go("admin")} />
           <RailItem active={false} icon="external" label="Launch" onClick={onLanding} />
@@ -402,6 +364,8 @@ export function Shell({
               <SheetLink icon="model" title="Design Studio" detail="Describe a building, download a conceptual PDF pack" onClick={() => go("design")} />
               <SheetLink icon="inspector" title="Market intelligence" detail="Material prices & economic indicators, sourced and dated" onClick={() => go("market")} />
               <SheetLink icon="money" title="Billing & plans" detail="Subscriptions, seats, invoices, credits and organisation" onClick={() => go("billing")} />
+              <SheetLink icon="record" title="Global Standards Library" detail="Regulations by jurisdiction — recorded or unknown" onClick={() => go("standards")} />
+              <SheetLink icon="layers" title="Integrations" detail="IFC/BCF, Revit, Procore, Trimble, Esri — honest status" onClick={() => go("integrations")} />
               <SheetLink icon="roadmap" title="Roadmap" detail="Built, proposed and integrations" onClick={() => go("roadmap")} />
               <SheetLink icon="admin" title={isOwner ? "Administration" : "Your account"}
                 detail={isOwner ? "Accounts, access, billing records and export" : "Profile, password and session"}
@@ -545,6 +509,10 @@ function ProjectBrowser({ projects, current, active, attention, onNavigate, onOp
           onClick={() => onNavigate("market")} />
         <TreeItem active={active === "billing"} icon="money" label="Billing & plans" meta="Seats · invoices · credits"
           onClick={() => onNavigate("billing")} />
+        <TreeItem active={active === "standards"} icon="record" label="Standards Library" meta="By jurisdiction · sourced"
+          onClick={() => onNavigate("standards")} />
+        <TreeItem active={active === "integrations"} icon="layers" label="Integrations" meta="Honest status"
+          onClick={() => onNavigate("integrations")} />
 
         <p className="mb-1 mt-4 px-2 font-mono text-[9px] tracking-[0.18em] text-slate-500">SEVEN DIVISIONS</p>
         {DIVISIONS.map((d) => {

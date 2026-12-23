@@ -13,7 +13,7 @@ import { downloadFile, slugName } from "./tools";
 /**
  * Connect as a working marketplace and collaboration layer, built only from
  * the owner's own firms and the prices they actually quote: quotation
- * rounds that end in a procurement order and a BOQ rate, tracked project
+ * rounds that end in a procurement order and a BOQ change proposal, tracked project
  * invitations, and discussion threads that stay with the project record.
  */
 export function ConnectOps({ data, invalidate, goTab }: {
@@ -30,7 +30,7 @@ export function ConnectOps({ data, invalidate, goTab }: {
     <div>
       <OpsHeading code="06 CONNECT · MARKETPLACE & COLLABORATION"
         title="Price it competitively, then bring the team in"
-        sub="A quotation round prices one item across your own suppliers, compares total cost, delivery and validity, and awarding it places the procurement order, files the price in your catalogue and can update the BOQ rate. Invitations and discussion live here too, so who was asked, who replied and what was decided stay with the project." />
+        sub="A quotation round prices one item across your own suppliers, compares total cost, delivery and validity, and awarding it places the procurement order with a PO number, files the price in your catalogue and proposes the BOQ rate change for a named approver — the budget never moves silently. Invitations and discussion live here too." />
       <div className="mt-5">
         <Stats items={[
           ["Rounds open", String(open.length), open.length ? `${o.quotes.filter((q) => open.some((r) => r.id === q.rfqId)).length} quotes in` : "Nothing out for pricing"],
@@ -58,11 +58,23 @@ function Quotations({ data, o, refresh, goTab }: {
     <Panel title="Quotation rounds"
       sub="Suppliers come from your directory and prices from what they quote you — ARCHSPHERE invents neither. Download a round to send it out, then record each reply here."
       action={<button type="button" onClick={() => setAdding((a) => !a)} className={primaryBtn}>{adding ? "Close" : "New quotation round"}</button>}>
+      <ol className="mt-4 flex flex-wrap items-center gap-1.5" aria-label="Quotation to order workflow">
+        {["1 Select material / BOQ line", "2 Find suppliers", "3 Request quotations",
+          "4 Compare", "5 Award", "6 Procurement order (PO)", "7 Track delivery"].map((step, i) => (
+          <li key={step} className="flex items-center gap-1.5">
+            <span className={`rounded-full px-2.5 py-1 font-mono text-[10px] font-bold ${
+              (i === 0 && o.rfqs.length) || (i <= 3 && o.quotes.length) || (i <= 5 && o.rfqs.some((r) => r.status === "awarded"))
+                ? "bg-[#2fb6d9]/20 text-[#0b5a73] dark:text-[#7fd4ec]"
+                : "border border-[var(--border)] text-[var(--dim)]"}`}>{step}</span>
+            {i < 6 && <span aria-hidden className="text-[var(--dim)]">→</span>}
+          </li>
+        ))}
+      </ol>
       {adding && <RfqForm data={data} refresh={() => { setAdding(false); refresh(); }} />}
       {o.rfqs.length === 0 && !adding && (
         <Empty title="Nothing out for pricing yet">
           Open a round for the item that matters most — roofing sheets, reinforcement, sanitaryware.
-          Tie it to a BOQ line and the awarded price will replace the estimate with a real number.
+          Tie it to a BOQ line and the awarded price will be proposed against the estimate for a named approver in Build.
         </Empty>
       )}
       <ul className="mt-4 space-y-3">
@@ -153,8 +165,14 @@ function RfqCard({ r, data, o, refresh, goTab, open, onToggle }: {
   const awarded = quotes.find((q) => q.status === "awarded");
   const [error, setError] = useState("");
   const [updateRate, setUpdateRate] = useState(true);
+  const [awardNote, setAwardNote] = useState("");
   const award = useMutation({
     mutationFn: (quoteId: number) => api.awardQuote({ quoteId, updateBoqRate: updateRate }),
+    onSuccess: (r) => setAwardNote(
+      `Awarded — purchase order ${r.poNumber} is in Build procurement for delivery tracking.` +
+      (r.boqProposalId
+        ? " The BOQ rate change is proposed in Build and needs a named approver before the budget moves."
+        : "")),
     onError: (e) => setError(errMsg(e, "Couldn't award the round.")),
     onSettled: refresh,
   });
@@ -246,10 +264,11 @@ function RfqCard({ r, data, o, refresh, goTab, open, onToggle }: {
           {line && r.status !== "awarded" && quotes.length > 0 && (
             <label className="mt-3 flex items-center gap-2.5 text-sm">
               <input type="checkbox" checked={updateRate} onChange={(e) => setUpdateRate(e.target.checked)} className="h-5 w-5 accent-[#c19a5b]" />
-              On award, replace the BOQ estimate ({money(p.currency, line.rate)}) with the real price
+              On award, propose replacing the BOQ estimate ({money(p.currency, line.rate)}) with the real price — a named person approves it in Build before the budget moves
             </label>
           )}
           <ErrorLine error={error} />
+          {awardNote && <p className="mt-2 text-sm font-medium text-emerald-700 dark:text-emerald-300" role="status">{awardNote}</p>}
           {r.status === "awarded" && (
             <button type="button" onClick={() => goTab("build")} className="mt-3 font-mono text-xs font-bold text-[var(--accent)]">
               SEE THE ORDER IN BUILD →
@@ -342,7 +361,7 @@ function Invitations({ data, o, refresh }: { data: Detail; o: Ops; refresh: () =
   });
   return (
     <Panel title="Project invitations"
-      sub="Internal company teamwork uses paid seats for employees and permanent members. External project collaboration is free and limited to this project: a client may view drawings and approve a design; a supplier may view a quotation request and submit a quotation. External collaborators never automatically receive the whole company workspace.">
+      sub="Internal company teamwork uses paid seats for employees and permanent members. External project collaboration is free and limited to this project: a client may view drawings and approve a design; a supplier may view a quotation request and submit a quotation. External collaborators never automatically receive the whole company workspace. Delivery note: ARCHSPHERE has no in-app email yet — invitations are sent through your own mail app (the Email button opens it with the invitation written), and you mark replies here.">
       <form className="mt-4 grid gap-3 sm:grid-cols-3"
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
@@ -418,7 +437,7 @@ function Invitations({ data, o, refresh }: { data: Detail; o: Ops; refresh: () =
                     <a className={`${ghostBtn} inline-flex items-center`}
                       href={`mailto:${i.email}?subject=${encodeURIComponent(`${p.name} — invitation to join the project team`)}&body=${encodeURIComponent(body)}`}
                       onClick={() => { if (i.status === "draft") save.mutate({ ...i, status: "sent" }); }}>
-                      {i.status === "sent" ? "Send a reminder" : "Email the invitation"}
+                      {i.status === "sent" ? "Send a reminder via your mail app" : "Email via your mail app"}
                     </a>
                   )}
                   {(["sent", "accepted", "declined", "revoked"] as const)

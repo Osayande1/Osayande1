@@ -7,7 +7,8 @@ import { coordinationFlags, footprintOf, gfaOf, siteMetrics, takeoff, type Detai
 import { RevisionsPanel } from "../ProjectRecord";
 import { ConceptOptions, MassingAndLibrary, ProgramSpreadsheet } from "../StudioExtras";
 import { Empty, ErrorLine, FIELDS, Field, Panel, Stats, errMsg, ghostBtn, inputCls, primaryBtn } from "../ui";
-import { Model3D } from "../tools";
+import { Model3D, useTools, useToolsInvalidate, type Element as PlanElement } from "../tools";
+import { PlanElementsPanel, PlanSnapshotsPanel, elementFill } from "../StudioPlanTools";
 
 const snap = (n: number) => Math.round(n * 4) / 4;
 
@@ -30,6 +31,39 @@ export function StudioDivision({ data, invalidate, goTab }: {
   const [showEnvelope, setShowEnvelope] = useState(true);
   const svgRef = useRef<SVGSVGElement>(null);
   const dragStart = useRef<{ px: number; py: number; x: number; y: number; scale: number } | null>(null);
+  const tools = useTools(p.id);
+  const refreshTools = useToolsInvalidate(p.id, invalidate);
+  const elements = tools.data?.elements ?? [];
+  const [selectedElementId, setSelectedElementId] = useState<number | null>(null);
+  const [elDrag, setElDrag] = useState<{ id: number; x: number; y: number } | null>(null);
+  const [snapStep, setSnapStep] = useState(0.25);
+  const [guides, setGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
+  const [measureMode, setMeasureMode] = useState(false);
+  const [measurePts, setMeasurePts] = useState<{ x: number; y: number }[]>([]);
+  const [history, setHistory] = useState<{ label: string; undo: () => Promise<void>; redo: () => Promise<void> }[]>([]);
+  const [redoStack, setRedoStack] = useState<typeof history>([]);
+  const [historyNote, setHistoryNote] = useState("");
+  const snapTo = (n: number) => (snapStep > 0 ? Math.round(n / snapStep) * snapStep : Math.round(n * 100) / 100);
+  const recordHistory = (label: string, undo: () => Promise<void>, redo: () => Promise<void>) => {
+    setHistory((h) => [...h.slice(-39), { label, undo, redo }]);
+    setRedoStack([]);
+  };
+  const runUndo = async () => {
+    const last = history[history.length - 1];
+    if (!last) return;
+    setHistory((h) => h.slice(0, -1));
+    try { await last.undo(); setRedoStack((r) => [...r, last]); setHistoryNote(`Undid: ${last.label}`); }
+    catch { setHistoryNote(`Couldn't undo ${last.label} — the record may have changed since.`); }
+    refreshTools();
+  };
+  const runRedo = async () => {
+    const last = redoStack[redoStack.length - 1];
+    if (!last) return;
+    setRedoStack((r) => r.slice(0, -1));
+    try { await last.redo(); setHistory((h) => [...h, last]); setHistoryNote(`Redid: ${last.label}`); }
+    catch { setHistoryNote(`Couldn't redo ${last.label}.`); }
+    refreshTools();
+  };
 
   const floorRooms = rooms.filter((r) => r.floor === floor);
   const clashing = useMemo(() => {
@@ -47,14 +81,30 @@ export function StudioDivision({ data, invalidate, goTab }: {
   const update = useMutation({
     mutationFn: (r: Room) => api.updateRoom({
       id: r.id, floor: r.floor, name: r.name, kind: r.kind, width: r.width,
-      length: r.length, x: r.x, y: r.y, finish: r.finish,
+      length: r.length, x: r.x, y: r.y, finish: r.finish, wallThicknessMm: r.wallThicknessMm,
+      heightM: r.heightM,
     }),
     onSettled: invalidate,
   });
+  const saveRoom = (next: Room, label: string) => {
+    const before = rooms.find((r) => r.id === next.id);
+    update.mutate(next, {
+      onSuccess: () => {
+        if (before) recordHistory(label,
+          async () => { await api.updateRoom({ ...before }); },
+          async () => { await api.updateRoom({ ...next }); });
+      },
+    });
+  };
   const remove = useMutation({ mutationFn: (id: number) => api.deleteRoom({ id }), onSettled: invalidate });
   const add = useMutation({
     mutationFn: (args: Parameters<typeof api.addRoom>[0]) => api.addRoom(args),
-    onSuccess: (r) => setSelectedId(r.id),
+    onSuccess: (r, args) => {
+      setSelectedId(r.id);
+      recordHistory(`Add ${args.name}`,
+        async () => { await api.deleteRoom({ id: r.id }); },
+        async () => { await api.addRoom(args); });
+    },
     onSettled: invalidate,
   });
 
@@ -75,18 +125,96 @@ export function StudioDivision({ data, invalidate, goTab }: {
   const onMove = (e: PointerEvent, r: Room) => {
     const s = dragStart.current;
     if (!s || drag?.id !== r.id) return;
-    setDrag({
-      id: r.id,
-      x: snap(s.x + (e.clientX - s.px) * s.scale),
-      y: snap(s.y + (e.clientY - s.py) * s.scale),
-    });
+    let x = snapTo(s.x + (e.clientX - s.px) * s.scale);
+    let y = snapTo(s.y + (e.clientY - s.py) * s.scale);
+    // Alignment snapping: catch the edges of neighbouring spaces.
+    let guideX: number | null = null;
+    let guideY: number | null = null;
+    for (const o of floorRooms) {
+      if (o.id === r.id) continue;
+      for (const edge of [o.x, o.x + o.width]) {
+        if (Math.abs(x - edge) < 0.18) { x = edge; guideX = edge; }
+        if (Math.abs(x + r.width - edge) < 0.18) { x = edge - r.width; guideX = edge; }
+      }
+      for (const edge of [o.y, o.y + o.length]) {
+        if (Math.abs(y - edge) < 0.18) { y = edge; guideY = edge; }
+        if (Math.abs(y + r.length - edge) < 0.18) { y = edge - r.length; guideY = edge; }
+      }
+    }
+    setGuides({ x: guideX, y: guideY });
+    setDrag({ id: r.id, x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 });
   };
   const onUp = (r: Room) => {
     if (drag?.id === r.id && (drag.x !== r.x || drag.y !== r.y))
-      update.mutate({ ...r, x: drag.x, y: drag.y });
+      saveRoom({ ...r, x: drag.x, y: drag.y }, `Move ${r.name}`);
     dragStart.current = null;
     setDrag(null);
+    setGuides({ x: null, y: null });
   };
+
+  /* Placed elements drag on the same plan. */
+  const floorElements = elements.filter((e) => e.level === floor && e.xM != null && e.yM != null);
+  const elPosOf = (e: PlanElement) => (elDrag?.id === e.id ? { x: elDrag.x, y: elDrag.y } : { x: e.xM ?? 0, y: e.yM ?? 0 });
+  const onElDown = (ev: PointerEvent, e: PlanElement) => {
+    if (measureMode) return;
+    ev.preventDefault(); ev.stopPropagation();
+    (ev.target as Element).setPointerCapture(ev.pointerId);
+    setSelectedElementId(e.id);
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    dragStart.current = {
+      px: ev.clientX, py: ev.clientY, x: e.xM ?? 0, y: e.yM ?? 0,
+      scale: Math.max((plotW + pad * 2) / rect.width, (plotL + pad * 2) / rect.height),
+    };
+    setElDrag({ id: e.id, x: e.xM ?? 0, y: e.yM ?? 0 });
+  };
+  const onElMove = (ev: PointerEvent, e: PlanElement) => {
+    const s = dragStart.current;
+    if (!s || elDrag?.id !== e.id) return;
+    setElDrag({ id: e.id,
+      x: snapTo(s.x + (ev.clientX - s.px) * s.scale),
+      y: snapTo(s.y + (ev.clientY - s.py) * s.scale) });
+  };
+  const onElUp = (e: PlanElement) => {
+    if (elDrag?.id === e.id && (elDrag.x !== e.xM || elDrag.y !== e.yM)) {
+      const before = e;
+      const next = { ...e, xM: elDrag.x, yM: elDrag.y };
+      void api.saveElement(next).then(() => {
+        recordHistory(`Move ${e.name}`,
+          async () => { await api.saveElement({ ...before }); },
+          async () => { await api.saveElement(next); });
+        refreshTools();
+      }).catch(() => refreshTools());
+    }
+    dragStart.current = null;
+    setElDrag(null);
+  };
+
+  /* Measurement: tap two points on the plan, read the true distance. */
+  const toPlan = (ev: PointerEvent) => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect) return null;
+    const vbW = plotW + pad * 2, vbH = plotL + pad * 2;
+    const scale = Math.min(rect.width / vbW, rect.height / vbH);
+    const ox = rect.left + (rect.width - vbW * scale) / 2;
+    const oy = rect.top + (rect.height - vbH * scale) / 2;
+    return {
+      x: Math.round(((ev.clientX - ox) / scale - pad) * 100) / 100,
+      y: Math.round(((ev.clientY - oy) / scale - pad) * 100) / 100,
+    };
+  };
+  const onPlanTap = (ev: PointerEvent) => {
+    if (!measureMode) return;
+    const pt = toPlan(ev);
+    if (!pt) return;
+    setMeasurePts((pts) => (pts.length >= 2 ? [pt] : [...pts, pt]));
+  };
+  const measure = measurePts.length === 2 ? (() => {
+    const [a, b] = [measurePts[0]!, measurePts[1]!];
+    const dx = b.x - a.x, dy = b.y - a.y;
+    return { a, b, dx, dy, dist: Math.hypot(dx, dy),
+      angle: Math.round(Math.atan2(Math.abs(dy), Math.abs(dx)) * 180 / Math.PI) };
+  })() : null;
 
   const findSpot = (w: number, l: number) => {
     const e = metrics.envelope;
@@ -237,8 +365,8 @@ export function StudioDivision({ data, invalidate, goTab }: {
             <button type="button" className={ghostBtn} onClick={() => goTab("record")}>Project record →</button>
           </div>
           <ul className="mt-4 grid gap-x-5 gap-y-1.5 text-sm text-[var(--dim)] sm:grid-cols-2">
-            <li><span className="font-semibold text-[var(--text)]">Working:</span> drag at true scale, snap to 250 mm, levels, ghosting, clash outlines, type-aware takeoff into the BOQ, exports.</li>
-            <li><span className="font-semibold text-[var(--text)]">Proposed:</span> 2D drafting, BIM/IFC elements, sections and elevations, component libraries, rendering and walkthroughs.</li>
+            <li><span className="font-semibold text-[var(--text)]">Working:</span> drag rooms, doors, windows, stairs and fixtures at true scale, 250/100 mm snap with alignment guides, wall thickness, measurement, undo/redo, named plan snapshots, levels, ghosting, clash outlines, elevations/sections/site plan and schedules in the drawing pack below, type-aware takeoff into the BOQ, exports.</li>
+            <li><span className="font-semibold text-[var(--text)]">Proposed:</span> full CAD drafting, BIM/IFC authoring, photoreal rendering and walkthroughs — specialist engines, staged on the roadmap.</li>
           </ul>
         </Panel>
       </div>
@@ -265,7 +393,7 @@ export function StudioDivision({ data, invalidate, goTab }: {
             <button type="button" disabled={add.isPending}
               onClick={async () => {
                 for (const r of rooms.filter((x) => x.floor === floor - 1))
-                  await api.addRoom({ projectId: p.id, floor, name: r.name, kind: r.kind, width: r.width, length: r.length, x: r.x, y: r.y, finish: r.finish });
+                  await api.addRoom({ projectId: p.id, floor, name: r.name, kind: r.kind, width: r.width, length: r.length, x: r.x, y: r.y, finish: r.finish, wallThicknessMm: r.wallThicknessMm });
                 invalidate();
               }}
               className="min-h-10 rounded-full border border-[var(--border)] px-4 text-sm font-semibold">
@@ -274,7 +402,47 @@ export function StudioDivision({ data, invalidate, goTab }: {
           )}
         </div>
 
+        <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Plan tools">
+          <span className="font-mono text-[10px] font-bold tracking-[0.14em] text-[var(--dim)]">SNAP</span>
+          {([[0.25, "250 mm"], [0.1, "100 mm"], [0, "Off"]] as [number, string][]).map(([step, label]) => (
+            <button key={label} type="button" aria-pressed={snapStep === step} onClick={() => setSnapStep(step)}
+              className={`min-h-10 rounded-full px-3 text-xs font-semibold ${snapStep === step ? "bg-[#141a23] text-[#dcb87a]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+              {label}
+            </button>
+          ))}
+          <button type="button" aria-pressed={measureMode}
+            onClick={() => { setMeasureMode((m) => !m); setMeasurePts([]); }}
+            className={`min-h-10 rounded-full px-3.5 text-xs font-bold ${measureMode ? "bg-[#c19a5b] text-[#221806]" : "border border-[var(--border)]"}`}>
+            {measureMode ? "Measuring — tap two points" : "Measure"}
+          </button>
+          {measurePts.length > 0 && (
+            <button type="button" onClick={() => setMeasurePts([])}
+              className="min-h-10 rounded-full border border-[var(--border)] px-3 text-xs font-semibold">Clear measure</button>
+          )}
+          <span className="mx-1 hidden h-6 w-px bg-[var(--border)] sm:block" aria-hidden />
+          <button type="button" disabled={history.length === 0} onClick={() => void runUndo()}
+            aria-label={history.length ? `Undo ${history[history.length - 1]!.label}` : "Undo"}
+            className="min-h-10 rounded-full border border-[var(--border)] px-3.5 text-xs font-semibold disabled:opacity-40">
+            ↩ Undo{history.length ? `: ${history[history.length - 1]!.label}` : ""}
+          </button>
+          <button type="button" disabled={redoStack.length === 0} onClick={() => void runRedo()}
+            aria-label={redoStack.length ? `Redo ${redoStack[redoStack.length - 1]!.label}` : "Redo"}
+            className="min-h-10 rounded-full border border-[var(--border)] px-3.5 text-xs font-semibold disabled:opacity-40">
+            ↪ Redo
+          </button>
+          {historyNote && <span className="text-xs text-[var(--dim)]" role="status">{historyNote}</span>}
+        </div>
+        {measure && (
+          <p className="mt-2 font-mono text-sm font-bold text-[#8a6a35] dark:text-[#dcb87a]" role="status">
+            {measure.dist.toFixed(2)} m · Δx {Math.abs(measure.dx).toFixed(2)} m · Δy {Math.abs(measure.dy).toFixed(2)} m · {measure.angle}° from horizontal
+          </p>
+        )}
+        {measureMode && !measure && (
+          <p className="mt-2 text-xs text-[var(--dim)]">Tap the first point on the plan, then the second. Distances are true metres from the model grid.</p>
+        )}
+
         <svg ref={svgRef} viewBox={`${-pad} ${-pad} ${plotW + pad * 2} ${plotL + pad * 2}`}
+          onPointerDown={onPlanTap}
           className="mx-auto mt-4 h-[68vh] w-full touch-none select-none rounded-xl bg-[#0c1a2e]" role="img"
           aria-label={`Level ${floor} plan with ${floorRooms.length} spaces/components on a ${plotW} by ${plotL} metre place/corridor`}>
           {showGrid && gridLines}
@@ -312,6 +480,82 @@ export function StudioDivision({ data, invalidate, goTab }: {
               </g>
             );
           })}
+          {/* wall thickness band inside each space */}
+          {floorRooms.map((r) => {
+            const pos = posOf(r);
+            const t = Math.min(r.wallThicknessMm / 1000, Math.min(r.width, r.length) / 3);
+            return (
+              <rect key={`w${r.id}`} x={pos.x + t / 2} y={pos.y + t / 2}
+                width={Math.max(0.01, r.width - t)} height={Math.max(0.01, r.length - t)}
+                fill="none" stroke="rgba(12,26,46,0.55)" strokeWidth={t} pointerEvents="none" />
+            );
+          })}
+          {/* alignment guides while dragging */}
+          {guides.x != null && <line x1={guides.x} y1={-pad * 0.5} x2={guides.x} y2={plotL + pad * 0.5} stroke="#dcb87a" strokeWidth={0.045} strokeDasharray="0.35 0.25" pointerEvents="none" />}
+          {guides.y != null && <line x1={-pad * 0.5} y1={guides.y} x2={plotW + pad * 0.5} y2={guides.y} stroke="#dcb87a" strokeWidth={0.045} strokeDasharray="0.35 0.25" pointerEvents="none" />}
+          {/* placed elements: doors, windows, fixtures */}
+          {floorElements.map((e) => {
+            const pos = elPosOf(e);
+            const w = e.widthM ?? 0.6, d = e.depthM ?? 0.6;
+            const sel = selectedElementId === e.id;
+            return (
+              <g key={`e${e.id}`}
+                transform={e.rotationDeg ? `rotate(${e.rotationDeg} ${pos.x + w / 2} ${pos.y + d / 2})` : undefined}
+                onPointerDown={(ev) => onElDown(ev, e)} onPointerMove={(ev) => onElMove(ev, e)}
+                onPointerUp={() => onElUp(e)} onPointerCancel={() => onElUp(e)}
+                className="cursor-move" role="button"
+                aria-label={`${e.name}, ${e.elementType}. Drag to move.`}>
+                <rect x={pos.x} y={pos.y} width={w} height={d} rx={0.04}
+                  fill={elementFill(e)} fillOpacity={sel ? 1 : 0.88}
+                  stroke={sel ? "#ffffff" : "#0c1a2e"} strokeWidth={sel ? 0.07 : 0.035} />
+                {e.elementType === "Door" && (
+                  <path d={`M ${pos.x} ${pos.y + d} A ${w} ${w} 0 0 1 ${pos.x + w} ${pos.y + d - w}`}
+                    fill="none" stroke="rgba(12,26,46,0.6)" strokeWidth={0.03} pointerEvents="none" />
+                )}
+                {w >= 0.55 && d >= 0.3 && (
+                  <text x={pos.x + w / 2} y={pos.y + d / 2 + labelSize * 0.32} textAnchor="middle"
+                    fill="#0c1a2e" fontSize={Math.min(labelSize * 0.8, w * 0.22)} fontWeight={700} pointerEvents="none">
+                    {e.elementType === "Window" ? "WIN" : e.elementType === "Door" ? "D" : e.elementType.slice(0, 9).toUpperCase()}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+          {/* dimension lines for the selected space */}
+          {selected && selected.floor === floor && (() => {
+            const pos = posOf(selected);
+            const dimY = pos.y - Math.max(0.45, pad * 0.32);
+            const dimX = pos.x - Math.max(0.45, pad * 0.32);
+            const tick = Math.max(0.14, pad * 0.1);
+            return (
+              <g stroke="#aee6f5" strokeWidth={0.04} pointerEvents="none">
+                <line x1={pos.x} y1={dimY} x2={pos.x + selected.width} y2={dimY} />
+                <line x1={pos.x} y1={dimY - tick} x2={pos.x} y2={dimY + tick} />
+                <line x1={pos.x + selected.width} y1={dimY - tick} x2={pos.x + selected.width} y2={dimY + tick} />
+                <line x1={dimX} y1={pos.y} x2={dimX} y2={pos.y + selected.length} />
+                <line x1={dimX - tick} y1={pos.y} x2={dimX + tick} y2={pos.y} />
+                <line x1={dimX - tick} y1={pos.y + selected.length} x2={dimX + tick} y2={pos.y + selected.length} />
+                <text x={pos.x + selected.width / 2} y={dimY - tick * 1.4} textAnchor="middle" fill="#aee6f5" stroke="none"
+                  fontSize={labelSize * 0.95} fontFamily="monospace" fontWeight={700}>{selected.width.toFixed(2)} m</text>
+                <text x={dimX - tick * 1.4} y={pos.y + selected.length / 2} textAnchor="middle" fill="#aee6f5" stroke="none"
+                  fontSize={labelSize * 0.95} fontFamily="monospace" fontWeight={700}
+                  transform={`rotate(-90 ${dimX - tick * 1.4} ${pos.y + selected.length / 2})`}>{selected.length.toFixed(2)} m</text>
+              </g>
+            );
+          })()}
+          {/* measurement overlay */}
+          {measurePts.map((pt, i) => (
+            <circle key={`m${i}`} cx={pt.x} cy={pt.y} r={Math.max(0.14, pad * 0.09)} fill="#dcb87a" stroke="#0c1a2e" strokeWidth={0.04} pointerEvents="none" />
+          ))}
+          {measure && (
+            <g pointerEvents="none">
+              <line x1={measure.a.x} y1={measure.a.y} x2={measure.b.x} y2={measure.b.y} stroke="#dcb87a" strokeWidth={0.06} strokeDasharray="0.3 0.18" />
+              <text x={(measure.a.x + measure.b.x) / 2} y={(measure.a.y + measure.b.y) / 2 - labelSize * 0.5} textAnchor="middle"
+                fill="#f7e3c0" fontSize={labelSize} fontFamily="monospace" fontWeight={700}>
+                {measure.dist.toFixed(2)} m
+              </text>
+            </g>
+          )}
           <text x={plotW / 2} y={-pad * 0.3} textAnchor="middle" fill="#aee6f5" fontSize={labelSize} fontFamily="monospace">
             {data.site?.plotWidth ? `${plotW} m frontage${data.site.orientation ? ` · ${data.site.orientation}` : ""}` : "plot not recorded — 1 square = 1 m"}
           </text>
@@ -333,6 +577,7 @@ export function StudioDivision({ data, invalidate, goTab }: {
                 ["Clear span", `${Math.min(selected.width, selected.length).toFixed(1)} m`],
                 ["Position", `${selected.x}, ${selected.y} m`],
                 ["Wall perimeter", `${(2 * (selected.width + selected.length)).toFixed(1)} m`],
+                ["Wall thickness", `${selected.wallThicknessMm} mm`],
                 ["Finish", selected.finish || "Not specified"],
               ] as [string, string][]).map(([k, v]) => (
                 <div key={k} className="flex justify-between gap-3 border-b border-white/8 py-2 text-sm">
@@ -352,11 +597,23 @@ export function StudioDivision({ data, invalidate, goTab }: {
         )}
         {selected && selected.floor === floor && (
           <RoomEditor key={selected.id} room={selected} kinds={kinds} linear={linear} floorCount={floorCount + extraFloors}
-            onSave={(r) => update.mutate(r)}
-            onDelete={() => { remove.mutate(selected.id); setSelectedId(null); }}
+            onSave={(r) => saveRoom(r, `Edit ${selected.name}`)}
+            onDelete={() => {
+              const before = selected;
+              remove.mutate(before.id, {
+                onSuccess: () => recordHistory(`Delete ${before.name}`,
+                  async () => {
+                    await api.addRoom({ projectId: p.id, floor: before.floor, name: before.name, kind: before.kind,
+                      width: before.width, length: before.length, x: before.x, y: before.y,
+                      finish: before.finish, wallThicknessMm: before.wallThicknessMm });
+                  },
+                  async () => { /* recreated room has a new id */ }),
+              });
+              setSelectedId(null);
+            }}
             onDuplicate={() => {
               const spot = findSpot(selected.width, selected.length);
-              add.mutate({ projectId: p.id, floor, name: `${selected.name} 2`, kind: selected.kind, width: selected.width, length: selected.length, x: spot.x, y: spot.y, finish: selected.finish });
+              add.mutate({ projectId: p.id, floor, name: `${selected.name} 2`, kind: selected.kind, width: selected.width, length: selected.length, x: spot.x, y: spot.y, finish: selected.finish, wallThicknessMm: selected.wallThicknessMm });
             }}
             saving={update.isPending} />
         )}
@@ -367,6 +624,11 @@ export function StudioDivision({ data, invalidate, goTab }: {
           </p>
         )}
       </Panel>
+
+      <PlanElementsPanel data={data} floor={floor} elements={elements}
+        selectedId={selectedElementId} onSelect={setSelectedElementId}
+        invalidate={invalidate} recordHistory={recordHistory} />
+      <PlanSnapshotsPanel data={data} invalidate={invalidate} />
 
       {rooms.length > 0 && (
         <div className="grid items-start gap-6 lg:grid-cols-2">
@@ -455,7 +717,8 @@ function RoomEditor({ room, kinds, linear, floorCount, onSave, onDelete, onDupli
   room: Room; kinds: SpaceKind[]; linear: boolean; floorCount: number; onSave: (r: Room) => void;
   onDelete: () => void; onDuplicate: () => void; saving: boolean;
 }) {
-  const [f, setF] = useState({ ...room, width: String(room.width), length: String(room.length) });
+  const [f, setF] = useState({ ...room, width: String(room.width), length: String(room.length),
+    wallThicknessMm: String(room.wallThicknessMm) });
   const [error, setError] = useState("");
   return (
     <form className="mt-5 rounded-xl bg-[var(--bg)] p-4" onSubmit={(e) => {
@@ -464,7 +727,8 @@ function RoomEditor({ room, kinds, linear, floorCount, onSave, onDelete, onDupli
         setError("The space/component needs a name and real dimensions."); return;
       }
       setError("");
-      onSave({ ...room, name: f.name.trim(), kind: f.kind, width: Number(f.width), length: Number(f.length), finish: f.finish, floor: f.floor });
+      onSave({ ...room, name: f.name.trim(), kind: f.kind, width: Number(f.width), length: Number(f.length), finish: f.finish, floor: f.floor,
+        wallThicknessMm: Math.min(1000, Math.max(50, Number(f.wallThicknessMm) || 225)) });
     }}>
       <p className="font-mono text-xs font-bold tracking-wide text-[var(--accent)]">
         SELECTED · {room.name.toUpperCase()} · {(room.width * room.length).toFixed(1)} m² · AT {room.x}, {room.y} m
@@ -479,6 +743,13 @@ function RoomEditor({ room, kinds, linear, floorCount, onSave, onDelete, onDupli
         <Field label="Floor finish"><input value={f.finish} onChange={(e) => setF({ ...f, finish: e.target.value })} placeholder="Tiles" className={inputCls} {...FIELDS.updateRoom.finish} /></Field>
         <Field label="Width m"><input inputMode="decimal" step="any" value={f.width} onChange={(e) => setF({ ...f, width: e.target.value })} className={inputCls} {...FIELDS.updateRoom.width} /></Field>
         <Field label="Length m"><input inputMode="decimal" step="any" value={f.length} onChange={(e) => setF({ ...f, length: e.target.value })} className={inputCls} {...FIELDS.updateRoom.length} /></Field>
+        <Field label="Wall thickness mm">
+          <input inputMode="numeric" value={f.wallThicknessMm} list="wall-thicknesses"
+            onChange={(e) => setF({ ...f, wallThicknessMm: e.target.value })} className={inputCls} />
+          <datalist id="wall-thicknesses">
+            <option value="100" /><option value="150" /><option value="225" /><option value="300" />
+          </datalist>
+        </Field>
         <Field label="Floor">
           <select value={f.floor} onChange={(e) => setF({ ...f, floor: Number(e.target.value) })} className={inputCls}>
             {Array.from({ length: floorCount }, (_, i) => <option key={i} value={i}>{linear ? `Level ${i}` : floorName(i)}</option>)}

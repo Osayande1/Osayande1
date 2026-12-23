@@ -1,5 +1,9 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
+// VERCEL PORT ONLY: the Hatch Space imports responsive binary image
+// variants here. The GitHub snapshot push accepts UTF-8 text only, so the
+// port uses the five covers as base64 data URIs from ./cover-images (same
+// pictures, 1024w) instead of binary files. Single size: no srcSet here.
 import { coverResidential as heroImg, coverCommercial as commercialImg, coverConstruction as constructionImg, twin as twinImg } from "./cover-images";
 import { api } from "./api";
 import { AUDIENCES, DIVISIONS, STAGES } from "./data";
@@ -207,7 +211,7 @@ export function Landing({ onEnter, onAuth, user, onSignOut }: {
             </dl>
           </div>
           <figure className="lg:pl-2">
-            <img src={heroImg}
+            <img src={heroImg} fetchPriority="high"
               alt="Concept illustration of a modern building at dusk, warm bronze light against graphite, blueprint lines on the ground"
               className="w-full rounded-xl border border-[#2fb6d9]/30 object-cover shadow-2xl shadow-black/50" />
             <figcaption className="mt-2.5 font-mono text-[11px] text-slate-400">
@@ -480,7 +484,7 @@ export function Landing({ onEnter, onAuth, user, onSignOut }: {
             </div>
           </div>
           <figure>
-            <img src={twinImg}
+            <img src={twinImg} loading="lazy"
               alt="A finished building at dusk beside its translucent cyan digital twin showing structure and services"
               className="w-full rounded-xl border border-[var(--border)] object-cover" />
             <figcaption className="mt-2 font-mono text-xs text-[var(--dim)]">

@@ -17,14 +17,36 @@ that script; update the SHA there whenever the client is rebuilt or
 `actions.ts` changes. It then runs `setup-db.mjs --if-missing`, which
 creates the database in the Blob store only on the very first deploy
 and never wipes live data on redeploys. The server
-(`server/src/actions.ts`, 167 actions) is unchanged from the Hatch
-Space apart from its import of `./vercel-shim` and the founder-email
-owner rule; it runs on Vercel through `api/actions.ts`.
+(`server/src/actions.ts`, 211 actions as of the Phases 1–6 sync,
+2026-12-23) is unchanged from the Hatch Space apart from its import of
+`./vercel-shim`, the explicit `.js` import extensions, and the
+founder-email owner rule; it runs on Vercel through `api/actions.ts`.
+The same import adaptation applies to `server/src/payments.ts` and
+`server/src/weather.ts` (`./vercel-shim.js` for the `Ctx` type).
+`server/src/intelligence.ts` (Phase 2) has no imports and is copied
+as-is. `client/src/covers.tsx` and `client/src/Landing.tsx` differ
+from the Space on purpose: they use the five covers as base64 data
+URIs from `client/src/cover-images.ts` (regenerated from the Space's
+`*-1024.webp` files) instead of binary `.webp` imports, because the
+GitHub snapshot push accepts UTF-8 text only. `client/src/assets/fonts/`
+is a build-time input only — the fonts are inlined into the built CSS;
+never commit or upload the `.woff2` files. `scripts/build-client.mjs`
+also rewrites the PDF.js asset root in the bundled JS to the public
+jsDelivr copy of the same pdfjs-dist version (the 194 binary asset
+files cannot go through the snapshot push either).
 
 Database: the SQLite file lives in a private Vercel Blob store
 (`archsphere/app.db`). Set it up once with
 `BLOB_READ_WRITE_TOKEN=... bun ./scripts/setup-db.mjs`. Never commit a
-live database, a payment key, or any secret.
+live database, a payment key, or any secret. For schema changes on a
+live database, use `scripts/migrate-live.mjs` (run from the `build`
+script after `setup-db.mjs --if-missing`): it downloads the live file,
+backs it up in the Blob store, applies only pending migrations, and
+uploads it back only when something changed. Never run `setup-db.mjs`
+without `--if-missing` against the live database — it replaces the
+whole file. The migrate logic was verified locally on 2026-12-23
+against a simulated 0014 database (0014 → 0020, marker row preserved,
+re-run a no-op) before first use.
 
 Two fixes made while deploying (2026-12-22) — keep them:
 - Server imports use explicit `.js` extensions (Node ESM); Bun resolves

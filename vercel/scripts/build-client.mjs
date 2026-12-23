@@ -9,8 +9,20 @@
 // Requires the SDK + build deps installed here (bun install), because
 // the client imports `@hatch/space-sdk/client` and the `actionFields`
 // macro reads `server/src/actions.ts` at build time.
+//
+// PDF.js assets: the viewer fetches cmap / standard-font / wasm files on
+// demand from `./assets/pdfjs/<version>/`. Those 194 files are binary and
+// cannot travel through the GitHub snapshot push (UTF-8 text only), so
+// they cannot be fetched from the repo at Vercel build time the way the
+// other large files are. Instead this build rewrites the asset root in
+// the bundled JS to the public jsDelivr copy of the exact same pdfjs-dist
+// version (`https://cdn.jsdelivr.net/npm/pdfjs-dist@<version>/`), whose
+// cmaps/, standard_fonts/ and wasm/ layout matches the SDK's assets
+// byte for byte. The worker itself is bundled into the JS, so documents
+// still render even if the CDN is unreachable; only CJK cmaps,
+// non-embedded standard fonts and JPEG2000/JBIG2 images need it.
 
-import { cp, readFile, rm } from "node:fs/promises";
+import { readdir, readFile, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import tailwindPlugin from "bun-plugin-tailwind";
 
@@ -64,7 +76,28 @@ for (const output of result.outputs) {
   if (changed) await Bun.write(output.path, text);
 }
 if (needsPdfjsAssets) {
+  // Point the viewer at the public CDN copy of the same pdfjs-dist
+  // version instead of copying 194 binary asset files into dist (they
+  // cannot go through the GitHub snapshot push, so Vercel could never
+  // fetch them from the repo). The version is read from the SDK's own
+  // pdfjs-assets directory so the CDN copy always matches the bundle.
   const sdkDir = join(import.meta.dir, "..", "node_modules", "@hatch", "space-sdk", "dist");
-  await cp(join(sdkDir, "pdfjs-assets"), join(OUTDIR, "assets", "pdfjs"), { recursive: true });
+  const versions = await readdir(join(sdkDir, "pdfjs-assets"));
+  if (versions.length !== 1) throw new Error(`expected exactly one pdfjs version in pdfjs-assets, found: ${versions.join(", ")}`);
+  const cdnBase = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${versions[0]}/`;
+  let rewrote = 0;
+  for (const output of result.outputs) {
+    if (!/\.js$/.test(output.path)) continue;
+    const text = await output.text();
+    if (!text.includes(PDFJS_ASSET_ROOT)) continue;
+    // The bundle holds the root as a template literal, e.g.
+    // `./assets/pdfjs/${wH}/` with a minified version variable.
+    const next = text.replace(/`\.\/assets\/pdfjs\/\$\{[^}]+\}\/`/g, JSON.stringify(cdnBase));
+    if (next === text) throw new Error(`pdf.js asset root found but its template literal did not match in ${output.path}`);
+    rewrote += (text.match(/`\.\/assets\/pdfjs\/\$\{[^}]+\}\/`/g) || []).length;
+    await Bun.write(output.path, next);
+  }
+  if (rewrote !== 1) throw new Error(`expected exactly one pdf.js asset root rewrite, got ${rewrote}`);
+  console.log(`pdf.js assets served from CDN: ${cdnBase}`);
 }
 console.log(`client built: ${result.outputs.length} outputs -> ${OUTDIR}`);

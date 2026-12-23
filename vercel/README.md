@@ -43,21 +43,31 @@ each is handled here:
    provides the same surface (action definitions, context, zod) on
    Vercel. `api/actions.ts` is a single serverless function that speaks
    the same `{ action, args }` → `{ data }` / `{ error }` wire format
-   the client already uses, so the client is unchanged. All 167 actions
-   run through it, unmodified apart from the import line and one
-   founder rule (below).
+   the client already uses, so the client is unchanged. All 211 actions
+   run through it, unmodified apart from the import lines, the
+   `./intelligence` import, and one founder rule (below).
 2. **Database is a local SQLite file.** Vercel functions are stateless,
    so the SQLite file lives in a private Vercel Blob store
    (`archsphere/app.db`). The function downloads it to `/tmp` on each
    invocation and uploads it back after writes
-   (`server/src/vercel-db.ts`). Migrations 0001–0014 are applied once by
-   `scripts/setup-db.mjs`. Honest limit: two writes at the exact same
-   moment can race (last upload wins). A busy production deployment
-   should move to a hosted libsql/Turso database instead.
+   (`server/src/vercel-db.ts`). Migrations 0001–0020 are applied once by
+   `scripts/setup-db.mjs` on the very first deploy; later migrations are
+   applied to the live database, without wiping it, by
+   `scripts/migrate-live.mjs` (see Deploying). Honest limit: two writes
+   at the exact same moment can race (last upload wins). A busy
+   production deployment should move to a hosted libsql/Turso database
+   instead.
 3. **Client build is Bun + the Hatch SDK.** The client is prebuilt here
    (`bun ./scripts/build-client.mjs`) and committed as `client/dist/`,
    so Vercel serves it as a static site with no build step. The 5
-   cover images (`client/src/assets/*.webp`) are bundled with it.
+   cover images travel as base64 data URIs in
+   `client/src/cover-images.ts` (the GitHub snapshot push accepts UTF-8
+   text only, so no binary image files can go through it) and are
+   bundled into the JS; the fonts are inlined into the CSS the same
+   way. The PDF viewer fetches its cmap / standard-font / wasm assets
+   on demand from the public jsDelivr copy of the same pdfjs-dist
+   version (see `scripts/build-client.mjs`); the worker itself is
+   bundled into the JS.
 
 Other port pieces:
 
@@ -115,5 +125,22 @@ pinned to the commit SHA in that script; update the SHA there whenever
 the client is rebuilt or `actions.ts` changes. It then runs
 `scripts/setup-db.mjs --if-missing`, which creates the database in the
 Blob store only on the very first deploy and never wipes live data on
-redeploys. After changing migrations, run `scripts/setup-db.mjs` only
-for a fresh database — never against a live database with user data.
+redeploys, followed by `scripts/migrate-live.mjs`, which applies any
+pending migrations to the live database (backing it up in the Blob
+store first) and uploads it back only when something changed. After
+changing migrations, run `scripts/setup-db.mjs` only for a fresh
+database — never against a live database with user data; the live path
+is `migrate-live.mjs`.
+
+Port-only adaptations (the Hatch Space stays the source of truth; these
+files differ from it on purpose): `server/src/actions.ts`,
+`server/src/payments.ts`, `server/src/weather.ts` (SDK import replaced
+by `./vercel-shim.js`, explicit `.js` import extensions, founder-email
+owner rule in `actions.ts`); `client/src/covers.tsx` and
+`client/src/Landing.tsx` (cover images from `./cover-images` base64
+data URIs instead of binary `.webp` files); `client/src/cover-images.ts`
+itself (generated from the Space's `*-1024.webp` covers);
+`client/src/assets/fonts/` (build-time input only — the fonts are
+inlined into the built CSS and the `.woff2` files are never committed
+or uploaded). Re-syncing from the Space must re-apply these; see
+`AGENTS.md`.

@@ -99,7 +99,7 @@ export function CommonDataEnvironment({ data, invalidate }: { data: Detail; inva
   return (
     <DarkPanel id="build-cde" kicker="COMMON DATA ENVIRONMENT · AFTER BIMWORKPLACE"
       title="One place for every file, with its history"
-      sub="Numbered containers, real versions, transmittals that freeze what was issued, and a holding area for files whose names don't carry a drawing reference. Nothing is overwritten — superseded is a status, not a deletion.">
+      sub="The same Central Document Control register the Documents tab governs — numbered containers, stable document numbers, real versions, review status, transmittals that freeze what was issued, and a holding area for files whose names don't carry a drawing reference. Nothing is overwritten — superseded is a status, not a deletion.">
       {message && <p className="mb-3 rounded-lg bg-[#2fb6d9]/10 px-4 py-2.5 text-sm leading-relaxed text-[#aee6f5]">{message}</p>}
       <ErrorLine error={error} />
       <input ref={fileRef} type="file" multiple className="sr-only" id="cde-upload"
@@ -185,11 +185,19 @@ export function CommonDataEnvironment({ data, invalidate }: { data: Detail; inva
                             className="h-4 w-4 accent-[#c19a5b]" />
                         </td>
                         <td className="px-2 py-2">
-                          <a href={d.url} target="_blank" rel="noreferrer" className="font-semibold text-[#aee6f5] hover:underline">
-                            {d.name}
-                          </a>
+                          {d.url ? (
+                            <a href={d.url} target="_blank" rel="noreferrer" className="font-semibold text-[#aee6f5] hover:underline">
+                              {d.name}
+                            </a>
+                          ) : (
+                            <span className="font-semibold text-slate-300">
+                              {d.name}
+                              <span className="ml-2 font-mono text-[9px] font-bold tracking-wide text-[#f2c14e]">APPROVERS ONLY</span>
+                            </span>
+                          )}
                           <span className="block font-mono text-[10px] text-slate-500">
-                            {d.category.toUpperCase()} · {(d.sizeBytes / 1024).toFixed(0)} KB
+                            {d.docNumber} · {d.category.toUpperCase()} · {(d.sizeBytes / 1024).toFixed(0)} KB
+                            {" · REVIEW: "}{d.reviewStatus.replace(/_/g, " ").toUpperCase()}
                             {versions > 1 ? ` · ${versions} VERSIONS ON RECORD` : ""}
                           </span>
                         </td>

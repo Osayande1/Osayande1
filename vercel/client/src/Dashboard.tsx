@@ -16,7 +16,7 @@ type Dash = ApiResponse<typeof api, "getDashboard">;
 type Project = Dash["projects"][number];
 
 export function Dashboard({
-  data, loading, error, focus, currentProjectId, onOpen, onOpenTab, onSelectProject, onCreate, openConnect, isOwner, onChat, onDesign, onMarket, onBilling,
+  data, loading, error, focus, currentProjectId, onOpen, onOpenTab, onSelectProject, onCreate, openConnect, isOwner, onChat, onDesign, onMarket, onBilling, onRetry,
 }: {
   data: Dash | undefined; loading: boolean; error: boolean;
   focus: "home" | "projects";
@@ -27,6 +27,7 @@ export function Dashboard({
   onCreate: () => void; openConnect: () => void;
   isOwner: boolean; onChat: () => void;
   onDesign: () => void; onMarket: () => void; onBilling: () => void;
+  onRetry?: () => void;
 }) {
   const [filter, setFilter] = useState("");
   const [stageFilter, setStageFilter] = useState<number | null>(null);
@@ -77,7 +78,18 @@ export function Dashboard({
       </div>
     );
   if (error || !data)
-    return <p role="alert" className="mx-auto max-w-6xl px-4 py-16 text-red-300">The ecosystem home couldn't be loaded. Reload the app to try again.</p>;
+    return (
+      <div className="mx-auto max-w-6xl px-3 py-10 sm:px-4">
+        <div className="app-panel px-5 py-8" role="alert">
+          <p className="font-bold">Couldn't load the ecosystem home.</p>
+          <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">The connection or server didn't answer. Your projects are unchanged.</p>
+          {onRetry && (
+            <button type="button" onClick={onRetry}
+              className="mt-4 min-h-11 rounded-md bg-[#c19a5b] px-5 text-sm font-bold text-[#221806]">Retry</button>
+          )}
+        </div>
+      </div>
+    );
 
   const currencies = [...new Set(list.map((p) => p.currency))];
   const primary = currencies.sort((a, b) =>

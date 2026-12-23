@@ -229,8 +229,28 @@ export function PayInvoiceButtons({ invoiceId, amount, currency, providers, onDo
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const usable = providers.filter((p) => p.connected && p.currencies.includes(currency));
-  if (!usable.length) return null;
+  const paymentStatus = useQuery({
+    queryKey: ["payment-status"],
+    queryFn: () => api.getPaymentStatus({}),
+  });
+  const readiness = new Map((paymentStatus.data?.providers ?? []).map((p) => [p.provider, p]));
+  // Live checkout is only presented after a verified test checkout;
+  // test-mode checkout is how that checklist gets passed.
+  const usable = providers.filter((p) =>
+    p.connected && p.currencies.includes(currency)
+    && (p.mode === "test" || readiness.get(p.provider)?.payableOnline));
+  const gatedLive = providers.filter((p) =>
+    p.connected && p.mode === "live" && p.currencies.includes(currency)
+    && !readiness.get(p.provider)?.payableOnline);
+  if (!usable.length && !gatedLive.length) return null;
+  if (!usable.length)
+    return (
+      <span role="status" className="text-xs leading-relaxed text-[#f2c14e]">
+        {gatedLive.map((p) => p.name).join(" / ")} is in live mode but no test checkout has been
+        verified yet, so this invoice is not payable online. It stays invoice-first until the
+        test-checkout checklist in Billing passes.
+      </span>
+    );
 
   const pay = async (provider: ProviderInfo) => {
     setBusy(provider.provider); setError("");

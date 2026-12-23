@@ -42,14 +42,17 @@ export const AGENT_LIST = [
 ] as const;
 
 type Structured = {
-  facts?: string[]; assumptions?: string[]; estimates?: string[]; recommendations?: string[];
+  verified?: string[]; facts?: string[]; assumptions?: string[]; estimates?: string[];
+  recommendations?: string[]; missing?: string[]; limitations?: string;
+  disciplineLabel?: string; routedAgent?: string; requestedAgent?: string;
+  classificationReason?: string; contextUsed?: string[];
   sources?: string[]; confidence?: string; uncertainty?: string;
   requiresProfessionalReview?: boolean; reviewReason?: string;
   proposedActions?: { title: string; division: string }[];
 };
 
 
-type AskConversation = { id: number; agent: string; messages: { id: number; role: string; body: string }[] };
+type AskConversation = { id: number; agent: string; messages: { id: number; role: string; body: string; structured?: string }[] };
 
 export type FirstTake = { title: string; lines: string[] };
 
@@ -69,6 +72,22 @@ function countBefore(text: string, nouns: string): number | null {
  * quick sketch. The full answer follows and supersedes it. This is what
  * makes the chat feel alive on a phone instead of a 30-second spinner.
  */
+/**
+ * The one shared first-take floor-area formula. The deterministic fallback
+ * on the Vercel deployment must use these same numbers — if they ever
+ * change, change them here and mirror them there, so the sketch a user
+ * sees never depends on which deployment answered.
+ */
+export const FIRST_TAKE_AREA = {
+  flat: { perBedLow: 28, baseLow: 30, perBedHigh: 38, baseHigh: 45 },
+  house: { perBedLow: 38, baseLow: 60, perBedHigh: 55, baseHigh: 90 },
+} as const;
+
+export function firstTakeArea(beds: number, type: string): { low: number; high: number } {
+  const f = type === "flat" ? FIRST_TAKE_AREA.flat : FIRST_TAKE_AREA.house;
+  return { low: beds * f.perBedLow + f.baseLow, high: beds * f.perBedHigh + f.baseHigh };
+}
+
 export function firstTakeFor(question: string): FirstTake {
   const t = question.toLowerCase();
   const beds = countBefore(t, "bedrooms?|beds?");
@@ -81,8 +100,7 @@ export function firstTakeFor(question: string): FirstTake {
   if (beds && type) {
     const baths = beds <= 2 ? "1–2 bathrooms" : beds === 3 ? "2–3 bathrooms"
       : beds === 4 ? "3 bathrooms" : beds === 5 ? "3–4 bathrooms" : "4–5 bathrooms";
-    const low = type === "flat" ? beds * 28 + 30 : beds * 38 + 60;
-    const high = type === "flat" ? beds * 38 + 45 : beds * 55 + 90;
+    const { low, high } = firstTakeArea(beds, type);
     const lines = [
       `Master bedroom with ensuite, plus ${beds - 1} more bedroom${beds - 1 === 1 ? "" : "s"} — family bedrooms grouped away from the parlour${parlours && parlours > 1 ? "s" : ""} for privacy and quiet.`,
       parlours
@@ -95,7 +113,7 @@ export function firstTakeFor(question: string): FirstTake {
       "Full answer is coming now — no project, plot or budget needed first. Those only sharpen it later, if you want.",
     ];
     return {
-      title: `Yes — a ${beds}-bedroom${parlours ? `, ${parlours}-parlour` : ""} ${type} is very doable. Quick first take:`,
+      title: `A ${beds}-bedroom${parlours ? `, ${parlours}-parlour` : ""} ${type} — a well-understood building type to plan. Quick sketch:`,
       lines,
     };
   }
@@ -111,7 +129,7 @@ export function FirstTakeCard({ take, recovering, agentName }: {
   return (
     <div className="rounded-xl border border-[#2fb6d9]/45 bg-[#2fb6d9]/[0.06] px-4 py-4" role="status">
       <p className="font-mono text-[9px] font-bold tracking-[0.18em] text-[#7fd4ec]">
-        {agentName.toUpperCase()} · FIRST TAKE
+        QUICK SKETCH FROM YOUR QUESTION — NOT {agentName.toUpperCase()}'S ANSWER YET
       </p>
       <p className="mt-1.5 font-bold leading-snug">{take.title}</p>
       <ul className="mt-2 space-y-1.5 text-sm leading-relaxed text-slate-200">
@@ -148,9 +166,14 @@ export function useAskAgent({ projectId, agentId, conversations: _conversations,
   setError: (error: string) => void;
 }) {
   const qc = useQueryClient();
-  const [pending, setPending] = useState(false);
+  const [pending, setPendingState] = useState(false);
+  // Ref guard, not just state: rapid Enter presses in the same tick must
+  // not double-fire before React re-renders with pending=true.
+  const pendingRef = useRef(false);
+  const setPending = (v: boolean) => { pendingRef.current = v; setPendingState(v); };
   const [recovering, setRecovering] = useState(false);
   const [expanding, setExpanding] = useState(false);
+  const [expandNote, setExpandNote] = useState("");
   const [firstTake, setFirstTake] = useState<FirstTake | null>(null);
   const runRef = useRef(0);
   const openRef = useRef(onOpen); openRef.current = onOpen;
@@ -161,7 +184,7 @@ export function useAskAgent({ projectId, agentId, conversations: _conversations,
   const submit = (text: string, conversationId: number | null) => {
     const trimmed = text.trim();
     if (!trimmed) { setError("Ask the agent something first."); return; }
-    if (pending) return;
+    if (pendingRef.current) return;
     const run = ++runRef.current;
     const alive = () => runRef.current === run;
     setError("");
@@ -173,6 +196,9 @@ export function useAskAgent({ projectId, agentId, conversations: _conversations,
       try {
         started = await api.startAgentQuestion({
           projectId, agent: agentId, conversationId, message: trimmed,
+          idempotencyKey: typeof crypto !== "undefined" && "randomUUID" in crypto
+            ? crypto.randomUUID()
+            : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
         });
       } catch (e) {
         if (!alive()) return;
@@ -189,17 +215,23 @@ export function useAskAgent({ projectId, agentId, conversations: _conversations,
       let finished = false;
       const expand = (messageId: number) => {
         setExpanding(true);
+        setExpandNote("");
         void (async () => {
+          let note = "";
           for (let i = 0; i < 2; i++) {
             try {
-              await api.expandAgentAnswer({ conversationId: started.conversationId, messageId });
+              const r = await api.expandAgentAnswer({ conversationId: started.conversationId, messageId });
+              note = r.expanded ? "" : r.note;
               break;
             } catch {
+              note = "More detail couldn't be added just now — the answer above stands on its own. Ask a follow-up if you want that detail.";
               await new Promise((res) => window.setTimeout(res, 3000));
             }
           }
           if (!alive()) return;
           setExpanding(false);
+          // Expand failure is surfaced as a quiet note, never silence.
+          setExpandNote(note);
           refreshRef.current();
         })();
       };
@@ -225,7 +257,12 @@ export function useAskAgent({ projectId, agentId, conversations: _conversations,
         }).then((data) => {
           const conv = data.conversations.find((c) => c.id === started.conversationId);
           const landed = conv?.messages.find((m) => m.role === "assistant" && m.id > started.questionId);
-          if (landed) { window.clearInterval(poller); finish(landed.id, true); }
+          if (landed) {
+            window.clearInterval(poller);
+            let failed = false;
+            try { failed = (JSON.parse(landed.structured || "{}") as { failed?: boolean }).failed === true; } catch { failed = false; }
+            finish(landed.id, !failed);
+          }
         }).catch(() => { /* a failed poll is not a failed answer */ });
       }, 4000);
 
@@ -273,7 +310,7 @@ export function useAskAgent({ projectId, agentId, conversations: _conversations,
 
   // Shape kept for existing callers: ask.isPending drives buttons/chips.
   const ask = { isPending: pending };
-  return { ask, submit, recovering, expanding, firstTake };
+  return { ask, submit, recovering, expanding, expandNote, firstTake };
 }
 
 export function AgentDirectory({ data, invalidate, goTab }: {
@@ -301,7 +338,7 @@ export function AgentDirectory({ data, invalidate, goTab }: {
     onSuccess: () => setConversationId(null),
     onSettled: refresh,
   });
-  const { ask, submit: submitAsk, recovering, expanding, firstTake } = useAskAgent({
+  const { ask, submit: submitAsk, recovering, expanding, expandNote, firstTake } = useAskAgent({
     projectId: p.id, agentId, conversations, queryKey: ["intelligence", p.id], refresh,
     onOpen: setConversationId, onClearMessage: () => setMessage(""), setError,
   });
@@ -310,7 +347,7 @@ export function AgentDirectory({ data, invalidate, goTab }: {
   return (
     <div className="space-y-6">
       <Panel id="intelligence-agents" title="Agent directory"
-        sub="Specialised agents, not one generic chatbot. Each one reads the same project record — site, model, checks, BOQ, programme, procurement, revisions, approvals, documents and team — and answers inside its own remit.">
+        sub="Eleven specialist workflows over one shared record. Each agent has its own method and reads its own slice first — Cost reads BOQ, procurement and recorded market prices; Regulations reads standards and jurisdiction; Engineering reads checks and calculation sheets; Site reads site, weather and constraints. The Coordinator classifies your question by discipline and routes it to the right specialist.">
         <ul className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
           {AGENT_LIST.map((a) => {
             const count = conversations.filter((c) => c.agent === a.id).length;
@@ -355,7 +392,7 @@ export function AgentDirectory({ data, invalidate, goTab }: {
                 <button type="button" onClick={() => setConversationId(c.id)} className="min-w-0 flex-1 text-left">
                   <span className="block truncate text-sm font-semibold">{c.title}</span>
                   <span className="font-mono text-[10px] text-[var(--dim)]">
-                    {c.messages.length} MESSAGES · {c.createdAt.slice(0, 10)}
+                    {c.messageTotal} MESSAGES · {c.createdAt.slice(0, 10)}
                     {c.messages.some((m) => m.reviewStatus === "needs_professional") ? " · REVIEW FLAGGED" : ""}
                   </span>
                 </button>
@@ -417,6 +454,9 @@ export function AgentDirectory({ data, invalidate, goTab }: {
             )}
             {expanding && !ask.isPending && (
               <p className="text-xs text-[var(--dim)]" role="status">Adding more detail to that answer…</p>
+            )}
+            {expandNote && !expanding && (
+              <p className="text-xs text-[var(--dim)]" role="status">{expandNote}</p>
             )}
           </div>
 
@@ -505,13 +545,31 @@ export function AgentAnswer({ message, agentName, projectId, refresh, onDesignSt
         </p>
       )}
 
+      {(s.disciplineLabel || s.contextUsed?.length) && (
+        <p className="mt-3 font-mono text-[10px] leading-relaxed tracking-wide text-[var(--dim)]">
+          {s.disciplineLabel ? `DISCIPLINE: ${s.disciplineLabel.toUpperCase()}` : ""}
+          {s.routedAgent && s.requestedAgent && s.routedAgent !== s.requestedAgent
+            ? ` · ROUTED TO ${(AGENT_LIST.find((a) => a.id === s.routedAgent)?.name ?? s.routedAgent).toUpperCase()}`
+            : ""}
+          {s.contextUsed?.length ? ` · READ FIRST: ${s.contextUsed.join(", ").toUpperCase()}` : ""}
+        </p>
+      )}
+
       <div className="mt-4 grid gap-x-6 gap-y-4 sm:grid-cols-2">
-        <FindingList title="Facts from your records" items={s.facts} tone="text-emerald-700 dark:text-emerald-300" />
+        <FindingList title="Verified information" items={s.verified} tone="text-emerald-700 dark:text-emerald-300" />
+        <FindingList title="From your project records" items={s.facts} tone="text-emerald-700 dark:text-emerald-300" />
         <FindingList title="Assumptions" items={s.assumptions} tone="text-[#8a5a06] dark:text-[#e8a13a]" />
         <FindingList title="Estimates, with the working" items={s.estimates} tone="text-[var(--accent)]" />
         <FindingList title="Recommendations" items={s.recommendations} tone="text-[var(--accent)]" />
+        <FindingList title="Missing — named exactly" items={s.missing} tone="text-red-700 dark:text-red-300" />
       </div>
 
+      {s.limitations && (
+        <p className="mt-4 text-sm leading-relaxed text-[var(--dim)]">
+          <span className="font-mono text-[10px] font-bold tracking-[0.14em]">LIMITATIONS · </span>
+          {s.limitations}
+        </p>
+      )}
       {s.uncertainty && (
         <p className="mt-4 text-sm leading-relaxed text-[var(--dim)]">
           <span className="font-mono text-[10px] font-bold tracking-[0.14em]">UNCERTAINTY · </span>

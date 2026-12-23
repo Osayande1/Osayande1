@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { fmtDate, money } from "./data";
 import { Empty, ErrorLine, FIELDS, Field, Panel, Stats, errMsg, ghostBtn, inputCls, primaryBtn } from "./ui";
+import { SupplierWorkflow } from "./Production";
 
 type Market = ApiResponse<typeof api, "getMarketIntelligence">;
 type Price = Market["prices"][number];
@@ -28,6 +29,8 @@ export function MarketPage({ onOpenProjectTab }: { onOpenProjectTab: (id: number
   const market = useQuery({ queryKey: ["market"], queryFn: () => api.getMarketIntelligence({}) });
   const [materialFilter, setMaterialFilter] = useState("All materials");
   const [countryFilter, setCountryFilter] = useState("All countries");
+  const [regionFilter, setRegionFilter] = useState("All states / regions");
+  const [cityFilter, setCityFilter] = useState("All cities / markets");
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["market"] });
@@ -36,9 +39,14 @@ export function MarketPage({ onOpenProjectTab }: { onOpenProjectTab: (id: number
   const prices = useMemo(() => (data?.prices ?? []).filter((p) =>
     (materialFilter === "All materials" || p.material === materialFilter) &&
     (countryFilter === "All countries" || p.country === countryFilter) &&
+    (regionFilter === "All states / regions" || p.region === regionFilter) &&
+    (cityFilter === "All cities / markets" || p.city === cityFilter) &&
     `${p.material} ${p.productName} ${p.brand} ${p.supplier} ${p.city} ${p.region} ${p.country}`
-      .toLowerCase().includes(query.toLowerCase())), [data, materialFilter, countryFilter, query]);
+      .toLowerCase().includes(query.toLowerCase())),
+    [data, materialFilter, countryFilter, regionFilter, cityFilter, query]);
   const countries = [...new Set((data?.prices ?? []).map((p) => p.country).filter(Boolean))];
+  const regions = [...new Set((data?.prices ?? []).map((p) => p.region).filter(Boolean))];
+  const cities = [...new Set((data?.prices ?? []).map((p) => p.city).filter(Boolean))];
   const selectedMaterial = materialFilter !== "All materials" ? materialFilter : prices[0]?.material;
   const history = (data?.prices ?? [])
     .filter((p) => p.material === selectedMaterial)
@@ -46,7 +54,18 @@ export function MarketPage({ onOpenProjectTab }: { onOpenProjectTab: (id: number
 
   if (market.isPending) return <p className="mx-auto max-w-6xl px-4 py-10 text-[var(--dim)]" role="status">Reading material & economic intelligence…</p>;
   if (market.isError || !data)
-    return <p role="alert" className="mx-auto max-w-6xl px-4 py-10 text-red-300">Market intelligence couldn't be loaded. Reload to try again.</p>;
+    return (
+      <div className="mx-auto max-w-6xl px-3 py-10 sm:px-4">
+        <div className="app-panel px-5 py-8" role="alert">
+          <p className="font-bold">Couldn't load market intelligence.</p>
+          <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">The connection or server didn't answer. Recorded prices are unchanged.</p>
+          <button type="button" disabled={market.isFetching} onClick={() => void market.refetch()}
+            className="mt-4 min-h-11 rounded-md bg-[#c19a5b] px-5 text-sm font-bold text-[#221806] disabled:opacity-60">
+            {market.isFetching ? "Retrying…" : "Retry"}
+          </button>
+        </div>
+      </div>
+    );
 
   const verified = data.prices.filter((p) => p.verificationStatus === "verified").length;
   const stale = data.prices.filter((p) => p.stale).length;
@@ -64,6 +83,12 @@ export function MarketPage({ onOpenProjectTab }: { onOpenProjectTab: (id: number
           approved market-data providers, verified local surveys and permitted public information.
         </p>
       </div>
+      <div className="rounded-md border border-[#c19a5b]/45 bg-[#c19a5b]/[0.07] px-4 py-3" role="status">
+        <p className="font-mono text-[9px] font-bold tracking-[0.2em] text-[#dcb87a]">
+          LIVE FEED: {data.feed.connected ? "CONNECTED" : "NOT CONNECTED"}
+        </p>
+        <p className="mt-1 text-sm leading-relaxed text-slate-300">{data.feed.note}</p>
+      </div>
       <ErrorLine error={error} />
 
       <Stats items={[
@@ -73,8 +98,10 @@ export function MarketPage({ onOpenProjectTab }: { onOpenProjectTab: (id: number
         ["Economic indicators", String(data.indicators.length), data.indicators.length ? [...new Set(data.indicators.map((i) => i.country))].join(" · ") : "Record inflation, FX, labour…"],
       ]} />
 
+      <SupplierWorkflow />
+
       <Panel title="Material prices" sub="Latest first. Verified quotations, supplier-submitted prices, estimated regional prices, historical prices and unverified information are always distinguished — an estimate is never presented as a confirmed live quotation.">
-        <div className="mt-3 grid gap-2 sm:grid-cols-3">
+        <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
           <Field label="Material">
             <select aria-label="Material" value={materialFilter} onChange={(e) => setMaterialFilter(e.target.value)} className={selectCls}>
               <option>All materials</option>
@@ -85,6 +112,18 @@ export function MarketPage({ onOpenProjectTab }: { onOpenProjectTab: (id: number
             <select aria-label="Country" value={countryFilter} onChange={(e) => setCountryFilter(e.target.value)} className={selectCls}>
               <option>All countries</option>
               {countries.map((c) => <option key={c}>{c}</option>)}
+            </select>
+          </Field>
+          <Field label="State / region">
+            <select aria-label="State or region" value={regionFilter} onChange={(e) => setRegionFilter(e.target.value)} className={selectCls}>
+              <option>All states / regions</option>
+              {regions.map((r) => <option key={r}>{r}</option>)}
+            </select>
+          </Field>
+          <Field label="City / local market">
+            <select aria-label="City or local market" value={cityFilter} onChange={(e) => setCityFilter(e.target.value)} className={selectCls}>
+              <option>All cities / markets</option>
+              {cities.map((c) => <option key={c}>{c}</option>)}
             </select>
           </Field>
           <Field label="Search brand, supplier, city…">
@@ -146,19 +185,34 @@ export function MarketPage({ onOpenProjectTab }: { onOpenProjectTab: (id: number
                   <p className="font-bold">{e.material} — {e.projectName}</p>
                   <p className="text-xs leading-relaxed text-slate-400">
                     {e.boqLines} BOQ line{e.boqLines === 1 ? "" : "s"} worth {money(e.currency, e.boqValue)} ·
-                    latest recorded {money(e.currency, e.latestPrice)}/{e.latestUnit} on {fmtDate(e.priceDate)} ({SOURCE_LABEL[e.sourceType] ?? e.sourceType}).
+                    latest recorded {money(e.currency, e.latestPrice)}/{e.latestUnit} on {fmtDate(e.priceDate)} ({SOURCE_LABEL[e.sourceType] ?? e.sourceType}
+                    {e.supplier ? `, ${e.supplier}` : ""}, verification {e.verificationStatus}).
+                    {e.estimatedExpenditure != null
+                      ? <> Estimated expenditure for the {e.unitMatchedLines} unit-matched line{e.unitMatchedLines === 1 ? "" : "s"}:{" "}
+                          <span className="font-bold text-slate-200">{money(e.currency, e.estimatedExpenditure)}</span>
+                          {e.deliveryCharge != null ? ` including recorded delivery ${money(e.currency, e.deliveryCharge)}` : " (no delivery charge recorded)"}
+                          {e.costDelta != null ? ` — ${e.costDelta >= 0 ? "+" : ""}${money(e.currency, e.costDelta)} against the current BOQ rates for those lines.` : "."}</>
+                      : <> No BOQ line shares the recorded unit ({e.latestUnit}), so no expenditure estimate is made rather than guessing a conversion.</>}
                     {" "}{e.note}
                   </p>
                 </div>
-                <button type="button" className={ghostBtn} onClick={() => onOpenProjectTab(e.projectId, "build")}>
-                  Review in Build
-                </button>
+                <span className="flex flex-wrap gap-2">
+                  <ProposeRepricing projectId={e.projectId} material={e.material} />
+                  <button type="button" className={ghostBtn} onClick={() => onOpenProjectTab(e.projectId, "build")}>
+                    Review in Build
+                  </button>
+                </span>
               </li>
             ))}
           </ul>
         )}
       </Panel>
 
+      <div className="grid gap-3 xl:grid-cols-2">
+        <PriceAlerts data={data} refresh={refresh} />
+        <RegionalComparison data={data} />
+      </div>
+      <LocalCategories data={data} refresh={refresh} />
       <EconomicDashboard data={data} refresh={refresh} />
       <PriceRequests data={data} refresh={refresh} />
     </main>
@@ -374,13 +428,14 @@ function RecordPrice({ materials, refresh }: { materials: string[]; refresh: () 
 
 function EconomicDashboard({ data, refresh }: { data: Market; refresh: () => void }) {
   const [f, setF] = useState({
-    country: "", indicator: "Inflation rate", value: "", unit: "%", period: "",
+    country: "", region: "", city: "", indicator: "Inflation rate", value: "", unit: "%", period: "",
     source: "", sourceDate: new Date().toISOString().slice(0, 10), status: "confirmed", notes: "",
   });
   const [error, setError] = useState("");
   const save = useMutation({
     mutationFn: () => api.saveEconomicIndicator({
-      country: f.country, countryCode: "", indicator: f.indicator, value: Number(f.value),
+      country: f.country, countryCode: "", region: f.region, city: f.city,
+      indicator: f.indicator, value: Number(f.value),
       unit: f.unit, period: f.period, source: f.source, sourceDate: f.sourceDate,
       status: f.status as "confirmed", notes: f.notes,
     }),
@@ -405,7 +460,7 @@ function EconomicDashboard({ data, refresh }: { data: Market; refresh: () => voi
           {data.indicators.map((i) => (
             <article key={i.id} className="rounded-md border border-white/10 bg-white/[0.025] px-3.5 py-3">
               <p className="font-mono text-[9px] font-bold tracking-[0.16em] text-[#7fd4ec]">
-                {i.country.toUpperCase()} · {i.status.toUpperCase()}{i.period ? ` · ${i.period.toUpperCase()}` : ""}
+                {[i.city, i.region, i.country].filter(Boolean).join(", ").toUpperCase()} · {i.status.toUpperCase()}{i.period ? ` · ${i.period.toUpperCase()}` : ""}
               </p>
               <p className="mt-1 font-bold">{i.indicator}</p>
               <p className="text-2xl font-extrabold tracking-tight">{i.value.toLocaleString()}<span className="text-sm font-semibold text-slate-400"> {i.unit}</span></p>
@@ -426,6 +481,8 @@ function EconomicDashboard({ data, refresh }: { data: Market; refresh: () => voi
         save.mutate();
       }}>
         <Field label="Country"><input value={f.country} onChange={(e) => set("country", e.target.value)} className={inputCls} {...FIELDS.saveEconomicIndicator.country} {...FIELDS.saveEconomicIndicator.country} /></Field>
+        <Field label="State / region (optional)"><input value={f.region} onChange={(e) => set("region", e.target.value)} className={inputCls} {...FIELDS.saveEconomicIndicator.region} /></Field>
+        <Field label="City / local market (optional)"><input value={f.city} onChange={(e) => set("city", e.target.value)} className={inputCls} {...FIELDS.saveEconomicIndicator.city} /></Field>
         <Field label="Indicator">
           <select aria-label="Indicator" value={f.indicator} onChange={(e) => set("indicator", e.target.value)} className={selectCls}>
             {data.indicatorNames.map((n) => <option key={n}>{n}</option>)}
@@ -480,6 +537,186 @@ function PriceRequests({ data, refresh }: { data: Market; refresh: () => void })
           </li>
         ))}
       </ul>
+      <ErrorLine error={error} />
+    </Panel>
+  );
+}
+
+function ProposeRepricing({ projectId, material }: { projectId: number; material: string }) {
+  const queryClient = useQueryClient();
+  const [msg, setMsg] = useState("");
+  const propose = useMutation({
+    mutationFn: () => api.proposeMarketRepricing({ projectId, material }),
+    onSuccess: (r) => {
+      setMsg(r.note);
+      queryClient.invalidateQueries({ queryKey: ["project", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["market"] });
+    },
+    onError: (e) => setMsg(errMsg(e, "Couldn't raise the proposal.")),
+  });
+  return (
+    <span className="flex flex-col items-start gap-1">
+      <button type="button" disabled={propose.isPending} onClick={() => propose.mutate()} className={ghostBtn}>
+        {propose.isPending ? "Raising…" : "Propose re-pricing for approval"}
+      </button>
+      {msg && <span role="status" className="max-w-xs text-xs leading-relaxed text-slate-400">{msg}</span>}
+    </span>
+  );
+}
+
+function PriceAlerts({ data, refresh }: { data: Market; refresh: () => void }) {
+  const [f, setF] = useState({ material: "Cement", country: "", region: "", direction: "any", thresholdPct: "5" });
+  const [error, setError] = useState("");
+  const save = useMutation({
+    mutationFn: () => api.savePriceAlert({
+      material: f.material, country: f.country, region: f.region,
+      direction: f.direction as "any", thresholdPct: Number(f.thresholdPct),
+    }),
+    onSuccess: () => { setError(""); refresh(); },
+    onError: (e) => setError(errMsg(e, "Couldn't create that alert.")),
+  });
+  const remove = useMutation({
+    mutationFn: (id: number) => api.deletePriceAlert({ id }),
+    onSuccess: refresh,
+    onError: (e) => setError(errMsg(e, "Couldn't delete that alert.")),
+  });
+  const set = (k: string, v: string) => setF({ ...f, [k]: v });
+  return (
+    <Panel title="Price movement alerts"
+      sub="Watch a material in a place. An alert fires only on recorded, sourced observations — first to latest in its scope — never on a guessed price.">
+      {data.alerts.length === 0 ? (
+        <Empty title="No alerts yet">Set a threshold below, for example cement in your state moving 5% either way, and ARCHSPHERE flags it here as soon as recorded prices cross it.</Empty>
+      ) : (
+        <ul className="mt-3 space-y-2">
+          {data.alerts.map((a) => (
+            <li key={a.id} className={`rounded-md border px-3.5 py-3 ${a.triggered ? "border-red-400/50 bg-red-500/[0.06]" : "border-white/10 bg-white/[0.025]"}`}>
+              <p className="text-sm">
+                <span className="font-bold">{a.material}</span>
+                <span className="text-slate-400"> · {[a.region, a.country].filter(Boolean).join(", ") || "anywhere recorded"} · {a.direction === "any" ? "moves" : a.direction === "rise" ? "rises" : "falls"} ≥ {a.thresholdPct}%</span>
+                {a.triggered && <span className="ml-2 font-mono text-[10px] font-bold tracking-wide text-red-300">TRIGGERED</span>}
+              </p>
+              <p className="mt-0.5 text-xs leading-relaxed text-slate-400">
+                {a.movementPct == null
+                  ? `${a.observations} recorded observation${a.observations === 1 ? "" : "s"} in scope — two dated prices in the same unit and currency are needed before movement can be measured.`
+                  : `${money(a.currency, a.fromPrice ?? 0)}/${a.unit} on ${fmtDate(a.fromDate)} → ${money(a.currency, a.toPrice ?? 0)}/${a.unit} on ${fmtDate(a.toDate)} (${a.movementPct >= 0 ? "+" : ""}${a.movementPct.toFixed(1)}% across ${a.observations} observations).`}
+              </p>
+              <button type="button" aria-label={`Delete ${a.material} alert`} onClick={() => remove.mutate(a.id)}
+                className="mt-1.5 min-h-8 rounded border border-white/15 px-2 text-[11px] font-bold text-slate-400">Delete alert</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form className="mt-4 grid gap-2 sm:grid-cols-2" onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        if (!(Number(f.thresholdPct) > 0)) { setError("Enter a threshold above zero."); return; }
+        save.mutate();
+      }}>
+        <Field label="Material">
+          <select aria-label="Alert material" value={f.material} onChange={(e) => set("material", e.target.value)} className={selectCls}>
+            {data.materials.map((m) => <option key={m}>{m}</option>)}
+          </select>
+        </Field>
+        <Field label="Direction">
+          <select aria-label="Alert direction" value={f.direction} onChange={(e) => set("direction", e.target.value)} className={selectCls}>
+            <option value="any">Any movement</option>
+            <option value="rise">Rise only</option>
+            <option value="fall">Fall only</option>
+          </select>
+        </Field>
+        <Field label="Country (optional)"><input value={f.country} onChange={(e) => set("country", e.target.value)} className={inputCls} {...FIELDS.savePriceAlert.country} /></Field>
+        <Field label="State / region (optional)"><input value={f.region} onChange={(e) => set("region", e.target.value)} className={inputCls} {...FIELDS.savePriceAlert.region} /></Field>
+        <Field label="Threshold %"><input type="number" step="any" value={f.thresholdPct} onChange={(e) => set("thresholdPct", e.target.value)} className={inputCls} {...FIELDS.savePriceAlert.thresholdPct} /></Field>
+        <div className="flex items-end">
+          <button type="submit" disabled={save.isPending} className={primaryBtn}>Watch this material</button>
+        </div>
+      </form>
+      <ErrorLine error={error} />
+    </Panel>
+  );
+}
+
+function RegionalComparison({ data }: { data: Market }) {
+  const byMaterial = new Map<string, typeof data.regional>();
+  for (const row of data.regional) {
+    const list = byMaterial.get(row.material) ?? [];
+    list.push(row);
+    byMaterial.set(row.material, list);
+  }
+  const comparable = [...byMaterial.entries()].filter(([, rows]) => rows.length > 1);
+  return (
+    <Panel title="Regional comparison & availability"
+      sub="Latest recorded price for the same material in each place, cheapest first, with the availability last reported there. Places with no recorded price are absent — not estimated.">
+      {comparable.length === 0 ? (
+        <Empty title="Nothing to compare yet">
+          Record the same material in two places — two cities, states or countries — and the comparison,
+          with availability, appears here.
+        </Empty>
+      ) : (
+        <div className="mt-3 space-y-4">
+          {comparable.map(([material, rows]) => (
+            <div key={material}>
+              <p className="font-bold">{material}</p>
+              <ul className="mt-1.5 divide-y divide-white/8">
+                {rows.map((r, i) => (
+                  <li key={`${r.place}-${r.unit}-${i}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2 text-sm">
+                    <span className="min-w-[150px] flex-1">{r.place}</span>
+                    <span className="font-mono font-bold">{money(r.currency, r.latestPrice)}<span className="text-slate-400">/{r.unit}</span></span>
+                    <span className="text-xs text-slate-400">
+                      {fmtDate(r.priceDate)} · {r.observations} obs · {r.verificationStatus}
+                      {r.availability ? ` · ${r.availability}` : " · availability not recorded"}
+                      {r.supplier ? ` · ${r.supplier}` : ""}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+function LocalCategories({ data, refresh }: { data: Market; refresh: () => void }) {
+  const [name, setName] = useState("");
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const save = useMutation({
+    mutationFn: () => api.saveMaterialCategory({ name: name.trim(), note }),
+    onSuccess: () => { setName(""); setNote(""); setError(""); refresh(); },
+    onError: (e) => setError(errMsg(e, "Couldn't add that category.")),
+  });
+  const remove = useMutation({
+    mutationFn: (id: number) => api.deleteMaterialCategory({ id }),
+    onSuccess: refresh,
+    onError: (e) => setError(errMsg(e, "Couldn't remove that category.")),
+  });
+  return (
+    <Panel title="Material categories"
+      sub="The built-in catalogue covers cement to finishing materials. Add the local product types your market actually trades — they join the price ledger, alerts and search immediately.">
+      <p className="mt-3 text-sm leading-relaxed text-slate-400">{data.materials.join(" · ")}</p>
+      {data.categories.length > 0 && (
+        <ul className="mt-3 flex flex-wrap gap-2">
+          {data.categories.map((c) => (
+            <li key={c.id} className="inline-flex items-center gap-2 rounded-full border border-[#c19a5b]/50 py-1 pl-3 pr-1 text-xs font-bold text-[#dcb87a]">
+              {c.name}{c.note ? <span className="font-normal text-slate-400">{c.note}</span> : null}
+              <button type="button" aria-label={`Remove category ${c.name}`} onClick={() => remove.mutate(c.id)}
+                className="min-h-7 rounded-full px-2 text-slate-400 hover:text-red-300">✕</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form className="mt-4 grid gap-2 sm:grid-cols-[1fr_1fr_auto]" onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        if (!name.trim()) { setError("Name the local category."); return; }
+        save.mutate();
+      }}>
+        <Field label="New local category"><input value={name} onChange={(e) => setName(e.target.value)} className={inputCls} {...FIELDS.saveMaterialCategory.name} placeholder="e.g. Laterite, Sharp sand (local)" /></Field>
+        <Field label="Note (optional)"><input value={note} onChange={(e) => setNote(e.target.value)} className={inputCls} {...FIELDS.saveMaterialCategory.note} /></Field>
+        <div className="flex items-end">
+          <button type="submit" disabled={save.isPending} className={primaryBtn}>Add category</button>
+        </div>
+      </form>
       <ErrorLine error={error} />
     </Panel>
   );

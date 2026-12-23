@@ -5,7 +5,7 @@
 // `{ data }` on success or `{ error }` on failure — the same shape the
 // Hatch daemon returns, so the bundled client works unchanged.
 //
-// One function handles all 167 actions: it validates the request against
+// One function handles all 211 actions: it validates the request against
 // the action's zod schema, runs the handler with a Vercel-backed context
 // (see server/src/vercel-shim.ts), validates the response, syncs the
 // SQLite file back to the Blob store, and returns.

@@ -185,6 +185,48 @@ export const MATERIALS = [
   "Doors and windows", "Concrete products", "Insulation", "Finishing materials",
 ];
 
+/**
+ * How a BOQ line is recognised as belonging to a material category for
+ * market-exposure matching: whole-word/phrase terms for that category,
+ * never just the first word of the material name (which matched e.g.
+ * "structural" anything, or "doors" lines against "Doors and windows"
+ * prices by accident of wording). Order matters: reinforcement is
+ * checked before structural steel so "steel reinforcement" lands right.
+ */
+export const MATERIAL_MATCHERS: { material: string; terms: string[] }[] = [
+  { material: "Cement", terms: ["cement", "opc", "portland cement"] },
+  { material: "Reinforcement steel", terms: ["reinforcement", "rebar", "reinforcing steel", "reinforcing bar", "reinforcing bars", "steel reinforcement", "high yield steel", "mild steel bar"] },
+  { material: "Structural steel", terms: ["structural steel", "steel section", "steel beam", "steel column", "steel frame", "steel truss", "universal beam", "universal column", "i-beam", "h-beam"] },
+  { material: "Sand", terms: ["sand", "sharp sand", "plaster sand", "filling sand"] },
+  { material: "Granite", terms: ["granite", "crushed stone", "aggregates", "aggregate"] },
+  { material: "Blocks", terms: ["block", "blocks", "blockwork", "sandcrete", "hollow block", "solid block"] },
+  { material: "Bricks", terms: ["brick", "bricks", "brickwork", "clay brick"] },
+  { material: "Roofing sheets", terms: ["roofing sheet", "roofing sheets", "roof sheet", "corrugated sheet", "aluminium roofing", "aluminum roofing", "stone-coated", "roof tiles", "roofing tiles"] },
+  { material: "Timber", terms: ["timber", "lumber", "hardwood", "softwood", "plywood", "wooden", "wood"] },
+  { material: "Tiles", terms: ["tile", "tiles", "tiling", "ceramic tile", "porcelain tile", "floor tile", "wall tile"] },
+  { material: "Paint", terms: ["paint", "painting", "emulsion", "gloss paint", "primer"] },
+  { material: "Glass", terms: ["glass", "glazing", "glazed"] },
+  { material: "Aluminium", terms: ["aluminium", "aluminum", "aluminium profile", "aluminum profile"] },
+  { material: "Electrical cables", terms: ["cable", "cables", "electrical cable", "wiring", "armoured cable", "armored cable", "conduit"] },
+  { material: "Plumbing materials", terms: ["plumbing", "sanitary ware", "sanitaryware", "water closet", "wash hand basin", "shower tray", "bath tub", "bathtub"] },
+  { material: "Pipes and fittings", terms: ["pipe", "pipes", "pvc pipe", "upvc", "pipe fitting", "pipe fittings", "drainage pipe", "soil pipe", "waste pipe"] },
+  { material: "Doors and windows", terms: ["door", "doors", "window", "windows", "door frame", "window frame", "casement"] },
+  { material: "Concrete products", terms: ["concrete", "precast", "ready-mix", "ready mix", "mass concrete", "reinforced concrete"] },
+  { material: "Insulation", terms: ["insulation", "insulant", "thermal insulation", "acoustic insulation", "rockwool", "glasswool", "polystyrene"] },
+  { material: "Finishing materials", terms: ["finishing", "finishes", "plaster", "plastering", "screed", "render", "rendering", "skirting", "ceiling board", "pop ceiling", "gypsum"] },
+];
+
+/** The material category a BOQ line belongs to, or null. Whole-word only. */
+export function materialCategoryFor(text: string): string | null {
+  const hay = ` ${text.toLowerCase().replace(/[^a-z0-9-]+/g, " ")} `;
+  for (const { material, terms } of MATERIAL_MATCHERS) {
+    for (const term of terms) {
+      if (hay.includes(` ${term} `) || hay.includes(` ${term}s `)) return material;
+    }
+  }
+  return null;
+}
+
 export const ECONOMIC_INDICATORS = [
   "Inflation rate", "Exchange rate", "Construction material price index",
   "Labour cost", "Fuel price", "Transportation cost", "Import duty / tariff",

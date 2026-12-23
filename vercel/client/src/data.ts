@@ -303,8 +303,11 @@ export const PROC_STATUSES = [
 ] as const;
 
 export const DOC_CATEGORIES = [
-  "Survey & title", "Drawings", "Approvals & permits", "Structural / MEP",
-  "Quotations & contracts", "Site photos", "Reports", "Other",
+  "Architectural drawings", "Structural drawings", "MEP drawings",
+  "Site documents", "Survey & title", "Specifications", "Reports",
+  "BOQs", "Contracts", "Quotations", "Invoices", "Inspection records",
+  "Correspondence", "Approvals & permits", "Handover documents",
+  "Site photos", "Drawings", "Structural / MEP", "Quotations & contracts", "Other",
 ];
 
 export const TEAM_ROLES = [

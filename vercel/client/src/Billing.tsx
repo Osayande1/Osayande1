@@ -6,6 +6,7 @@ import { PLANS, planAmount, planByKey, ngn, type PlanInfo } from "./plans";
 import { PdfBuilder } from "./pdf";
 import { Empty, ErrorLine, FIELDS, Field, Panel, Stats, errMsg, ghostBtn, inputCls, primaryBtn } from "./ui";
 import { ConnectProviderPanel, PayInvoiceButtons, PaymentAttemptsPanel, ProviderStatusBanner } from "./Payments";
+import { PaymentStatusPanel } from "./Production";
 
 type Billing = ApiResponse<typeof api, "getBilling">;
 type Invoice = Billing["invoices"][number];
@@ -85,6 +86,7 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
       )}
 
       <ProviderStatusBanner providers={b.paymentProviders} isOwner={isOwner} />
+      <PaymentStatusPanel />
       {isOwner && <ConnectProviderPanel />}
 
       <Stats items={[
@@ -439,7 +441,7 @@ function Credits({ b, refresh }: { b: Billing; refresh: () => void }) {
 function Organisation({ b, refresh }: { b: Billing; refresh: () => void }) {
   const [name, setName] = useState(b.organisation?.name ?? "");
   const [country, setCountry] = useState(b.organisation?.country ?? "");
-  const [member, setMember] = useState({ name: "", email: "", role: "", memberType: "internal" as "internal" | "external", permissions: "" });
+  const [member, setMember] = useState({ name: "", email: "", role: "Project lead", memberType: "internal" as "internal" | "external", permissions: "", status: "invited" as "invited" | "active" });
   const [error, setError] = useState("");
   const [warning, setWarning] = useState("");
   const saveOrg = useMutation({
@@ -450,14 +452,24 @@ function Organisation({ b, refresh }: { b: Billing; refresh: () => void }) {
   const saveMember = useMutation({
     mutationFn: () => api.saveOrgMember({
       id: null, name: member.name.trim(), email: member.email, role: member.role,
-      memberType: member.memberType, projectId: null, permissions: member.permissions, status: "invited",
+      memberType: member.memberType, projectId: null, permissions: member.permissions, status: member.status,
     }),
     onSuccess: (r) => {
       setWarning(r.seatWarning); setError("");
-      setMember({ name: "", email: "", role: "", memberType: "internal", permissions: "" });
+      setMember({ name: "", email: "", role: "Project lead", memberType: "internal", permissions: "", status: "invited" });
       refresh();
     },
     onError: (e) => setError(errMsg(e, "Couldn't add that member.")),
+  });
+  const toggleMember = useMutation({
+    mutationFn: (m: NonNullable<typeof org>["members"][number]) => api.saveOrgMember({
+      id: m.id, name: m.name, email: m.email, role: m.role,
+      memberType: m.memberType as "internal" | "external",
+      projectId: m.projectId, permissions: m.permissions,
+      status: m.status === "active" ? "invited" : "active",
+    }),
+    onSuccess: refresh,
+    onError: (e) => setError(errMsg(e, "Couldn't change that member's status.")),
   });
   const remove = useMutation({
     mutationFn: (id: number) => api.deleteOrgMember({ id }),
@@ -494,7 +506,14 @@ function Organisation({ b, refresh }: { b: Billing; refresh: () => void }) {
           }}>
             <Field label="Member name"><input value={member.name} onChange={(e) => setMember({ ...member, name: e.target.value })} className={inputCls} {...FIELDS.saveOrgMember.name} /></Field>
             <Field label="Email"><input type="email" value={member.email} onChange={(e) => setMember({ ...member, email: e.target.value })} className={inputCls} {...FIELDS.saveOrgMember.email} /></Field>
-            <Field label="Role"><input value={member.role} onChange={(e) => setMember({ ...member, role: e.target.value })} className={inputCls} placeholder="Architect, QS, client…" {...FIELDS.saveOrgMember.role} /></Field>
+            <Field label="Permission role">
+              <select aria-label="Permission role" value={member.role}
+                onChange={(e) => setMember({ ...member, role: e.target.value })} className={selectCls}>
+                {["Organisation admin", "Project lead", "Architect / engineer", "Quantity surveyor / contractor", "Client / investor", "Supplier", "Viewer"].map((r) => (
+                  <option key={r}>{r}</option>
+                ))}
+              </select>
+            </Field>
             <Field label="Collaboration type">
               <select aria-label="Collaboration type" value={member.memberType}
                 onChange={(e) => setMember({ ...member, memberType: e.target.value as "internal" | "external" })} className={selectCls}>
@@ -506,9 +525,21 @@ function Organisation({ b, refresh }: { b: Billing; refresh: () => void }) {
               <input value={member.permissions} onChange={(e) => setMember({ ...member, permissions: e.target.value })} className={inputCls} {...FIELDS.saveOrgMember.permissions}
                 placeholder={member.memberType === "external" ? "e.g. view drawings, approve design" : "e.g. project lead"} />
             </Field>
+            <Field label="Status">
+              <select aria-label="Member status" value={member.status}
+                onChange={(e) => setMember({ ...member, status: e.target.value as "invited" | "active" })} className={selectCls}>
+                <option value="invited">Invited — no access yet</option>
+                <option value="active">Active — role enforced</option>
+              </select>
+            </Field>
             <div className="flex items-end">
               <button type="submit" disabled={saveMember.isPending} className={primaryBtn}>Add member</button>
             </div>
+            <p className="text-xs leading-relaxed text-slate-400 sm:col-span-2 lg:col-span-3">
+              When an active internal member signs up with this email, the permission matrix gates
+              their writes server-side — a Viewer can look, an Architect / engineer can author the
+              model, only approvers approve. Invited members hold no access until activated.
+            </p>
           </form>
           {warning && <p role="status" className="mt-2 rounded-md border border-[#c19a5b]/60 bg-[#c19a5b]/10 px-3 py-2 text-sm text-[#f7e3c0]">{warning}</p>}
           <div className="mt-4 grid gap-3 md:grid-cols-2">
@@ -527,6 +558,13 @@ function Organisation({ b, refresh }: { b: Billing; refresh: () => void }) {
                               {[m.role, m.email, m.permissions, m.status].filter(Boolean).join(" · ")}
                             </span>
                           </span>
+                          {m.memberType === "internal" && (
+                            <button type="button" aria-label={`${m.status === "active" ? "Deactivate" : "Activate"} ${m.name}`}
+                              onClick={() => toggleMember.mutate(m)}
+                              className="min-h-9 rounded-md border border-[#c19a5b]/50 px-2.5 text-xs font-bold text-[#dcb87a]">
+                              {m.status === "active" ? "Deactivate" : "Activate"}
+                            </button>
+                          )}
                           <button type="button" aria-label={`Remove ${m.name}`} onClick={() => remove.mutate(m.id)}
                             className="min-h-9 rounded-md border border-white/15 px-2.5 text-xs font-bold text-slate-300">Remove</button>
                         </li>

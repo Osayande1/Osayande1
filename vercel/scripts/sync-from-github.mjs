@@ -28,8 +28,8 @@ const COMMIT = process.env.ARCHSPHERE_GITHUB_COMMIT || "8407892235ae18898e65a001
 const FILES = [
   "server/src/actions.ts",
   "client/dist/index.html",
-  "client/dist/assets/index-qq2vgtkk.js",
-  "client/dist/assets/index-8q5c7vfe.css",
+  "client/dist/assets/index-nkbayvf8.js",
+  "client/dist/assets/index-7anwg5zk.css",
 ];
 
 async function fetchFile(rel) {

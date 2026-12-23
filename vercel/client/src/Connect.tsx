@@ -47,7 +47,16 @@ export function ConnectPage({ onOpenProject, onBilling }: { onOpenProject: (id: 
       </nav>
 
       {query.isPending && <p className="mt-10 text-[var(--dim)]">Loading Connect…</p>}
-      {query.isError && <p role="alert" className="mt-10 text-red-600 dark:text-red-400">Connect couldn't be loaded. Reload to try again.</p>}
+      {query.isError && (
+        <div className="app-panel mt-10 px-5 py-6" role="alert">
+          <p className="font-bold">Couldn't load Connect.</p>
+          <p className="mt-1 text-sm text-[var(--dim)]">The connection or server didn't answer. Nothing was changed.</p>
+          <button type="button" disabled={query.isFetching} onClick={() => void query.refetch()}
+            className="mt-4 min-h-11 rounded-md bg-[#c19a5b] px-5 text-sm font-bold text-[#221806] disabled:opacity-60">
+            {query.isFetching ? "Retrying…" : "Retry"}
+          </button>
+        </div>
+      )}
       {data && (tab === "directory"
         ? <Directory data={data} invalidate={invalidate} onBilling={onBilling} />
         : <Marketplace data={data} invalidate={invalidate} onOpenProject={onOpenProject} />)}
@@ -63,7 +72,7 @@ function Directory({ data, invalidate, onBilling }: { data: ConnectData; invalid
 
   const visible = data.directory.filter((d) =>
     (kind === "all" || d.kind === kind) &&
-    `${d.name} ${d.discipline} ${d.location} ${d.country} ${d.notes} ${d.categories} ${d.serviceArea} ${d.listingTier} ${d.verificationStatus}`.toLowerCase().includes(queryText.toLowerCase()));
+    `${d.name} ${d.discipline} ${d.location} ${d.country} ${d.notes} ${d.categories} ${d.serviceArea} ${d.services} ${d.qualifications} ${d.listingTier} ${d.verificationStatus}`.toLowerCase().includes(queryText.toLowerCase()));
 
   return (
     <div className="mt-7 space-y-6">
@@ -136,6 +145,24 @@ function Directory({ data, invalidate, onBilling }: { data: ConnectData; invalid
                       {[d.categories, d.serviceArea ? `Serves ${d.serviceArea}` : ""].filter(Boolean).join(" · ")}
                     </p>
                   )}
+                  {d.services && <p className="mt-1.5 text-sm"><span className="font-semibold">Services:</span> <span className="text-[var(--dim)]">{d.services}</span></p>}
+                  {d.qualifications && (
+                    <p className="mt-1 text-sm">
+                      <span className="font-semibold">Qualifications:</span>{" "}
+                      <span className="text-[var(--dim)]">{d.qualifications}</span>{" "}
+                      <span className="font-mono text-[10px] font-bold text-[#8a5a06] dark:text-[#f2c14e]">
+                        {d.verificationStatus === "verified" ? "VERIFIED" : "SELF-DECLARED — NOT VERIFIED"}
+                      </span>
+                    </p>
+                  )}
+                  {d.portfolioUrl && (
+                    <p className="mt-1 text-sm">
+                      <a href={d.portfolioUrl.startsWith("http") ? d.portfolioUrl : `https://${d.portfolioUrl}`}
+                        target="_blank" rel="noreferrer" className="font-semibold text-[var(--accent)] underline">
+                        Portfolio / past work ↗
+                      </a>
+                    </p>
+                  )}
                 </div>
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--ink)] font-mono text-sm font-bold text-[#2fb6d9]" aria-hidden>
                   {d.name.trim().slice(0, 1).toUpperCase()}
@@ -172,6 +199,8 @@ function EntryForm({ entry, invalidate, onDone }: { entry: Entry | null; invalid
     country: entry?.country ?? "", contact: entry?.contact ?? "",
     email: entry?.email ?? "", notes: entry?.notes ?? "",
     categories: entry?.categories ?? "", serviceArea: entry?.serviceArea ?? "",
+    services: entry?.services ?? "", qualifications: entry?.qualifications ?? "",
+    portfolioUrl: entry?.portfolioUrl ?? "",
     verificationStatus: entry?.verificationStatus ?? "unverified",
     featured: entry?.featured ?? false, countryCode: entry?.countryCode ?? "",
   });
@@ -203,6 +232,9 @@ function EntryForm({ entry, invalidate, onDone }: { entry: Entry | null; invalid
         <Field label="Email"><input value={f.email} onChange={set("email")} className={inputCls} {...FIELDS.saveDirectoryEntry.email} /></Field>
         <Field label="Categories"><input value={f.categories} onChange={set("categories")} placeholder="Cement, steel, roofing, equipment rental…" className={inputCls} {...FIELDS.saveDirectoryEntry.categories} /></Field>
         <Field label="Service area"><input value={f.serviceArea} onChange={set("serviceArea")} placeholder="Cities / regions served" className={inputCls} {...FIELDS.saveDirectoryEntry.serviceArea} /></Field>
+        <Field label="Services offered"><input value={f.services} onChange={set("services")} placeholder="Structural design, site supervision, BOQ preparation…" className={inputCls} {...FIELDS.saveDirectoryEntry.services} /></Field>
+        <Field label="Qualifications (self-declared until verified)"><input value={f.qualifications} onChange={set("qualifications")} placeholder="BSc, MNIA, COREN reg. no.…" className={inputCls} {...FIELDS.saveDirectoryEntry.qualifications} /></Field>
+        <Field label="Portfolio URL"><input value={f.portfolioUrl} onChange={set("portfolioUrl")} placeholder="Website or portfolio link" className={inputCls} {...FIELDS.saveDirectoryEntry.portfolioUrl} /></Field>
         <Field label="Verification status">
           <select aria-label="Verification status" value={f.verificationStatus}
             onChange={(e) => setF({ ...f, verificationStatus: e.target.value as typeof f.verificationStatus })} className={inputCls}>
@@ -682,12 +714,13 @@ export function ProjectConnect({ data, invalidate, goTab, openConnect }: {
   const [role, setRole] = useState(TEAM_ROLES[0]!);
   const [firm, setFirm] = useState("");
   const [contact, setContact] = useState("");
+  const [accessRole, setAccessRole] = useState<"viewer" | "contributor" | "approver" | "admin">("contributor");
   const [error, setError] = useState("");
   const [queryText, setQueryText] = useState("");
 
   const addMember = useMutation({
-    mutationFn: (m: { name: string; role: string; firm: string; contact: string }) =>
-      api.addTeamMember({ projectId: p.id, division: "connect", ...m }),
+    mutationFn: (m: { name: string; role: string; firm: string; contact: string; accessRole?: "viewer" | "contributor" | "approver" | "admin" }) =>
+      api.addTeamMember({ projectId: p.id, division: "connect", accessRole: "contributor", ...m }),
     onSuccess: () => { setName(""); setFirm(""); setContact(""); setError(""); },
     onError: (e) => setError(errMsg(e, "Couldn't add them.")),
     onSettled: invalidate,
@@ -701,7 +734,7 @@ export function ProjectConnect({ data, invalidate, goTab, openConnect }: {
 
   return (
     <div className="space-y-6">
-      <Panel id="connect-team" title="Project team" sub="Who's responsible for what. Team members become assignees on tasks in every division.">
+      <Panel id="connect-team" title="Project team" sub="Who's responsible for what, and what each person may do: viewer (read), contributor (edit records), approver (approve BOQ proposals and sign-offs), admin (manage the team). Team members become assignees on tasks in every division.">
         {data.team.length === 0 ? (
           <Empty title="Nobody on the team yet">Add the architect, engineers, QS and contractor — or pull firms straight from your directory below.</Empty>
         ) : (
@@ -715,7 +748,12 @@ export function ProjectConnect({ data, invalidate, goTab, openConnect }: {
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="font-semibold leading-tight">{m.name}</p>
-                    <p className="text-sm text-[var(--dim)]">{[m.role, m.firm].filter(Boolean).join(" · ")}</p>
+                    <p className="text-sm text-[var(--dim)]">
+                      {[m.role, m.firm].filter(Boolean).join(" · ")}{" "}
+                      <span className="rounded-full bg-[#2fb6d9]/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#0b5a73] dark:text-[#7fd4ec]">
+                        {m.accessRole.toUpperCase()}
+                      </span>
+                    </p>
                     <p className="mt-0.5 font-mono text-[11px] text-[var(--dim)]">
                       {mine.length ? `${mine.filter((t) => !t.done).length} OPEN TASK${mine.filter((t) => !t.done).length === 1 ? "" : "S"} · ${mine.filter((t) => t.done).length} DONE` : "NO TASKS ASSIGNED"}
                       {m.contact ? ` · ${m.contact}` : ""}
@@ -731,7 +769,7 @@ export function ProjectConnect({ data, invalidate, goTab, openConnect }: {
           onSubmit={(e) => {
             e.preventDefault();
             if (!name.trim()) { setError("Who are you adding?"); return; }
-            addMember.mutate({ name: name.trim(), role, firm: firm.trim(), contact: contact.trim() });
+            addMember.mutate({ name: name.trim(), role, firm: firm.trim(), contact: contact.trim(), accessRole });
           }}>
           <Field label="Name"><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Team member name" className={inputCls} {...FIELDS.addTeamMember.name} /></Field>
           <Field label="Role">
@@ -741,6 +779,14 @@ export function ProjectConnect({ data, invalidate, goTab, openConnect }: {
           </Field>
           <Field label="Firm"><input value={firm} onChange={(e) => setFirm(e.target.value)} className={inputCls} {...FIELDS.addTeamMember.firm} /></Field>
           <Field label="Contact"><input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="Phone or email" className={inputCls} {...FIELDS.addTeamMember.contact} /></Field>
+          <Field label="Access role">
+            <select value={accessRole} onChange={(e) => setAccessRole(e.target.value as typeof accessRole)} className={inputCls} aria-label="Access role">
+              <option value="viewer">Viewer — read only</option>
+              <option value="contributor">Contributor — edit records</option>
+              <option value="approver">Approver — approve changes</option>
+              <option value="admin">Admin — manage team</option>
+            </select>
+          </Field>
           <button type="submit" disabled={addMember.isPending} className={`${primaryBtn} self-end`}>Add</button>
         </form>
         <ErrorLine error={error} />

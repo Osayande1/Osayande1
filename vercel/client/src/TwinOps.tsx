@@ -308,12 +308,14 @@ function Monitoring({ data, o, refresh }: { data: Detail; o: Ops; refresh: () =>
   const [reading, setReading] = useState("");
   const [cost, setCost] = useState("");
   const [notes, setNotes] = useState("");
+  const [source, setSource] = useState("Manual reading");
   const [error, setError] = useState("");
   const unit = METERS.find((m) => m[0] === meter)?.[1] ?? "units";
   const save = useMutation({
     mutationFn: () => api.saveReading({
       projectId: p.id, meter: meter === "Other" ? custom.trim() : meter, date,
       reading: Number(reading), unit, cost: cost ? Number(cost) : null, notes,
+      source: source.trim() || "Manual reading",
     }),
     onSuccess: () => { setReading(""); setCost(""); setNotes(""); setError(""); },
     onError: (e) => setError(errMsg(e, "Couldn't record the reading.")),
@@ -347,11 +349,11 @@ function Monitoring({ data, o, refresh }: { data: Detail; o: Ops; refresh: () =>
 
   return (
     <Panel title="Energy & environmental monitoring"
-      sub="Readings recorded by hand, monthly if that's all you can manage. Consumption, cost and intensity per square metre come from the difference between readings — no invented telemetry."
+      sub="Recorded readings only — this is building performance from data somebody actually captured, never live sensor telemetry. Name the source of every reading (manual, utility bill, a named meter or sensor you read); ARCHSPHERE has no sensor feed into this building and won't pretend otherwise."
       action={o.readings.length ? (
         <button type="button" className={ghostBtn} onClick={() => downloadFile(`${slugName(p.name)}-readings.csv`,
-          toCsv([["Meter", "Date", "Reading", "Unit", "Cost", "Notes"],
-            ...o.readings.map((r) => [r.meter, r.date, r.reading, r.unit, r.cost ?? "", r.notes])]), "text/csv")}>
+          toCsv([["Meter", "Date", "Reading", "Unit", "Cost", "Source", "Notes"],
+            ...o.readings.map((r) => [r.meter, r.date, r.reading, r.unit, r.cost ?? "", r.source, r.notes])]), "text/csv")}>
           Export readings</button>
       ) : undefined}>
       <form className="mt-4 grid gap-3 sm:grid-cols-3" onSubmit={(e: FormEvent) => {
@@ -369,6 +371,10 @@ function Monitoring({ data, o, refresh }: { data: Detail; o: Ops; refresh: () =>
         <Field label="Date read"><input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={inputCls} /></Field>
         <Field label={`Reading (${unit})`}><input type="number" step="any" value={reading} {...FIELDS.saveReading.reading} onChange={(e) => setReading(e.target.value)} className={inputCls} /></Field>
         <Field label={`Bill or purchase (${p.currency}, optional)`}><input type="number" step="any" value={cost} {...FIELDS.saveReading.cost} onChange={(e) => setCost(e.target.value)} className={inputCls} /></Field>
+        <Field label="Source of this reading">
+          <input value={source} {...FIELDS.saveReading.source} onChange={(e) => setSource(e.target.value)} className={inputCls}
+            placeholder="Manual reading / utility bill / named meter" />
+        </Field>
         <Field label="Notes"><input value={notes} {...FIELDS.saveReading.notes} onChange={(e) => setNotes(e.target.value)} className={inputCls} placeholder="Dry season, AC running all day…" /></Field>
         <div className="flex items-end"><button type="submit" disabled={save.isPending} className={primaryBtn}>Record reading</button></div>
         <div className="sm:col-span-3"><ErrorLine error={error} /></div>
@@ -384,6 +390,8 @@ function Monitoring({ data, o, refresh }: { data: Detail; o: Ops; refresh: () =>
                 <h4 className="font-bold tracking-tight">{s.name}</h4>
                 <p className="font-mono text-xs text-[var(--dim)]">
                   {s.rows.length} READINGS · {fmtDate(s.first.date).toUpperCase()} → {fmtDate(s.last.date).toUpperCase()}
+                  {" "}· LAST READ {Math.max(0, daysFrom(s.last.date, data.today))} DAY{daysFrom(s.last.date, data.today) === 1 ? "" : "S"} AGO
+                  {" "}· SOURCE: {s.last.source.toUpperCase()} · NOT LIVE
                 </p>
               </div>
               {s.consumption != null ? (
@@ -409,7 +417,7 @@ function Monitoring({ data, o, refresh }: { data: Detail; o: Ops; refresh: () =>
               <ul className="mt-3 flex flex-wrap gap-1.5">
                 {s.rows.slice(-10).map((r) => (
                   <li key={r.id} className="flex items-center gap-1 rounded-full border border-[var(--border)] py-0.5 pl-3 pr-1 font-mono text-[11px]">
-                    {fmtDate(r.date)} · {r.reading.toLocaleString()} {r.unit}
+                    {fmtDate(r.date)} · {r.reading.toLocaleString()} {r.unit} · {r.source}
                     <DeleteBtn label={`Delete ${s.name} reading on ${r.date}`} onClick={() => remove.mutate(r.id)} />
                   </li>
                 ))}
@@ -438,7 +446,7 @@ function Predictive({ data, risks, refresh }: {
   });
   return (
     <Panel title="Predictive maintenance"
-      sub="Age against expected life, condition, repair frequency, repair cost against replacement, and overdue servicing — scored openly, with the reasons beside every number.">
+      sub="Forecast from your recorded history only: age against expected life, condition, repair frequency, repair cost against replacement, and overdue servicing — scored openly, with the reasons, source data and confidence beside every number. No sensor feed is connected, so nothing here is live building data; meter readings you record are shown as recorded readings, never as a live stream.">
       {risks.length === 0 ? (
         <Empty title="Nothing to score yet">Register assets above, give them expected lives, and this list starts telling you what to look at first.</Empty>
       ) : (
@@ -464,6 +472,21 @@ function Predictive({ data, risks, refresh }: {
                 <ul className="mt-1 space-y-0.5 text-sm text-[var(--dim)]">
                   {reasons.map((r) => <li key={r}>• {r}</li>)}
                 </ul>
+                <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">
+                  {(() => {
+                    const facts = [
+                      a.installedDate ? `installed ${fmtDate(a.installedDate)}` : null,
+                      a.expectedLifeYears ? `${a.expectedLifeYears}-year expected life` : null,
+                      a.condition ? `condition ${a.condition}` : null,
+                      a.nextService ? `next service ${fmtDate(a.nextService)}` : null,
+                      a.replacementCost ? "replacement cost recorded" : null,
+                    ].filter(Boolean);
+                    const confidence = facts.length >= 4 ? "medium" : facts.length >= 2 ? "low-medium" : "low";
+                    return <>Source data: {facts.length ? facts.join(" · ") : "register entry only — no installation date, expected life or service history yet"}.
+                      {" "}Assumptions: wear follows the recorded expected life and service pattern; no sensor or manufacturer telemetry is used.
+                      {" "}Confidence: <span className="font-bold">{confidence}</span> ({facts.length}/5 key facts recorded).</>;
+                  })()}
+                </p>
                 <div className="mt-2 max-w-sm"><ProgressBar pct={score} color={score >= 70 ? "#d64545" : score >= 40 ? "#e8a13a" : "#1d9e75"} label={`${a.name} risk`} /></div>
               </div>
               {score >= 40 && (
