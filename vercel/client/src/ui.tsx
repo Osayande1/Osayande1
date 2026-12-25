@@ -13,7 +13,7 @@ export const inputCls =
 /* Sentence-case form label (Phase 6) — mono is for codes/figures. */
 export const labelCls = "block text-[13px] font-semibold text-[var(--dim)]";
 export const primaryBtn =
-  "min-h-11 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)] shadow-[0_8px_22px_color-mix(in_srgb,var(--accent)_18%,transparent)] transition-colors hover:bg-[var(--accent)] disabled:opacity-60";
+  "min-h-11 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)] shadow-[0_8px_22px_color-mix(in_srgb,var(--accent)_18%,transparent)] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-60";
 export const ghostBtn =
   "min-h-11 rounded-md border border-[var(--border-strong)] bg-[var(--surface-3)] px-4 text-sm font-semibold text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] disabled:opacity-60";
 
@@ -64,7 +64,7 @@ export function Stats({ items }: { items: [string, string, string?][] }) {
   return (
     <dl className="app-panel grid grid-cols-2 gap-px bg-[var(--surface-3)] sm:grid-cols-4">
       {items.map(([k, v, note]) => (
-        <div key={k} className="bg-[linear-gradient(180deg,var(--surface-2),var(--surface-2))] px-3.5 py-3">
+        <div key={k} className="bg-[var(--surface-2)] px-3.5 py-3">
           <dt className="text-xs font-semibold text-[var(--dim)]">{k}</dt>
           <dd className="mt-1 break-words text-[17px] font-bold leading-tight tracking-tight" title={v}>{v}</dd>
           {note && <dd className="mt-0.5 text-xs leading-snug text-[var(--dim)]">{note}</dd>}
@@ -190,7 +190,7 @@ export function StatusChip({ status, title }: { status: string; title?: string }
   );
 }
 
-export function ProgressBar({ pct, color = "var(--amber)", label }: { pct: number; color?: string; label?: string }) {
+export function ProgressBar({ pct, color = "var(--accent)", label }: { pct: number; color?: string; label?: string }) {
   return (
     <div className="h-1.5 overflow-hidden rounded-full bg-[var(--surface-3)]" role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
       <div className="h-full rounded-full transition-all" style={{ width: `${Math.max(0, Math.min(100, pct))}%`, background: color }} />

@@ -154,10 +154,10 @@ export function ProjectStructure({ data, invalidate, goTab }: {
             </button>
           </div>
         </div>
-        <nav className="app-thin-scroll flex gap-1 overflow-x-auto px-2 py-1.5 [mask-image:linear-gradient(90deg,black_92%,transparent)] sm:flex-wrap sm:overflow-visible sm:py-2 sm:[mask-image:none]" aria-label="Project structure views">
+        <nav className="flex flex-wrap gap-1 px-2 py-1.5 sm:py-2" aria-label="Project structure views">
           {views.map((v) => (
             <button key={v.id} type="button" onClick={() => setView(v.id)} aria-pressed={view === v.id}
-              className={`flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 text-left text-sm font-bold ${
+              className={`flex min-h-11 min-w-0 items-center gap-2 rounded-md px-3 text-left text-sm font-bold ${
                 view === v.id
                   ? "bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-[var(--text)] shadow-[inset_0_-2px_0_var(--accent)]"
                   : "text-[var(--dim)] hover:bg-[var(--surface-3)] hover:text-[var(--text)]"
@@ -359,7 +359,7 @@ export function ProjectStructure({ data, invalidate, goTab }: {
           {/* Inspector */}
           <aside className="app-panel order-3 flex flex-col" aria-label="Properties inspector">
             <div className="app-panel-head px-4 py-3">
-              <p className="text-xs font-semibold text-[var(--bronze-bright)]">Properties</p>
+              <p className="text-xs font-semibold text-[var(--accent-soft)]">Properties</p>
               <h3 className="font-bold tracking-tight">
                 {selectedRoom ? selectedRoom.name : "Project inspector"}
               </h3>

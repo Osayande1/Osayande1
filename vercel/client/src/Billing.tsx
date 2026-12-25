@@ -86,7 +86,7 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
       {message && <p role="status" className="rounded-md border border-[color-mix(in_srgb,var(--success)_40%,transparent)] bg-[color-mix(in_srgb,var(--success)_10%,transparent)] px-4 py-3 text-sm text-[var(--success)]">{message}</p>}
       <ErrorLine error={error} />
       {pendingSub && (
-        <p role="status" className="rounded-md border border-[color-mix(in_srgb,var(--bronze)_60%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_10%,transparent)] px-4 py-3 text-sm text-[var(--bronze-bright)]">
+        <p role="status" className="rounded-md border border-[color-mix(in_srgb,var(--accent)_60%,transparent)] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] px-4 py-3 text-sm text-[var(--accent-soft)]">
           {planByKey(pendingSub.planKey).name} is waiting on payment confirmation — invoice below for{" "}
           {ngn(pendingSub.amount)}. Your current access continues meanwhile.
         </p>
@@ -114,7 +114,7 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
           <div className="ml-auto flex overflow-hidden rounded-md border border-[var(--border)]" role="group" aria-label="Billing cycle">
             {(["monthly", "annual"] as const).map((c) => (
               <button key={c} type="button" aria-pressed={cycle === c} onClick={() => setCycle(c)}
-                className={`min-h-11 px-4 text-sm font-bold ${cycle === c ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "text-[var(--text)]"}`}>
+                className={`min-h-11 px-4 text-sm font-bold ${cycle === c ? "bg-[var(--accent)] text-[var(--on-accent)]" : "text-[var(--text)]"}`}>
                 {c === "monthly" ? "Monthly" : "Annual −15%"}
               </button>
             ))}
@@ -140,8 +140,8 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
             const isCurrent = !b.isFounder && b.subscriptions.some(
               (s) => s.planKey === plan.key && s.status === "active");
             return (
-              <article key={plan.key} className={`flex flex-col rounded-lg border p-4 ${isCurrent ? "border-[var(--bronze)] bg-[var(--bronze)]/[0.07]" : "border-[var(--border)] bg-[var(--surface-3)]"}`}>
-                <p className="text-xs font-semibold text-[var(--bronze-bright)]">
+              <article key={plan.key} className={`flex flex-col rounded-lg border p-4 ${isCurrent ? "border-[var(--accent)] bg-[var(--accent)]/[0.07]" : "border-[var(--border)] bg-[var(--surface-3)]"}`}>
+                <p className="text-xs font-semibold text-[var(--accent-soft)]">
                   {plan.category.toUpperCase()}{isCurrent ? " · CURRENT PLAN" : ""}
                 </p>
                 <h3 className="mt-1 text-lg font-bold tracking-tight">{plan.name}</h3>
@@ -193,7 +193,7 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
                 ) : (
                   <button type="button" disabled={choose.isPending || isCurrent}
                     onClick={() => choose.mutate(plan)}
-                    className={`mt-4 min-h-11 rounded-md px-4 text-sm font-bold disabled:opacity-50 ${isCurrent ? "border border-[var(--bronze)] text-[var(--bronze-bright)]" : "bg-[var(--bronze)] text-[var(--on-bronze)] hover:bg-[var(--bronze-bright)]"}`}>
+                    className={`mt-4 min-h-11 rounded-md px-4 text-sm font-bold disabled:opacity-50 ${isCurrent ? "border border-[var(--accent)] text-[var(--accent-soft)]" : "bg-[var(--accent)] text-[var(--on-accent)] hover:bg-[var(--accent-strong)]"}`}>
                     {isCurrent ? "Current plan"
                       : amount === 0 ? `Switch to ${plan.name} — free`
                       : `Choose ${plan.name} — ${ngn(amount)}${cycle === "annual" ? "/year" : "/month"}`}
@@ -280,7 +280,7 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
                     <p className="text-xs text-[var(--dim)]">
                       Controlled document v{inv.version} · review status {inv.reviewStatus} ·{" "}
                       {inv.organisation} · issued {fmtDate(inv.issuedDate)} · due {fmtDate(inv.dueDate)} ·{" "}
-                      <span className={inv.status === "paid" ? "font-bold text-[var(--success)]" : "font-bold text-[var(--bronze-bright)]"}>
+                      <span className={inv.status === "paid" ? "font-bold text-[var(--success)]" : "font-bold text-[var(--accent-soft)]"}>
                         {inv.status.toUpperCase()}
                       </span>
                       {inv.receiptNumber ? ` · receipt ${inv.receiptNumber}` : ""}
@@ -318,7 +318,7 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
               {b.events.map((e) => (
                 <li key={e.id} className="border-b border-[var(--border)] pb-2 text-sm">
                   <span className="font-bold">{e.kind}</span>
-                  {e.amount != null && e.amount > 0 ? <span className="font-mono text-[var(--bronze-bright)]"> · {ngn(e.amount)}</span> : null}
+                  {e.amount != null && e.amount > 0 ? <span className="font-mono text-[var(--accent-soft)]"> · {ngn(e.amount)}</span> : null}
                   <span className="block text-[13px] leading-relaxed text-[var(--dim)]">
                     {e.detail} · {e.actor} · {fmtDate(e.createdAt.slice(0, 10))}
                   </span>
@@ -598,7 +598,7 @@ function Organisation({ b, refresh }: { b: Billing; refresh: () => void }) {
               members hold no access until activated.
             </p>
           </form>
-          {warning && <p role="status" className="mt-2 rounded-md border border-[color-mix(in_srgb,var(--bronze)_60%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_10%,transparent)] px-3 py-2 text-sm text-[var(--bronze-bright)]">{warning}</p>}
+          {warning && <p role="status" className="mt-2 rounded-md border border-[color-mix(in_srgb,var(--accent)_60%,transparent)] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] px-3 py-2 text-sm text-[var(--accent-soft)]">{warning}</p>}
           <div className="mt-4 grid gap-3 md:grid-cols-2">
             {([["Internal team — paid seats", internal], ["External collaborators — limited access", external]] as const).map(([title, rows]) => (
               <div key={title}>
@@ -622,7 +622,7 @@ function Organisation({ b, refresh }: { b: Billing; refresh: () => void }) {
                           {m.memberType === "internal" && (
                             <button type="button" aria-label={`${m.status === "active" ? "Deactivate" : "Activate"} ${m.name}`}
                               onClick={() => toggleMember.mutate(m)}
-                              className="min-h-9 rounded-md border border-[color-mix(in_srgb,var(--bronze)_50%,transparent)] px-2.5 text-xs font-bold text-[var(--bronze-bright)]">
+                              className="min-h-9 rounded-md border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] px-2.5 text-xs font-bold text-[var(--accent-soft)]">
                               {m.status === "active" ? "Deactivate" : "Activate"}
                             </button>
                           )}
@@ -675,7 +675,7 @@ function EnterpriseRequest() {
   if (!open)
     return (
       <button type="button" onClick={() => setOpen(true)}
-        className="mt-4 min-h-11 rounded-md border border-[var(--bronze)] px-4 text-sm font-bold text-[var(--bronze-bright)]">
+        className="mt-4 min-h-11 rounded-md border border-[var(--accent)] px-4 text-sm font-bold text-[var(--accent-soft)]">
         Request an enterprise quotation
       </button>
     );
@@ -735,7 +735,7 @@ function RegionalPricingPanel({ isOwner }: { isOwner: boolean }) {
           <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Currency">
             {regional.data.currencies.map((c) => (
               <button key={c.currency} type="button" onClick={() => setCurrency(c.currency)}
-                className={`min-h-9 rounded-full border px-3 text-sm font-bold ${currency === c.currency ? "border-[var(--bronze)] bg-[var(--bronze)]/[0.12] text-[var(--bronze-bright)]" : "border-[var(--border)] text-[var(--dim)]"}`}>
+                className={`min-h-9 rounded-full border px-3 text-sm font-bold ${currency === c.currency ? "border-[var(--accent)] bg-[var(--accent)]/[0.12] text-[var(--accent-soft)]" : "border-[var(--border)] text-[var(--dim)]"}`}>
                 {c.currency}{c.published ? "" : " · not published"}
               </button>
             ))}

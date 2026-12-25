@@ -5,6 +5,7 @@ import { CURRENCIES, DIRECTORY_KINDS, DIVISIONS, PRODUCT_CATEGORIES, TEAM_ROLES,
 import type { Detail } from "./analysis";
 import { DeleteBtn, Empty, ErrorLine, FIELDS, Field, Panel, errMsg, ghostBtn, inputCls, primaryBtn } from "./ui";
 import { DivisionHeader } from "./DivisionHeader";
+import { DivisionGuide } from "./Guidance";
 import { Monogram, SegmentedTabs, VerificationBadge } from "./DivisionChrome";
 import { PartnerHub } from "./PartnerHub";
 
@@ -32,6 +33,9 @@ export function ConnectPage({ onOpenProject, onBilling, initialTab }: { onOpenPr
     <main className="mx-auto max-w-6xl px-3 pb-20 pt-3 sm:px-4">
       <DivisionHeader divisionId="connect" title="Your firms, suppliers, prices and partners"
         tagline="The people and businesses of the built environment — directory, marketplace and the Partner Hub, plugged into your projects." />
+      <div className="mt-3">
+        <DivisionGuide divisionId="connect" context="standalone" />
+      </div>
       <p className="mt-3 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
         Suppliers, manufacturers, contractors and professionals, with listing tiers and
         verification status — plus the Partner Hub, where companies partner with
@@ -105,7 +109,7 @@ function Directory({ data, invalidate, onBilling }: { data: ConnectData; invalid
         ))}
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[color-mix(in_srgb,var(--bronze)_50%,transparent)] bg-[var(--bronze)]/[0.06] px-4 py-3">
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] bg-[var(--accent)]/[0.06] px-4 py-3">
         <p className="min-w-56 flex-1 text-sm leading-relaxed text-[var(--dim)]">
           <span className="font-bold text-[var(--text)]">Supplier listings:</span> Basic free ·
           Professional ₦10,000/month · Premium ₦30,000/month · annual −15%.
@@ -359,7 +363,7 @@ function VerificationRow({ r, refresh }: { r: QueueEntry; refresh: () => void })
           {r.verificationStatus.toUpperCase()}
         </span>
         {r.featured && (
-          <span className="rounded-full bg-[color-mix(in_srgb,var(--bronze)_20%,transparent)] px-2.5 py-1 font-mono text-[11px] font-bold text-[var(--bronze)]">Featured — paid placement</span>
+          <span className="rounded-full bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] px-2.5 py-1 font-mono text-[11px] font-bold text-[var(--accent-soft)]">Featured — paid placement</span>
         )}
       </div>
       <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
@@ -935,7 +939,7 @@ function ProductForm({ product, data, invalidate, onDone }: {
         </div>
         <Field label="Lead time (days)"><input inputMode="numeric" value={f.leadTimeDays} onChange={set("leadTimeDays")} placeholder="3" className={inputCls} {...FIELDS.saveProduct.leadTimeDays} /></Field>
         <Field label="Price source (quotation, required)"><input value={f.source} onChange={set("source")} placeholder="Supplier quote ref / phone quote" className={inputCls} {...FIELDS.saveProduct.source} /></Field>
-        <Field label="Price date"><input type="date" value={f.sourceDate} onChange={set("sourceDate")} className={inputCls} aria-label="Date the price was quoted" /></Field>
+        <Field label="Price date (required if priced)"><input type="date" value={f.sourceDate} onChange={set("sourceDate")} className={inputCls} aria-label="Date the price was quoted" /></Field>
         <Field label="Confidence">
           <select value={f.confidence} onChange={set("confidence")} className={inputCls} aria-label="Price confidence">
             <option value="unknown">Unknown</option>
@@ -1124,7 +1128,7 @@ function ProjectPrice({ product, data, invalidate, goTab }: {
   const act = useMutation({
     mutationFn: async (where: "boq" | "order") => {
       if (where === "boq")
-        await api.addBoqItem({ projectId: p.id, section: "General", description: product.name, unit: product.unit, quantity: Number(quantity), rate: product.price, source: "Connect marketplace" });
+        await api.addBoqItem({ projectId: p.id, section: "General", description: product.name, unit: product.unit, quantity: Number(quantity), rate: product.price, source: product.source || "Connect marketplace", sourceDate: product.sourceDate, confidence: product.confidence });
       else
         await api.addProcurement({ projectId: p.id, item: product.name, supplier: product.supplierName, directoryId: product.supplierId, quantity: Number(quantity), unit: product.unit, unitCost: product.price, status: "quoted", neededBy: null });
       return where;

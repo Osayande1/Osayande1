@@ -59,9 +59,9 @@ const DIVISION_REALITY: [string, string, string][] = [
   ["03 Studio", "True-scale room model linked live to a program spreadsheet, ranked concept options, generated plans/elevations/section/site plan with title blocks, shaded massing, material quantities, DXF handoff, revisions.", "Full 2D CAD drafting (alignments, DWG import), photoreal ray-traced rendering and walkthroughs through Chaos/Twinmotion. Wall drafting, IFC solids, BCF 3.0 and shaded rendering with real sun are live now."],
   ["04 Engineering", "BIM Explorer grid with bulk edit and Excel round-trip, federated discipline model references, clash runs that raise coordination topics with viewpoints and comments, BCF-style export, named approvals.", "Structural and MEP authoring, SAF/IFC analysis exchange. 3D solid clash and a preliminary frame solver are live now; MEP clash needs placed MEP solids."],
   ["05 Build", "Central Document Control — stable numbers, versions, review records, access levels, audit history — with CDE containers, holding area and transmittals; the RFI → drawing → approval → change → budget chain; submittals, daily logs, punch lists and inspections with an offline queue; 4D programme; BOQ, procurement, valuations and cashflow.", "Field team roles, 360° site walks, payments and accounting integrations."],
-  ["06 Connect", "Directory with supplier listing tiers, verification and labelled featured placements; catalogue with brand/specification/availability/delivery; quotation rounds; internal/external invitations; marketplace transactions with disclosed commissions.", "Direct supplier integrations and shared discovery at scale. Paystack/Flutterwave are NOT CONNECTED — checkout opens only after the founder saves a publishable key and a test checkout verifies; billing is invoice-first until then."],
+  ["06 Connect", "Directory with supplier listing tiers, verification and labelled featured placements; catalogue with brand/specification/availability/delivery; quotation rounds; internal/external invitations; marketplace transactions with disclosed commissions.", "Direct supplier integrations and shared discovery at scale. Flutterwave is not yet connected; Paystack is connected live with checkout on, and billing stays invoice-first — a plan activates only after Paystack verifies payment server-to-server."],
   ["07 Twin", "Handover from the as-built model, asset register, meter readings, predictive-maintenance scoring, 25-year replacement forecast.", "Live sensor and energy feeds."],
-  ["Administration & Billing", "Real accounts, private workspaces, published subscription catalogue (annual −15%), seats, invoices/receipts, credit usage, founder payment confirmation, actual MRR and commission totals, audit log and export. TOTP authenticator MFA with backup codes (required for founder-marked and admin-grant accounts, optional for others, with founder-issued recovery); email verification and password-reset codes by email once Resend (or SendGrid) is connected as a deployment secret, with founder-issued codes as the fallback until delivery is proven; Google and Apple sign-in flows are built and their buttons appear only when each provider is configured (see Administration → Users & roles for the exact setup steps).", "Regional price publication, automated backup/restore (founder JSON export exists; there is no import/restore path and no scheduled backup), external error alerting, and httpOnly-cookie sessions (the runtime has no httpOnly-cookie channel). Paystack/Flutterwave stay NOT CONNECTED until a publishable key is saved and a test checkout verifies server-to-server."],
+  ["Administration & Billing", "Real accounts, private workspaces, published subscription catalogue (annual −15%), seats, invoices/receipts, credit usage, founder payment confirmation, actual MRR and commission totals, audit log and export. TOTP authenticator MFA with backup codes (required for founder-marked and admin-grant accounts, optional for others, with founder-issued recovery); email verification and password-reset codes by email through Resend, connected on the live deployment, with founder-issued codes as the fallback; Google sign-in is connected and confirmed working live, Apple sign-in is built and its button appears only when configured.", "Regional price publication, automated backup/restore (founder JSON export exists; there is no import/restore path and no scheduled backup), external error alerting, and httpOnly-cookie sessions (the runtime has no httpOnly-cookie channel). Flutterwave stays not connected until its publishable key is saved; Paystack is connected live, not yet verified by a first real payment."],
   ["Market intelligence", "Sourced material prices by country/region/supplier with history, stale labels, verification states, economic indicators, refresh requests, BOQ exposure and labelled trend estimates.", "Supplier/manufacturer feeds, approved market-data providers and verified survey programmes country by country."],
   ["Design Studio", "Describe a building, generate a conceptual plan/elevations/section/site layout/schedules, save revisions, download a PDF pack with title blocks and status, then create a real project from it.", "Professionally checked structural/MEP drawing production and permit sets by qualified professionals."],
 ];
@@ -93,7 +93,7 @@ export function RoadmapPage() {
   const [open, setOpen] = useState<number>(4);
   return (
     <div className="mx-auto max-w-6xl px-5 pb-20 pt-8">
-      <p className="text-xs font-semibold text-[var(--bronze)]">Roadmap · sections 12–13 of the overview</p>
+      <p className="text-xs font-semibold text-[var(--accent-soft)]">Roadmap · sections 12–13 of the overview</p>
       <h1 className="mt-2 page-title">The company roadmap, told straight</h1>
       <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
         ARCHSPHERE has a working platform you can run a real project in, with accounts,
@@ -108,18 +108,18 @@ export function RoadmapPage() {
           return (
             <li key={ph.n} className="relative border-l border-[var(--border)] pb-5 pl-6 last:pb-1 sm:pl-8">
               <span className={`absolute -left-[13px] top-1 flex h-6 w-6 items-center justify-center rounded-full font-mono text-[11px] font-bold ${
-                ph.status === "prototype" ? "bg-[var(--bronze)] text-[var(--on-bronze)]"
-                : ph.status === "in_progress" ? "border border-[var(--bronze)] bg-[var(--surface)] text-[var(--bronze)]"
+                ph.status === "prototype" ? "bg-[var(--accent)] text-[var(--on-accent)]"
+                : ph.status === "in_progress" ? "border border-[var(--accent)] bg-[var(--surface)] text-[var(--accent-soft)]"
                 : "border border-[var(--border)] bg-[var(--surface)] text-[var(--dim)]"
               }`}>
                 {ph.n}
               </span>
-              <div className={`rounded-xl border ${isOpen ? "border-[color-mix(in_srgb,var(--bronze)_70%,transparent)] bg-[var(--surface)]" : "border-[var(--border)] bg-[var(--surface)]"}`}>
+              <div className={`rounded-xl border ${isOpen ? "border-[color-mix(in_srgb,var(--accent)_70%,transparent)] bg-[var(--surface)]" : "border-[var(--border)] bg-[var(--surface)]"}`}>
                 <button type="button" onClick={() => setOpen(isOpen ? 0 : ph.n)} aria-expanded={isOpen}
                   className="flex w-full flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-4 text-left">
                   <span className="text-lg font-bold tracking-tight">{ph.name}</span>
                   <StatusPill label={ph.statusLabel}
-                    cls={ph.status === "prototype" ? "bg-[color-mix(in_srgb,var(--bronze)_20%,transparent)] text-[var(--bronze)]"
+                    cls={ph.status === "prototype" ? "bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] text-[var(--accent-soft)]"
                       : ph.status === "in_progress" ? "bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] text-[var(--accent-soft)]"
                       : "bg-[var(--surface-3)] text-[var(--dim)]"} />
                   <span className="w-full text-sm text-[var(--dim)]">{ph.focus}</span>
@@ -136,7 +136,7 @@ export function RoadmapPage() {
                       <p className="text-xs font-semibold text-[var(--dim)]">What this phase needs</p>
                       <ul className="mt-1.5 space-y-2 text-sm leading-relaxed text-[var(--dim)]">
                         {ph.next.map((n) => (
-                          <li key={n} className="flex gap-2"><span className="text-[var(--bronze)]" aria-hidden>→</span>{n}</li>
+                          <li key={n} className="flex gap-2"><span className="text-[var(--accent-soft)]" aria-hidden>→</span>{n}</li>
                         ))}
                       </ul>
                     </div>
@@ -159,7 +159,7 @@ export function RoadmapPage() {
       <ol className="mt-5 grid gap-3 lg:grid-cols-2">
         {([
           ["Phase 1", "Audit & design foundation", "Working",
-            "Audit against the directive, DESIGN_SYSTEM.md (graphite/charcoal, bronze, typography, dark + light tokens), BACKGROUND_DESIGN.md (blueprint, drafting, contours, per-division treatments), redesign plan, and the self-verification trust hole closed."],
+            "Audit against the directive, DESIGN_SYSTEM.md (Premium Architectural Blue & White — architectural white, deep architectural blue, precision blue — typography, dark + light tokens), BACKGROUND_DESIGN.md (blueprint, drafting, contours, per-division treatments), redesign plan, and the self-verification trust hole closed."],
           ["Phase 2", "Core application redesign", "Working",
             "Landing, sign-up/sign-in, onboarding, Command Centre, project browser and workspace restyled to the design system; light/dark themes with a persisted toggle; architectural backgrounds; responsive phone, tablet and desktop shells."],
           ["Phase 3", "Seven division environments", "Partially working",
@@ -177,11 +177,11 @@ export function RoadmapPage() {
         ] as [string, string, string, string][]).map(([phase, name, status, detail]) => (
           <li key={phase} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5 py-4">
             <p className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-[var(--bronze)]">{phase.toUpperCase()}</span>
+              <span className="text-xs font-semibold text-[var(--accent-soft)]">{phase.toUpperCase()}</span>
               <StatusPill label={status} cls={status === "Roadmap"
                 ? "bg-[var(--surface-3)] text-[var(--dim)]"
                 : status === "Partially working"
-                ? "bg-[color-mix(in_srgb,var(--bronze)_18%,transparent)] text-[var(--bronze-bright)]"
+                ? "bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-[var(--accent-soft)]"
                 : "bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] text-[var(--accent-soft)]"} />
             </p>
             <p className="mt-1.5 text-lg font-bold tracking-tight">{name}</p>
@@ -189,7 +189,7 @@ export function RoadmapPage() {
           </li>
         ))}
       </ol>
-      <div className="mt-5 rounded-xl border border-[color-mix(in_srgb,var(--bronze)_50%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_10%,transparent)] px-5 py-4">
+      <div className="mt-5 rounded-xl border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] px-5 py-4">
         <p className="font-bold">Real workspace, no demonstration data</p>
         <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
           Workspaces start clean and fill with real projects, designs, prices, suppliers and decisions
@@ -247,7 +247,7 @@ export function RoadmapPage() {
                 "Integrate mature specialist engines when rebuilding them would be uneconomic.",
                 "Build proprietary technology where it creates defensible value.",
                 "Treat security, data rights, interoperability and professional trust as core requirements from the start.",
-              ].map((x) => <li key={x} className="flex gap-2"><span className="text-[var(--bronze)]" aria-hidden>◆</span>{x}</li>)}
+              ].map((x) => <li key={x} className="flex gap-2"><span className="text-[var(--accent-soft)]" aria-hidden>◆</span>{x}</li>)}
             </ul>
           </Panel>
           <Panel title="Risks worth respecting">
@@ -261,7 +261,7 @@ export function RoadmapPage() {
       </div>
 
       <div className="mt-6 rounded-xl bg-[var(--ink)] px-6 py-6 text-[var(--text)]">
-        <p className="text-xs font-semibold text-[var(--bronze-bright)]">The complete vision · section 14</p>
+        <p className="text-xs font-semibold text-[var(--accent-soft)]">The complete vision · section 14</p>
         <div className="mt-3 grid gap-4 sm:grid-cols-3">
           {([
             ["Create", "Site intelligence, feasibility, regulations, architecture, CAD, BIM, engineering, validation and visualisation."],

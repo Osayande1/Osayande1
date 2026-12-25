@@ -1,11 +1,16 @@
 import type { ReactNode } from "react";
+// VERCEL PORT ONLY: the official logo travels as base64 data URIs from
+// ./logo-images (generated from the Space's .jpg files) instead of binary
+// imports, because the GitHub snapshot push accepts UTF-8 text only.
+import { archsphereLogo, archsphereLogoCompact } from "./logo-images";
 
 export type AppIconName =
   | "home" | "projects" | "intelligence" | "site" | "studio" | "engineering"
   | "build" | "connect" | "twin" | "roadmap" | "admin" | "more" | "plus"
   | "search" | "bell" | "help" | "layers" | "record" | "documents"
   | "inspector" | "check" | "alert" | "money" | "schedule" | "model"
-  | "external" | "chevron" | "close" | "menu" | "focus" | "grid";
+  | "external" | "chevron" | "close" | "menu" | "focus" | "grid"
+  | "user" | "building" | "shield" | "globe" | "palette" | "info" | "lock";
 
 const PATHS: Record<AppIconName, ReactNode> = {
   home: <><path d="m3 11 9-8 9 8" /><path d="M5 9.5V21h14V9.5" /><path d="M9.5 21v-6h5v6" /></>,
@@ -39,6 +44,13 @@ const PATHS: Record<AppIconName, ReactNode> = {
   menu: <path d="M4 7h16M4 12h16M4 17h16" />,
   focus: <><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" /><circle cx="12" cy="12" r="3" /></>,
   grid: <><rect x="4" y="4" width="7" height="7" rx="1" /><rect x="13" y="4" width="7" height="7" rx="1" /><rect x="4" y="13" width="7" height="7" rx="1" /><rect x="13" y="13" width="7" height="7" rx="1" /></>,
+  user: <><circle cx="12" cy="8" r="3.6" /><path d="M4.5 20c.8-3.6 3.8-5.5 7.5-5.5s6.7 1.9 7.5 5.5" /></>,
+  building: <><path d="M5 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16" /><path d="M15 9h3a1.5 1.5 0 0 1 1.5 1.5V21" /><path d="M3 21h18" /><path d="M8.5 7h3M8.5 11h3M8.5 15h3" /></>,
+  shield: <><path d="M12 3l7 2.6V11c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V5.6Z" /><path d="m9 11.5 2.2 2.2L15.5 9.5" /></>,
+  globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.7 2.6 4 5.7 4 9s-1.3 6.4-4 9c-2.7-2.6-4-5.7-4-9s1.3-6.4 4-9Z" /></>,
+  palette: <><circle cx="12" cy="12" r="9" /><circle cx="8" cy="10" r="1.3" fill="currentColor" stroke="none" /><circle cx="12" cy="7.5" r="1.3" fill="currentColor" stroke="none" /><circle cx="16" cy="10" r="1.3" fill="currentColor" stroke="none" /><path d="M12 21c4.5 0 9-3.6 9-9" /></>,
+  info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v5" /><circle cx="12" cy="7.8" r="1.1" fill="currentColor" stroke="none" /></>,
+  lock: <><rect x="5" y="10.5" width="14" height="9.5" rx="2" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" /><circle cx="12" cy="15.2" r="1.4" fill="currentColor" stroke="none" /></>,
 };
 
 export function AppIcon({ name, className = "h-5 w-5" }: { name: AppIconName; className?: string }) {
@@ -63,14 +75,30 @@ export function divisionIcon(id: string): AppIconName {
   }
 }
 
-export function BrandMark({ className = "h-10 w-10" }: { className?: string }) {
+/**
+ * The official ARCHSPHERE logo — the founder's exact image: a silver-and-blue
+ * letter A with small white buildings inside it, in front of a blue globe
+ * with a silver orbit ring, above ARCH (white) SPHERE (blue) and the tagline
+ * "ARCHITECTURE. INTELLIGENCE. ENGINEERING. CONSTRUCTION."
+ *
+ * The image carries its own deep-blue ground, so it is always shown whole —
+ * never cropped, never distorted (height follows the 3:2 image) — as a
+ * deep-blue plate that stays clear and readable on light and dark surfaces
+ * alike, from splash size down to header size. Callers set the width only.
+ * One component everywhere: splash, landing header, sign-in and app header.
+ */
+export function BrandMark({ className = "w-36", decorative = false, variant = "full" }: {
+  className?: string; decorative?: boolean;
+  /* "full" keeps the tagline (splash size only, where it is readable);
+     "compact" is the emblem + ARCHSPHERE wordmark without the tiny
+     tagline, for headers — clear and readable at small sizes. */
+  variant?: "full" | "compact";
+}) {
+  const compact = variant === "compact";
   return (
-    <span className={`relative inline-flex shrink-0 items-center justify-center ${className}`} aria-hidden>
-      <span className="absolute inset-0 rounded-full border border-[color-mix(in_srgb,var(--accent)_90%,transparent)] shadow-[0_0_18px_color-mix(in_srgb,var(--accent)_35%,transparent)]" />
-      <span className="absolute inset-[15%] rounded-full border border-[color-mix(in_srgb,var(--accent)_35%,transparent)]" />
-      <span className="absolute inset-x-0 top-1/2 h-px bg-[color-mix(in_srgb,var(--accent)_55%,transparent)]" />
-      <span className="absolute inset-y-0 left-1/2 w-px bg-[color-mix(in_srgb,var(--accent)_35%,transparent)]" />
-      <span className="h-[34%] w-[34%] rotate-45 border border-[var(--bronze-bright)] bg-[color-mix(in_srgb,var(--bronze)_25%,transparent)] shadow-[0_0_14px_color-mix(in_srgb,var(--bronze)_45%,transparent)]" />
-    </span>
+    <img decoding="async" src={compact ? archsphereLogoCompact : archsphereLogo}
+      width={compact ? 1420 : 1536} height={compact ? 735 : 1024} draggable={false}
+      alt={decorative ? "" : "ARCHSPHERE — Architecture. Intelligence. Engineering. Construction."}
+      className={`${className} h-auto shrink-0 select-none rounded-xl bg-[#102A56] shadow-[0_2px_16px_rgba(16,42,86,0.35)] ring-1 ring-[#2563EB]/40`} />
   );
 }

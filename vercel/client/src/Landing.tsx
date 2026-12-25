@@ -1,14 +1,16 @@
+import { Fragment, useState, type FormEvent, type ReactNode } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
 // VERCEL PORT ONLY: the Hatch Space imports responsive binary image
 // variants here. The GitHub snapshot push accepts UTF-8 text only, so the
 // port uses the command-centre image as a base64 data URI from
 // ./cover-images (1024w) instead of binary files. Single size: no srcSet.
 import { commandCentre as heroImg, commandCentre as hero640, commandCentre as hero1600 } from "./cover-images";
-import { Fragment, useState, type FormEvent, type ReactNode } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { DIVISIONS, STAGES } from "./data";
 import { COMMISSIONS, PLANS, ngn, planAmount, type PlanInfo } from "./plans";
 import { FIELDS } from "./ui";
+import { BrandMark } from "./AppIcons";
+import { blueWhiteVars } from "./brand";
 import type { AppUser } from "./Auth";
 
 /**
@@ -37,17 +39,6 @@ function goTo(id: string) {
   document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-function Mark({ size = "h-9 w-9" }: { size?: string }) {
-  return (
-    <span className={`relative flex ${size} shrink-0 items-center justify-center`} aria-hidden>
-      <span className="absolute inset-0 rounded-full border border-[var(--bronze)]" />
-      <span className="absolute inset-x-0 top-1/2 h-px bg-[color-mix(in_srgb,var(--bronze)_55%,transparent)]" />
-      <span className="absolute inset-y-0 left-1/2 w-px bg-[color-mix(in_srgb,var(--bronze)_35%,transparent)]" />
-      <span className="h-3.5 w-3.5 rotate-45 border border-[var(--bronze)] bg-[color-mix(in_srgb,var(--bronze)_18%,transparent)]" />
-    </span>
-  );
-}
-
 /** One calm line per division: what it does in the workspace today. */
 const DIVISION_DOES: Record<string, string> = {
   intelligence: "Eleven specialised agents answer from your own records — facts, assumptions, estimates and cited sources kept apart.",
@@ -61,27 +52,28 @@ const DIVISION_DOES: Record<string, string> = {
 
 const WORKING_TODAY = [
   "All seven divisions on one shared project record, for any country and project type",
-  "Place, live weather and typical climate, feasibility and constraints scoring",
+  "Site: map-centred layers — boundary, setbacks, terrain, access, sun, flood and planning — with live weather, typical climate and feasibility",
+  "Studio: 2D floor-plan drafting and 3D modelling around one canvas, with elevations, sections, site plan, layers, dimensions, properties, drawing sheets and revision control",
+  "Engineering: structural, civil, electrical, mechanical, HVAC, plumbing, drainage and fire protection — analysis, calculation sheets, validation register and coordination",
   "Space/component model with priced takeoff, BOQ, programme and procurement",
-  "Engineering checks, clash flags, the Building Intelligence Graph and impact trail",
   "Intelligence agents grounded in your records, with stated uncertainty",
   "Supplier directory, quotation rounds, documents, phone field mode, Billing centre",
 ];
 
 const ON_ROADMAP = [
-  "Full 2D CAD and 3D/BIM authoring; photorealistic ray-traced visualisation",
-  "Authoritative GIS layers — boundaries, flood, terrain and planning feeds",
-  "Structural/MEP analysis exchange (SAF/IFC) and MEP solid clash",
+  "Full CAD/BIM authoring beyond today's drafting and model — DWG import, alignments, photorealistic ray-traced visualisation",
+  "Authority-issued GIS feeds and satellite imagery — cadastral boundaries, floodplain, surveyed contours and planning maps from the responsible authority",
+  "Certified structural/MEP analysis exchange (SAF/IFC) and MEP solid clash — today's sheets are preliminary, with a named checker",
   "Drawing and document-content interpretation by Intelligence",
   "Live sensor and energy feeds for Twin; payments and accounting integrations",
-  "Paystack/Flutterwave checkout — built, awaiting the founder's publishable key",
+  "Flutterwave checkout — built, not yet connected (Paystack is connected live; see Pricing)",
 ];
 
 const FAQS: [string, string][] = [
   ["What is ARCHSPHERE, in one sentence?",
    "One connected platform for the whole life of any project, in any country — houses, towers, bridges, roads, hospitals and infrastructure: place, weather, feasibility, design, engineering, cost, procurement, construction, handover and operations on one record."],
   ["What works today, and what's still being built?",
-   "All seven divisions run on real project data today; full CAD/BIM authoring, authoritative GIS and photorealistic visualisation are roadmap. The “What works today” section above keeps the two apart, and the workspace labels them the same way."],
+   "All seven divisions run on real project data today — Site layers and climate, Studio drafting, 3D, sheets and revisions, Engineering disciplines, calculations, validation and coordination. Full CAD/BIM authoring beyond that, authority-issued GIS and satellite feeds, and photorealistic visualisation are roadmap. The “What works today” section above keeps the two apart, and the workspace labels them the same way."],
   ["How does the AI avoid making things up?",
    "Intelligence reads only the facts stored in your workspace, shows its arithmetic, names missing information instead of assuming it, and never invents soil results, approvals, regulation numbers or market prices. Every brief is guidance, not professional approval."],
   ["Is it built for my country — and only for houses?",
@@ -120,7 +112,7 @@ export function Landing({ onEnter, onAuth, user, onSignOut, theme, onToggleTheme
 
   if (legal) {
     return (
-      <div className="archsphere-theme min-h-screen bg-[var(--bg)] text-[var(--text)]" data-theme={theme}>
+      <div style={blueWhiteVars(theme)} className="archsphere-theme min-h-screen bg-[var(--bg)] text-[var(--text)]" data-theme={theme}>
         <PublicHeader onNav={(id) => { setLegal(null); setTimeout(() => goTo(id), 50); }} onAuth={onAuth} user={user} isOwner={isOwner} onEnter={onEnter} menu={menu} setMenu={setMenu} theme={theme} onToggleTheme={onToggleTheme} />
         <LegalPage which={legal} onBack={() => setLegal(null)} />
         <PublicFooter onNav={(id) => { setLegal(null); setTimeout(() => goTo(id), 50); }} onLegal={setLegal} onRequest={request} onEnter={onEnter} isOwner={isOwner} onAuth={onAuth} user={user} onSignOut={onSignOut} />
@@ -129,17 +121,20 @@ export function Landing({ onEnter, onAuth, user, onSignOut, theme, onToggleTheme
   }
 
   return (
-    <div className="archsphere-theme min-h-screen bg-[var(--bg)] text-[var(--text)]" data-theme={theme}>
+    <div style={blueWhiteVars(theme)} className="archsphere-theme min-h-screen bg-[var(--bg)] text-[var(--text)]" data-theme={theme}>
       <PublicHeader onNav={goTo} onAuth={onAuth} user={user} isOwner={isOwner} onEnter={onEnter} menu={menu} setMenu={setMenu} theme={theme} onToggleTheme={onToggleTheme} />
 
       {/* ---------- Hero ---------- */}
-      <section className="mx-auto grid max-w-6xl items-center gap-6 px-5 pb-12 pt-5 sm:pt-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-8 lg:pb-16">
+      <section className="on-dark relative overflow-hidden bg-[#102A56]">
+        <div className="pointer-events-none absolute inset-0 bg-blueprint opacity-60" aria-hidden />
+        <div className="relative mx-auto grid max-w-6xl items-center gap-6 px-5 pb-12 pt-8 sm:pt-12 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-8 lg:pb-16">
         <div>
-          <p className="text-xs font-semibold text-[var(--bronze)]">
-            ARCHITECTURE · ENGINEERING · CONSTRUCTION
+          <p className="text-xs font-semibold tracking-[0.14em] text-[var(--accent-soft)]">
+            PREMIUM ARCHITECTURAL BLUE &amp; WHITE
           </p>
-          <h1 className="mt-4 text-4xl font-bold leading-[1.05] tracking-tight sm:text-5xl">
-            The whole life of a building, in one platform.
+          <h1 className="mt-4 text-4xl font-bold leading-[1.05] tracking-tight text-[var(--text)] sm:text-5xl">
+            Design. Engineer. Build. Operate.{" "}
+            <span className="text-[var(--accent-soft)]">One ecosystem.</span>
           </h1>
           <p className="mt-5 max-w-xl text-base leading-relaxed text-[var(--dim)] sm:text-lg">
             Land, site, design, engineering, cost, procurement, construction and operations —
@@ -166,16 +161,26 @@ export function Landing({ onEnter, onAuth, user, onSignOut, theme, onToggleTheme
           <p className="mt-4 text-sm text-[var(--dim)]">
             Explorer is free. Your workspace starts clean and private — no demonstration data in it.
           </p>
+          <dl className="mt-7 grid max-w-md grid-cols-3 gap-4 border-t border-[var(--border)] pt-5">
+            {([["7", "connected divisions"], ["249", "countries & territories"], ["1", "building intelligence graph"]] as [string, string][]).map(([n, label]) => (
+              <div key={label}>
+                <dt className="sr-only">{label}</dt>
+                <dd className="text-2xl font-bold tracking-tight text-[var(--text)]">{n}</dd>
+                <dd className="mt-0.5 text-[12px] leading-snug text-[var(--dim)]">{label}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
 
         <div className="order-first lg:order-none">
           <figure>
-            <img src={heroImg}
+            <img decoding="async" src={heroImg} srcSet={`${hero640} 640w, ${heroImg} 1024w, ${hero1600} 1600w`}
               sizes="(max-width: 1024px) 100vw, 680px" fetchPriority="high"
               alt="Exploded architectural model showing site, structure, services, interiors, facade and landscape as connected layers"
               className="aspect-video w-full rounded-xl border border-[var(--border)] object-cover" />
             <figcaption className="mt-2 font-mono text-[11px] tracking-wide text-[var(--dim)]">Concept illustration — every layer of one project, connected</figcaption>
           </figure>
+        </div>
         </div>
       </section>
 
@@ -205,7 +210,7 @@ export function Landing({ onEnter, onAuth, user, onSignOut, theme, onToggleTheme
         <ol className="mt-8 divide-y divide-[var(--border)] border-y border-[var(--border)]">
           {DIVISIONS.map((d) => (
             <li key={d.id} className="grid gap-1 py-4 sm:grid-cols-[3rem_minmax(0,14rem)_minmax(0,1fr)] sm:items-baseline sm:gap-4">
-              <span className="font-mono text-sm font-semibold text-[var(--bronze)]">{d.code}</span>
+              <span className="font-mono text-sm font-semibold text-[var(--accent-soft)]">{d.code}</span>
               <span>
                 <span className="block text-lg font-bold tracking-tight">{d.name}</span>
                 <span className="block text-sm text-[var(--dim)]">{d.tagline}</span>
@@ -402,7 +407,7 @@ function PricingSection({ user, isOwner, onEnter, onAuth, onRequest }: {
               {groups.map(([category, title]) => (
                 <Fragment key={category}>
                   <tr className="bg-[var(--surface-2)]">
-                    <th scope="colgroup" colSpan={4} className="px-4 py-2 text-xs font-semibold text-[var(--bronze)] sm:px-5">
+                    <th scope="colgroup" colSpan={4} className="px-4 py-2 text-xs font-semibold text-[var(--accent-soft)] sm:px-5">
                       {title}
                     </th>
                   </tr>
@@ -469,9 +474,11 @@ function PricingSection({ user, isOwner, onEnter, onAuth, onRequest }: {
           </p>
           <p>
             <strong className="text-[var(--text)]">Payment.</strong>{" "}
-            Paystack / Flutterwave: <strong className="text-[var(--text)]">Not connected</strong> yet.
-            Until the founder connects a publishable key, paid plans are invoice-first in
-            NGN; regional prices will be published per market rather than converted by guesswork.
+            Paystack: <strong className="text-[var(--text)]">Connected live</strong> — checkout
+            is on in NGN, and a plan activates only after Paystack confirms the payment
+            server-to-server. Flutterwave is built but not yet connected. Paid plans are
+            invoice-first in NGN; regional prices will be published per market rather than
+            converted by guesswork.
           </p>
         </div>
       </div>
@@ -490,14 +497,10 @@ function PublicHeader({ onNav, onAuth, user, isOwner, onEnter, menu, setMenu, th
 }) {
   return (
     <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_94%,transparent)] pt-safe backdrop-blur">
-      <div className="mx-auto flex min-w-0 max-w-6xl items-center gap-2 px-3 py-3 sm:gap-3 sm:px-5">
+      <div className="mx-auto flex min-w-0 max-w-6xl items-center gap-2 px-3 py-2 sm:gap-3 sm:px-5">
         <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-          className="flex min-h-11 shrink-0 items-center gap-2 sm:gap-2.5" aria-label="ARCHSPHERE — back to top">
-          <Mark />
-          <span className="text-left">
-            <span className="block whitespace-nowrap font-mono text-[12px] font-semibold leading-none tracking-[0.08em] sm:text-sm sm:tracking-[0.18em]">ARCHSPHERE</span>
-            <span className="mt-1 hidden whitespace-nowrap font-mono text-[11px] leading-none tracking-[0.24em] text-[var(--dim)] min-[520px]:block">ARCHITECTURE SPHERE</span>
-          </span>
+          className="flex shrink-0 items-center" aria-label="ARCHSPHERE — back to top">
+          <BrandMark decorative variant="compact" className="w-[128px] min-[440px]:w-[148px] sm:w-[172px]" />
         </button>
         <nav className="ml-auto hidden items-center gap-0.5 lg:flex" aria-label="Launch page">
           {NAV.map(([id, label]) => (
@@ -592,10 +595,7 @@ function PublicFooter({ onNav, onLegal, onRequest, onEnter, isOwner, onAuth, use
     <footer className="border-t border-[var(--border)] bg-[var(--surface)]">
       <div className="mx-auto grid max-w-6xl gap-10 px-5 py-12 sm:grid-cols-2 lg:grid-cols-[minmax(0,5fr)_minmax(0,2fr)_minmax(0,2fr)_minmax(0,3fr)]">
         <div>
-          <div className="flex items-center gap-2.5">
-            <Mark />
-            <span className="font-mono text-sm font-semibold tracking-[0.18em]">ARCHSPHERE</span>
-          </div>
+          <BrandMark variant="compact" className="w-[196px] max-w-full" />
           <p className="mt-4 max-w-sm text-sm leading-relaxed text-[var(--dim)]">
             The whole life of a building, in one platform — land to maintenance, one record.
           </p>

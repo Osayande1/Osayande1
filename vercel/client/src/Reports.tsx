@@ -42,7 +42,7 @@ export function ReportsPanel({ data }: { data: Detail }) {
       <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {REPORTS.map((r) => (
           <button key={r.kind} type="button" disabled={!ready}
-            className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-4 py-3 text-left hover:border-[color-mix(in_srgb,var(--bronze)_70%,transparent)] disabled:opacity-50"
+            className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-4 py-3 text-left hover:border-[color-mix(in_srgb,var(--accent)_70%,transparent)] disabled:opacity-50"
             onClick={() => {
               downloadReport(r.kind, data, connected.data!, ops.data!);
               setMsg(`${r.label} downloaded — generated ${fmtDate(data.today)} from the live project record.`);

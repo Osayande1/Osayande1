@@ -61,7 +61,7 @@ export function FieldMode({ projects, currentProjectId, onSelectProject, onCreat
             <AppIcon name="build" className="h-6 w-6" />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold text-[var(--bronze-bright)]">Field mode · on site</p>
+            <p className="text-xs font-semibold text-[var(--accent-soft)]">Field mode · on site</p>
             <h1 className="mt-0.5 page-title">Photos, inspections, tasks, approvals</h1>
             <p className="mt-0.5 text-sm text-[var(--dim)]">
               Everything here writes to the same record the office, the BOQ and the agents read.

@@ -160,10 +160,10 @@ export function BoqControlPanel({ data, invalidate }: { data: Detail; invalidate
                   const oldAmt = (x.oldQuantity ?? 0) * (x.oldRate ?? 0);
                   const newAmt = (x.newQuantity ?? x.oldQuantity ?? 0) * (x.newRate ?? x.oldRate ?? 0);
                   return (
-                    <li key={x.id} className={`rounded-xl border px-3.5 py-3 ${x.status === "pending" ? "border-[color-mix(in_srgb,var(--bronze)_60%,transparent)]" : "border-[var(--border)] opacity-80"}`}>
+                    <li key={x.id} className={`rounded-xl border px-3.5 py-3 ${x.status === "pending" ? "border-[color-mix(in_srgb,var(--accent)_60%,transparent)]" : "border-[var(--border)] opacity-80"}`}>
                       <div className="flex flex-wrap items-baseline gap-2">
                         <span className="min-w-0 flex-1 font-semibold">{x.title}</span>
-                        <span className={`font-mono text-[11px] font-bold ${x.status === "pending" ? "text-[var(--bronze-bright)]" : x.status === "approved" ? "text-[var(--success)]" : "text-[var(--danger)]"}`}>
+                        <span className={`font-mono text-[11px] font-bold ${x.status === "pending" ? "text-[var(--accent-soft)]" : x.status === "approved" ? "text-[var(--success)]" : "text-[var(--danger)]"}`}>
                           {x.status.toUpperCase()}{x.decidedBy ? ` · ${x.decidedBy.toUpperCase()}` : ""}
                         </span>
                       </div>

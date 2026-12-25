@@ -106,8 +106,8 @@ export function MarketPage({ onOpenProjectTab, onOpenConnect }: { onOpenProjectT
           </p>
         </details>
       </div>
-      <div className="rounded-md border border-[color-mix(in_srgb,var(--bronze)_45%,transparent)] bg-[var(--bronze)]/[0.07] px-4 py-3" role="status">
-        <p className="text-xs font-semibold text-[var(--bronze-bright)]">
+      <div className="rounded-md border border-[color-mix(in_srgb,var(--accent)_45%,transparent)] bg-[var(--accent)]/[0.07] px-4 py-3" role="status">
+        <p className="text-xs font-semibold text-[var(--accent-soft)]">
           Live feed: {data.feed.connected ? "connected" : "not connected"}
         </p>
         <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">{data.feed.note}</p>
@@ -221,7 +221,7 @@ export function MarketPage({ onOpenProjectTab, onOpenConnect }: { onOpenProjectT
         ) : (
           <ul className="mt-3 space-y-2">
             {data.exposure.map((e, i) => (
-              <li key={i} className="flex flex-wrap items-center gap-3 rounded-md border border-[color-mix(in_srgb,var(--bronze)_40%,transparent)] bg-[var(--bronze)]/[0.06] px-3.5 py-3">
+              <li key={i} className="flex flex-wrap items-center gap-3 rounded-md border border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-[var(--accent)]/[0.06] px-3.5 py-3">
                 <div className="min-w-0 flex-1">
                   <p className="font-bold">{e.material} — {e.projectName}</p>
                   <p className="text-[13px] leading-relaxed text-[var(--dim)]">
@@ -229,6 +229,7 @@ export function MarketPage({ onOpenProjectTab, onOpenConnect }: { onOpenProjectT
                     latest recorded {money(e.priceCurrency, e.latestPrice)}/{e.latestUnit} effective {fmtDate(e.priceDate)}
                     {e.lastConfirmedDate ? `, last confirmed ${fmtDate(e.lastConfirmedDate)}` : ""}
                     {e.stale ? " — STALE (>30 days since confirmation)" : ""} ({SOURCE_LABEL[e.sourceType] ?? e.sourceType}
+                    {e.source ? `, source ${e.source}` : ""}, location {e.location}
                     {e.supplier ? `, ${e.supplier}` : ""}{e.supplierLocation ? ` (${e.supplierLocation})` : ""}, verification {e.verificationStatus}).
                     {e.estimatedExpenditure != null
                       ? <> Estimated expenditure for the {e.unitMatchedLines} unit-matched line{e.unitMatchedLines === 1 ? "" : "s"}:{" "}
@@ -280,7 +281,7 @@ function PriceRow({ p, refresh, setError }: { p: Price; refresh: () => void; set
     onError: (e) => setError(errMsg(e, "Couldn't request an update.")),
   });
   const statusCls = p.verificationStatus === "verified" ? "text-[var(--success)]"
-    : p.stale || p.verificationStatus === "stale" ? "text-[var(--danger-soft)]" : "text-[var(--bronze-bright)]";
+    : p.stale || p.verificationStatus === "stale" ? "text-[var(--danger-soft)]" : "text-[var(--accent-soft)]";
   return (
     <tr className="border-b border-[var(--border)] align-top">
       <td className="py-2.5 pr-3">
@@ -346,7 +347,7 @@ function PriceChart({ history }: { history: Price[] }) {
         <polyline points={points} fill="none" stroke="var(--accent)" strokeWidth="2.5" />
         {history.map((p, i) => (
           <g key={p.id}>
-            <circle cx={x(i)} cy={y(p.price)} r="4" fill={p.verificationStatus === "verified" ? "var(--success)" : "var(--bronze-bright)"} />
+            <circle cx={x(i)} cy={y(p.price)} r="4" fill={p.verificationStatus === "verified" ? "var(--success)" : "var(--accent)"} />
             <text x={x(i)} y={y(p.price) - 10} textAnchor="middle" fill="var(--text)" fontSize="11" fontFamily="IBM Plex Mono, monospace">
               {p.price.toLocaleString()}
             </text>
@@ -385,7 +386,7 @@ function Forecast({ history }: { history: Price[] }) {
   const verifiedShare = history.filter((p) => p.verificationStatus === "verified").length / n;
   return (
     <div className="mt-3 rounded-md border border-dashed border-[var(--border-strong)] px-3.5 py-3">
-      <p className="text-xs font-semibold text-[var(--bronze-bright)]">Forecast — estimate, not a guaranteed price</p>
+      <p className="text-xs font-semibold text-[var(--accent-soft)]">Forecast — estimate, not a guaranteed price</p>
       <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
         Trend over {history[0]!.priceDate} → {last.priceDate} ({n} observations) points to roughly{" "}
         <span className="font-bold">{money(last.currency, in90)}/{last.unit}</span> in 90 days if the recorded
@@ -427,11 +428,13 @@ function RecordPrice({ materials, refresh }: { materials: string[]; refresh: () 
   });
   const set = (k: string, v: string) => setF({ ...f, [k]: v });
   return (
-    <Panel title="Record a price" sub="From a supplier quotation, a verified submission, a market survey or a manufacturer feed. Source and date are required — a price without them is not intelligence.">
+    <Panel title="Record a price" sub="From a supplier quotation, a verified submission, a market survey or a manufacturer feed. Source, location and effective date are required — a price without them is not intelligence.">
       <form className="mt-3 grid gap-2 sm:grid-cols-2" onSubmit={(e: FormEvent) => {
         e.preventDefault();
         if (!(Number(f.price) > 0)) { setError("Enter the price."); return; }
+        if (!f.country.trim()) { setError("Name the country this price applies to — prices are location-specific."); return; }
         if (!f.source.trim()) { setError("Name the source of this price."); return; }
+        if (!f.priceDate) { setError("Give the effective date of this price."); return; }
         save.mutate();
       }}>
         <Field label="Material">
@@ -447,7 +450,7 @@ function RecordPrice({ materials, refresh }: { materials: string[]; refresh: () 
         <Field label="Range low (optional)"><input type="number" value={f.priceLow} onChange={(e) => set("priceLow", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.priceLow} /></Field>
         <Field label="Range high (optional)"><input type="number" value={f.priceHigh} onChange={(e) => set("priceHigh", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.priceHigh} /></Field>
         <Field label="Currency"><input value={f.currency} onChange={(e) => set("currency", e.target.value.toUpperCase())} className={inputCls} {...FIELDS.saveMaterialPrice.currency} /></Field>
-        <Field label="Country"><input value={f.country} onChange={(e) => set("country", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.country} placeholder="Prices are country-specific" /></Field>
+        <Field label="Country (required)"><input value={f.country} onChange={(e) => set("country", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.country} placeholder="Prices are country-specific" /></Field>
         <Field label="State / region"><input value={f.region} onChange={(e) => set("region", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.region} /></Field>
         <Field label="City / local market"><input value={f.city} onChange={(e) => set("city", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.city} /></Field>
         <Field label="Supplier"><input value={f.supplier} onChange={(e) => set("supplier", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.supplier} /></Field>
@@ -456,7 +459,7 @@ function RecordPrice({ materials, refresh }: { materials: string[]; refresh: () 
         <Field label="Delivery location"><input value={f.deliveryLocation} onChange={(e) => set("deliveryLocation", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.deliveryLocation} /></Field>
         <Field label="Delivery charge (optional)"><input type="number" value={f.deliveryCharge} onChange={(e) => set("deliveryCharge", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.deliveryCharge} /></Field>
         <Field label="Source (required)"><input value={f.source} onChange={(e) => set("source", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.source} placeholder="e.g. Supplier quotation Q-118, market survey" /></Field>
-        <Field label="Effective date"><input type="date" value={f.priceDate} onChange={(e) => set("priceDate", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.priceDate} /></Field>
+        <Field label="Effective date (required)"><input type="date" value={f.priceDate} onChange={(e) => set("priceDate", e.target.value)} className={inputCls} {...FIELDS.saveMaterialPrice.priceDate} /></Field>
         <Field label="Last confirmed date"><input type="date" value={f.lastConfirmedDate} onChange={(e) => set("lastConfirmedDate", e.target.value)} className={inputCls} aria-label="Last confirmed date" /></Field>
         <Field label="Source type">
           <select aria-label="Source type" value={f.sourceType} onChange={(e) => set("sourceType", e.target.value)} className={selectCls}>
@@ -759,7 +762,7 @@ function LocalCategories({ data, refresh }: { data: Market; refresh: () => void 
       {data.categories.length > 0 && (
         <ul className="mt-3 flex flex-wrap gap-2">
           {data.categories.map((c) => (
-            <li key={c.id} className="inline-flex items-center gap-2 rounded-full border border-[color-mix(in_srgb,var(--bronze)_50%,transparent)] py-1 pl-3 pr-1 text-xs font-bold text-[var(--bronze-bright)]">
+            <li key={c.id} className="inline-flex items-center gap-2 rounded-full border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] py-1 pl-3 pr-1 text-xs font-bold text-[var(--accent-soft)]">
               {c.name}{c.note ? <span className="font-normal text-[var(--dim)]">{c.note}</span> : null}
               <button type="button" aria-label={`Remove category ${c.name}`} onClick={() => remove.mutate(c.id)}
                 className="min-h-7 rounded-full px-2 text-[var(--dim)] hover:text-[var(--danger-soft)]">✕</button>
@@ -798,6 +801,7 @@ function SupplierFeedsPanel({ onChanged }: { onChanged: () => void }) {
   const [format, setFormat] = useState<"json" | "csv">("json");
   const [mapping, setMapping] = useState({ materialColumn: "", priceColumn: "", currencyColumn: "", currencyFixed: "", dateColumn: "", unitColumn: "", countryFixed: "", countryCodeFixed: "" });
   const [showMapping, setShowMapping] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [runResult, setRunResult] = useState<ApiResponse<typeof api, "runSupplierFeed"> | null>(null);
@@ -869,7 +873,7 @@ function SupplierFeedsPanel({ onChanged }: { onChanged: () => void }) {
               <Field label="Fixed currency (3 letters)"><input value={mapping.currencyFixed} onChange={(e) => setMapping({ ...mapping, currencyFixed: e.target.value })} className={inputCls} {...FIELDS.saveSupplierFeed.currencyFixed} placeholder="e.g. USD" /></Field>
               <Field label="Date column"><input value={mapping.dateColumn} onChange={(e) => setMapping({ ...mapping, dateColumn: e.target.value })} className={inputCls} {...FIELDS.saveSupplierFeed.dateColumn} placeholder="priceDate" /></Field>
               <Field label="Unit column"><input value={mapping.unitColumn} onChange={(e) => setMapping({ ...mapping, unitColumn: e.target.value })} className={inputCls} {...FIELDS.saveSupplierFeed.unitColumn} placeholder="unit" /></Field>
-              <Field label="Fixed country"><input value={mapping.countryFixed} onChange={(e) => setMapping({ ...mapping, countryFixed: e.target.value })} className={inputCls} {...FIELDS.saveSupplierFeed.countryFixed} placeholder="e.g. United States" /></Field>
+              <Field label="Fixed country (required if rows omit country)"><input value={mapping.countryFixed} onChange={(e) => setMapping({ ...mapping, countryFixed: e.target.value })} className={inputCls} {...FIELDS.saveSupplierFeed.countryFixed} placeholder="e.g. United States" /></Field>
               <Field label="Fixed country code"><input value={mapping.countryCodeFixed} onChange={(e) => setMapping({ ...mapping, countryCodeFixed: e.target.value })} className={inputCls} {...FIELDS.saveSupplierFeed.countryCodeFixed} placeholder="e.g. US" /></Field>
             </div>
           )}
@@ -910,7 +914,26 @@ function SupplierFeedsPanel({ onChanged }: { onChanged: () => void }) {
                 <button type="button" disabled={run.isPending} onClick={() => run.mutate(f.id)} className={primaryBtn}>
                   {run.isPending ? "Running…" : "Run now"}
                 </button>
-                <button type="button" disabled={del.isPending} onClick={() => { if (window.confirm(`Delete feed "${f.name}"? Prices it already submitted stay in the verification queue.`)) del.mutate(f.id); }} className={ghostBtn}>Delete feed</button>
+                {confirmDeleteId === f.id ? (
+                  <>
+                    <span className="self-center text-sm font-semibold">
+                      Delete feed “{f.name}”? Prices it already submitted stay in the verification queue.
+                    </span>
+                    <button type="button" disabled={del.isPending}
+                      onClick={() => { setConfirmDeleteId(null); del.mutate(f.id); }}
+                      className="min-h-11 rounded-md border border-[color-mix(in_srgb,var(--danger)_50%,transparent)] px-4 text-sm font-bold text-[var(--danger-soft)] disabled:opacity-60">
+                      Yes, delete feed
+                    </button>
+                    <button type="button" onClick={() => setConfirmDeleteId(null)} className={ghostBtn}>
+                      Keep feed
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" disabled={del.isPending}
+                    onClick={() => setConfirmDeleteId(f.id)} className={ghostBtn}>
+                    Delete feed
+                  </button>
+                )}
               </div>
             </li>
           ))}

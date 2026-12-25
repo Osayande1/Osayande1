@@ -119,8 +119,10 @@ The client is prebuilt: after changing client code, run
 `bun ./scripts/build-client.mjs` in this directory and commit
 `client/dist/` to GitHub. The Vercel build step
 (`node scripts/sync-from-github.mjs`, from the `build` script) fetches
-the four files too large for the connector upload — `server/src/actions.ts`
-and the three `client/dist/` files — from raw.githubusercontent.com,
+the six files too large for the connector upload — `server/src/actions.ts`,
+`server/src/schema.ts`, `client/src/cover-images.ts`,
+`client/src/example-images.ts`, `client/src/logo-images.ts` and
+`client/src/division-images.ts` — from raw.githubusercontent.com,
 pinned to the commit SHA in that script; update the SHA there whenever
 the client is rebuilt or `actions.ts` changes. It then runs
 `scripts/setup-db.mjs --if-missing`, which creates the database in the
@@ -139,7 +141,15 @@ by `./vercel-shim.js`, explicit `.js` import extensions, founder-email
 owner rule in `actions.ts`); `client/src/covers.tsx` and
 `client/src/Landing.tsx` (cover images from `./cover-images` base64
 data URIs instead of binary `.webp` files); `client/src/cover-images.ts`
-itself (generated from the Space's `*-1024.webp` covers);
+itself (generated from the Space's `*-1024.webp` covers, plus the
+`workspaceHome` image); `client/src/logo-images.ts` (official logo as
+base64 data URIs, used by `AppIcons.tsx` for the BrandMark) and
+`client/src/division-images.ts` (skyscraper + office for `DivisionHeader.tsx`,
+kept out of `./example-images` so the main bundle stays small);
+`client/src/Structures.tsx` (example images via dynamic import, as in
+`covers.tsx`) and `client/src/divisions/Build.tsx` (construction cover
+straight from `./cover-images`, since the port's `covers.tsx` cannot
+export the sync `COVERS` map);
 `client/src/assets/fonts/` (build-time input only — the fonts are
 inlined into the built CSS and the `.woff2` files are never committed
 or uploaded). Re-syncing from the Space must re-apply these; see

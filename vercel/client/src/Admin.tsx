@@ -64,7 +64,7 @@ export function AdminPage({ onOpenProject, onRoadmap }: {
 
   return (
     <div className="mx-auto max-w-6xl px-5 pb-20 pt-8">
-      <p className="text-xs font-semibold text-[var(--bronze)]">Administration</p>
+      <p className="text-xs font-semibold text-[var(--accent-soft)]">Administration</p>
       <h1 className="mt-2 page-title">Who may do what, and proof of what happened</h1>
       <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
         Role-based permissions, audit logs, version history and data ownership aren't features to
@@ -124,10 +124,10 @@ function Users({ d }: { d: Admin }) {
       sub="Real accounts are open: anyone can sign up from the launch page and gets their own clean workspace, separated on the server from yours. The register below tracks who has joined, plus people you stage for team roles inside shared projects."
       action={editing === null ? <button type="button" onClick={() => setEditing("new")} className={primaryBtn}>Stage a user</button> : undefined}>
       <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl bg-[var(--surface-3)] px-4 py-3 text-[var(--text)]">
-        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--bronze)] font-mono text-[11px] font-bold text-[var(--on-bronze)]" aria-hidden>FO</span>
+        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--accent)] font-mono text-[11px] font-bold text-[var(--on-accent)]" aria-hidden>FO</span>
         <div className="min-w-0 flex-1">
           <p className="font-bold leading-tight">Fatai Ogianalu</p>
-          <p className="text-xs font-semibold text-[var(--bronze-bright)]">Founder · your workspace stays private to you</p>
+          <p className="text-xs font-semibold text-[var(--accent-soft)]">Founder · your workspace stays private to you</p>
         </div>
         <StatusPill label="Active" cls="bg-[color-mix(in_srgb,var(--success)_20%,transparent)] text-[var(--success)]" />
       </div>
@@ -288,7 +288,7 @@ function AuthProviderSetupPanel() {
             className={`${inputCls} mt-1.5`} {...FIELDS.sendEmailDeliveryTest.email} />
         </label>
         <button type="submit" disabled={sendTest.isPending || !d?.email.connected}
-          className="min-h-11 rounded-md bg-[var(--bronze)] px-4 text-sm font-bold text-[var(--on-bronze)] disabled:opacity-60">
+          className="min-h-11 rounded-md bg-[var(--accent)] px-4 text-sm font-bold text-[var(--on-accent)] disabled:opacity-60">
           {sendTest.isPending ? "Sending…" : "Send test email"}
         </button>
       </form>
@@ -340,7 +340,7 @@ function PasswordResets() {
         <div className="mt-4" role="alert">
           <p className="text-sm font-semibold text-[var(--danger-soft)]">Couldn't load reset requests.</p>
           <button type="button" disabled={resets.isFetching} onClick={() => void resets.refetch()}
-            className="mt-2 min-h-11 rounded-md bg-[var(--bronze)] px-5 text-sm font-bold text-[var(--on-bronze)] disabled:opacity-60">
+            className="mt-2 min-h-11 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)] disabled:opacity-60">
             {resets.isFetching ? "Retrying…" : "Retry"}
           </button>
         </div>
@@ -363,7 +363,7 @@ function PasswordResets() {
                 </span>
               </span>
               <button type="button" disabled={issue.isPending} onClick={() => issue.mutate(r.email)}
-                className="min-h-11 rounded-md bg-[var(--bronze)] px-4 text-sm font-bold text-[var(--on-bronze)] disabled:opacity-60">
+                className="min-h-11 rounded-md bg-[var(--accent)] px-4 text-sm font-bold text-[var(--on-accent)] disabled:opacity-60">
                 {r.status === "requested" ? "Issue reset code" : "Issue a fresh code"}
               </button>
             </li>
@@ -384,7 +384,7 @@ function PasswordResets() {
             className={`${inputCls} mt-1.5`} {...FIELDS.issuePasswordReset.email} />
         </label>
         <button type="submit" disabled={issue.isPending}
-          className="min-h-11 rounded-md border border-[color-mix(in_srgb,var(--bronze)_70%,transparent)] px-4 text-sm font-bold text-[var(--bronze-bright)] disabled:opacity-60">
+          className="min-h-11 rounded-md border border-[color-mix(in_srgb,var(--accent)_70%,transparent)] px-4 text-sm font-bold text-[var(--accent-soft)] disabled:opacity-60">
           {issue.isPending ? "Issuing…" : "Issue code"}
         </button>
       </form>
@@ -465,7 +465,7 @@ function MfaAdminPanel() {
               </span>
               <button type="button" disabled={setRequired.isPending}
                 onClick={() => setRequired.mutate({ email: a.email, required: !a.mfaRequired })}
-                className="min-h-11 rounded-md border border-[color-mix(in_srgb,var(--bronze)_70%,transparent)] px-4 text-sm font-bold text-[var(--bronze-bright)] disabled:opacity-60">
+                className="min-h-11 rounded-md border border-[color-mix(in_srgb,var(--accent)_70%,transparent)] px-4 text-sm font-bold text-[var(--accent-soft)] disabled:opacity-60">
                 {a.mfaRequired ? "Lift MFA requirement" : "Require MFA"}
               </button>
             </li>
@@ -490,7 +490,7 @@ function MfaAdminPanel() {
                   </span>
                 </span>
                 <button type="button" disabled={issue.isPending} onClick={() => issue.mutate(r.email)}
-                  className="min-h-11 rounded-md bg-[var(--bronze)] px-4 text-sm font-bold text-[var(--on-bronze)] disabled:opacity-60">
+                  className="min-h-11 rounded-md bg-[var(--accent)] px-4 text-sm font-bold text-[var(--on-accent)] disabled:opacity-60">
                   {r.status === "requested" ? "Issue recovery code" : "Issue a fresh code"}
                 </button>
               </li>
@@ -512,7 +512,7 @@ function MfaAdminPanel() {
             className={`${inputCls} mt-1.5`} {...FIELDS.issueMfaRecovery.email} />
         </label>
         <button type="submit" disabled={issue.isPending}
-          className="min-h-11 rounded-md border border-[color-mix(in_srgb,var(--bronze)_70%,transparent)] px-4 text-sm font-bold text-[var(--bronze-bright)] disabled:opacity-60">
+          className="min-h-11 rounded-md border border-[color-mix(in_srgb,var(--accent)_70%,transparent)] px-4 text-sm font-bold text-[var(--accent-soft)] disabled:opacity-60">
           {issue.isPending ? "Issuing…" : "Issue code"}
         </button>
       </form>
@@ -585,7 +585,7 @@ function EmailVerificationAdminPanel() {
                 </span>
               </span>
               <button type="button" disabled={issue.isPending} onClick={() => issue.mutate(r.email)}
-                className="min-h-11 rounded-md bg-[var(--bronze)] px-4 text-sm font-bold text-[var(--on-bronze)] disabled:opacity-60">
+                className="min-h-11 rounded-md bg-[var(--accent)] px-4 text-sm font-bold text-[var(--on-accent)] disabled:opacity-60">
                 {r.status === "requested" ? "Issue verification code" : "Issue a fresh code"}
               </button>
             </li>
@@ -606,7 +606,7 @@ function EmailVerificationAdminPanel() {
             className={`${inputCls} mt-1.5`} {...FIELDS.issueEmailVerificationCode.email} />
         </label>
         <button type="submit" disabled={issue.isPending}
-          className="min-h-11 rounded-md border border-[color-mix(in_srgb,var(--bronze)_70%,transparent)] px-4 text-sm font-bold text-[var(--bronze-bright)] disabled:opacity-60">
+          className="min-h-11 rounded-md border border-[color-mix(in_srgb,var(--accent)_70%,transparent)] px-4 text-sm font-bold text-[var(--accent-soft)] disabled:opacity-60">
           {issue.isPending ? "Issuing…" : "Issue code"}
         </button>
       </form>
@@ -902,7 +902,7 @@ function DataSecurity({ d }: { d: Admin }) {
             ["Before customer data", "Contracts that make data ownership and permitted use explicit, privacy obligations by jurisdiction, encryption commitments, retention and deletion rules, and qualified legal review of liability boundaries."],
           ] as [string, string][]).map(([k, v]) => (
             <li key={k}>
-              <p className="text-xs font-semibold text-[var(--bronze)]">{k}</p>
+              <p className="text-xs font-semibold text-[var(--accent-soft)]">{k}</p>
               <p className="mt-1 text-[var(--dim)]">{v}</p>
             </li>
           ))}

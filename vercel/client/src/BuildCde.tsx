@@ -6,7 +6,7 @@ import { daysFrom, floorName, fmtDate } from "./data";
 import type { Detail } from "./analysis";
 import { ErrorLine, errMsg, FIELDS } from "./ui";
 import {
-  DarkEmpty, DarkField, DarkPanel, MeterBar, Model3D, bronzeBtn, darkBtn, darkInput,
+  DarkEmpty, DarkField, DarkPanel, MeterBar, Model3D, toolPrimaryBtn, darkBtn, darkInput,
   downloadFile, parseIds, slugName, useTools, useToolsInvalidate,
 } from "./tools";
 
@@ -137,7 +137,7 @@ export function CommonDataEnvironment({ data, invalidate }: { data: Detail; inva
           </ul>
           <label className="mt-3 flex items-center gap-2 px-1.5 text-xs text-[var(--dim)]">
             <input type="checkbox" checked={showSuperseded} onChange={(e) => setShowSuperseded(e.target.checked)}
-              className="h-4 w-4 accent-[var(--bronze)]" />
+              className="h-4 w-4 accent-[var(--accent)]" />
             Show superseded versions
           </label>
         </div>
@@ -147,7 +147,7 @@ export function CommonDataEnvironment({ data, invalidate }: { data: Detail; inva
             <h4 className="font-bold">{folder}</h4>
             <span className="font-mono text-[11px] text-[var(--dim)]">{container.note.toUpperCase()}</span>
             <span className="flex-1" />
-            <button type="button" className={bronzeBtn}
+            <button type="button" className={toolPrimaryBtn}
               onClick={() => { versionTarget.current = null; fileRef.current?.click(); }}>
               {uploading ? `Uploading ${uploading}…` : `Upload to ${folder}`}
             </button>
@@ -182,7 +182,7 @@ export function CommonDataEnvironment({ data, invalidate }: { data: Detail; inva
                           <input type="checkbox" aria-label={`Include ${d.name} in the transmittal`}
                             checked={selectedDocs.has(d.id)} disabled={d.status === "superseded"}
                             onChange={(e) => setSelectedDocs((s) => { const n = new Set(s); if (e.target.checked) n.add(d.id); else n.delete(d.id); return n; })}
-                            className="h-4 w-4 accent-[var(--bronze)]" />
+                            className="h-4 w-4 accent-[var(--accent)]" />
                         </td>
                         <td className="px-2 py-2">
                           {d.url ? (
@@ -204,7 +204,7 @@ export function CommonDataEnvironment({ data, invalidate }: { data: Detail; inva
                         <td className="whitespace-nowrap px-2 py-2 font-mono text-xs text-[var(--dim)]">
                           {new Date(d.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
                         </td>
-                        <td className="px-2 py-2 font-mono font-bold text-[var(--bronze-bright)]">V{d.version}</td>
+                        <td className="px-2 py-2 font-mono font-bold text-[var(--accent-soft)]">V{d.version}</td>
                         <td className="px-2 py-2">
                           <StatusSelect doc={d} refresh={refresh} label={label} cls={cls} />
                         </td>
@@ -244,7 +244,7 @@ export function CommonDataEnvironment({ data, invalidate }: { data: Detail; inva
 
       <div className="mt-6 grid items-start gap-4 lg:grid-cols-2">
         <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-3)] px-4 py-4">
-          <p className="text-xs font-semibold text-[var(--bronze-bright)]">Issue a transmittal</p>
+          <p className="text-xs font-semibold text-[var(--accent-soft)]">Issue a transmittal</p>
           <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
             Tick files above — across containers if you like — and issue them as a numbered package.
             The transmittal freezes those exact versions.
@@ -272,7 +272,7 @@ export function CommonDataEnvironment({ data, invalidate }: { data: Detail; inva
               <input {...FIELDS.saveTransmittal.notes} value={transmittal.notes} onChange={(e) => setTransmittal({ ...transmittal, notes: e.target.value })} className={darkInput} />
             </DarkField>
             <div className="sm:col-span-2">
-              <button type="submit" disabled={issue.isPending} className={bronzeBtn}>
+              <button type="submit" disabled={issue.isPending} className={toolPrimaryBtn}>
                 Issue {selectedDocs.size ? `${selectedDocs.size} documents` : "transmittal"}
               </button>
             </div>
@@ -295,7 +295,7 @@ export function CommonDataEnvironment({ data, invalidate }: { data: Detail; inva
                 return (
                   <li key={t.id} className="rounded-lg border border-[var(--border)] px-4 py-3">
                     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                      <span className="font-mono text-sm font-bold text-[var(--bronze-bright)]">{t.reference}</span>
+                      <span className="font-mono text-sm font-bold text-[var(--accent-soft)]">{t.reference}</span>
                       <span className="min-w-0 flex-1 font-semibold">{t.title}</span>
                       <span className="font-mono text-[11px] text-[var(--dim)]">
                         {fmtDate(t.issuedDate).toUpperCase()} · {t.purpose.toUpperCase()}
@@ -305,7 +305,7 @@ export function CommonDataEnvironment({ data, invalidate }: { data: Detail; inva
                     <ul className="mt-1.5 space-y-0.5 text-sm text-[var(--dim)]">
                       {files.map((d) => (
                         <li key={d!.id} className="font-mono text-xs">
-                          {d!.folder} / {d!.name} <span className="text-[var(--bronze-bright)]">V{d!.version}</span>
+                          {d!.folder} / {d!.name} <span className="text-[var(--accent-soft)]">V{d!.version}</span>
                           {d!.status === "superseded" && <span className="text-[var(--warning-text)]"> — since superseded</span>}
                         </li>
                       ))}
@@ -383,7 +383,7 @@ function HoldingRow({ doc, refresh }: { doc: Detail["documents"][number]; refres
           </select>
         </DarkField>
         <button type="button" disabled={!name.trim() || release.isPending} onClick={() => release.mutate()}
-          className={conforms ? bronzeBtn : darkBtn}>
+          className={conforms ? toolPrimaryBtn : darkBtn}>
           {conforms ? "File it" : "File anyway"}
         </button>
       </div>
@@ -494,10 +494,10 @@ export function FourDProgramme({ data, invalidate, goTab }: {
                 <li key={i.id}>
                   <button type="button" aria-pressed={active}
                     onClick={() => { setSelectedId(active ? null : i.id); setMessage(""); }}
-                    className={`block w-full rounded-md px-2 py-1.5 text-left ${active ? "bg-[color-mix(in_srgb,var(--bronze)_12%,transparent)]" : "hover:bg-[var(--surface-3)]"}`}
+                    className={`block w-full rounded-md px-2 py-1.5 text-left ${active ? "bg-[color-mix(in_srgb,var(--accent)_12%,transparent)]" : "hover:bg-[var(--surface-3)]"}`}
                     aria-label={`${i.name}, ${fmtDate(i.startDate)} to ${fmtDate(i.endDate)}, ${i.progress} percent, ${ids.length} rooms in scope`}>
                     <span className="flex flex-wrap items-baseline gap-x-2">
-                      <span className={`min-w-0 flex-1 break-words text-sm font-semibold ${active ? "text-[var(--bronze-bright)]" : ""}`}>{i.name}</span>
+                      <span className={`min-w-0 flex-1 break-words text-sm font-semibold ${active ? "text-[var(--accent-soft)]" : ""}`}>{i.name}</span>
                       <span className={`font-mono text-[11px] ${late ? "font-bold text-[var(--danger-soft)]" : "text-[var(--dim)]"}`}>
                         {i.progress}%{late ? " LATE" : ""} · {ids.length ? `${ids.length} ROOMS` : "NO SCOPE"}
                       </span>
@@ -505,7 +505,7 @@ export function FourDProgramme({ data, invalidate, goTab }: {
                     <span className="relative mt-1 block h-4 rounded bg-[var(--surface-3)]">
                       <span className={`absolute inset-y-0.5 overflow-hidden rounded ${late ? "bg-[color-mix(in_srgb,var(--danger)_30%,transparent)]" : "bg-[color-mix(in_srgb,var(--accent)_25%,transparent)]"}`}
                         style={{ left: `${pct(i.startDate)}%`, width: `${Math.max(1.5, pct(i.endDate) - pct(i.startDate))}%` }}>
-                        <span className={`block h-full ${i.progress === 100 ? "bg-[var(--success)]" : late ? "bg-[var(--danger)]" : active ? "bg-[var(--bronze-bright)]" : "bg-[var(--accent)]"}`}
+                        <span className={`block h-full ${i.progress === 100 ? "bg-[var(--success)]" : late ? "bg-[var(--danger)]" : active ? "bg-[var(--accent)]" : "bg-[var(--accent)]"}`}
                           style={{ width: `${i.progress}%` }} />
                       </span>
                       {date >= min && date <= max && (
@@ -541,7 +541,7 @@ export function FourDProgramme({ data, invalidate, goTab }: {
               : `Nothing is programmed on ${fmtDate(date)} — either a gap in the sequence or a date outside the job.`}
           </p>
           <div className="mt-4 rounded-lg border border-[var(--border)] px-4 py-3">
-            <MeterBar label="Project progress" pct={overall} color="var(--bronze)"
+            <MeterBar label="Project progress" pct={overall} color="var(--accent)"
               note="The same number the material dashboard and the home dashboard show, because there's one programme." />
           </div>
         </div>
@@ -560,7 +560,7 @@ export function FourDProgramme({ data, invalidate, goTab }: {
             }} />
           {selected ? (
             <div className="mt-3 rounded-lg border border-[var(--border)] bg-[var(--surface-3)] px-4 py-3.5">
-              <p className="text-xs font-semibold text-[var(--bronze-bright)]">
+              <p className="text-xs font-semibold text-[var(--accent-soft)]">
                 SCOPE · {selected.name.toUpperCase()}
               </p>
               <p className="mt-1 text-sm text-[var(--dim)]">
@@ -572,7 +572,7 @@ export function FourDProgramme({ data, invalidate, goTab }: {
                 <input type="range" min={0} max={100} step={5} value={selected.progress}
                   aria-label={`Progress of ${selected.name}`}
                   onChange={(e) => setProgress.mutate({ item: selected, progress: Number(e.target.value) })}
-                  className="mt-1 w-full accent-[var(--bronze)]" />
+                  className="mt-1 w-full accent-[var(--accent)]" />
               </label>
               <div className="mt-2 flex flex-wrap gap-2">
                 <button type="button" onClick={suggest} className={darkBtn}>Suggest scope from the name</button>
@@ -594,7 +594,7 @@ export function FourDProgramme({ data, invalidate, goTab }: {
                   {data.rooms.map((r) => (
                     <li key={r.id}>
                       <label className="flex min-h-9 items-center gap-2 rounded-md px-2 text-sm hover:bg-[var(--surface-3)]">
-                        <input type="checkbox" checked={scope.includes(r.id)} className="h-4 w-4 accent-[var(--bronze)]"
+                        <input type="checkbox" checked={scope.includes(r.id)} className="h-4 w-4 accent-[var(--accent)]"
                           onChange={(e) => saveScope.mutate({
                             item: selected,
                             roomIds: e.target.checked ? [...scope, r.id] : scope.filter((x) => x !== r.id),

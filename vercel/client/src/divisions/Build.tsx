@@ -10,6 +10,11 @@ import { FieldLoop, RfiChain } from "../BuildField";
 import { BoqControlPanel, downloadBoqPdf } from "../BuildBoqTools";
 import { useTools } from "../tools";
 import { KpiStrip, SegmentedTabs, SummaryStrip, jumpTo } from "../DivisionChrome";
+// VERCEL PORT ONLY: the construction cover comes from ./cover-images
+// (base64 data URI) instead of the sync COVERS map in ./covers, which
+// the port cannot export — its grouped covers load lazily from
+// ./example-images. Single size 1024w: no srcSet.
+import { coverConstruction } from "../cover-images";
 
 export function BuildDivision({ data, invalidate, goTab }: {
   data: Detail; invalidate: () => void; goTab: (t: string) => void;
@@ -118,6 +123,60 @@ export function BuildDivision({ data, invalidate, goTab }: {
           note: data.schedule.length ? `${openItems.filter((i) => i.kind === "Programme").length} overdue · ${data.schedule.length - schedDone} remaining` : "No programme recorded",
           tone: openItems.some((i) => i.kind === "Programme") ? "warning" : undefined },
       ]} />
+
+      {/* Visual progress: the construction environment beside the three
+          bars that matter — programme, budget and procurement — each
+          drawn only from recorded numbers, with the next step named
+          when a bar has nothing to draw yet. */}
+      <section className="app-panel overflow-hidden" aria-label="Construction progress at a glance">
+        <div className="grid items-stretch sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+          <figure className="relative min-h-36">
+            <img decoding="async" src={coverConstruction} srcSet={`${coverConstruction} 1024w`}
+              sizes="(max-width: 640px) 100vw, 480px"
+              alt="Concept visual — a building under construction at dusk, illustration not a photograph of this project"
+              className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
+            <figcaption className="absolute bottom-2 left-2.5 font-mono text-[11px] font-bold tracking-[0.16em] text-white/90">
+              CONSTRUCTION · CONCEPT VISUAL
+            </figcaption>
+          </figure>
+          <div className="space-y-4 px-4 py-4 sm:px-5">
+            {(() => {
+              const programmePct = data.schedule.length
+                ? Math.round(data.schedule.reduce((s, i) => s + i.progress, 0) / data.schedule.length) : null;
+              const budgetPct = p.budget && data.boq.length
+                ? Math.round((sum.total / p.budget) * 100) : null;
+              const delivered = data.procurement.filter((o) => ["delivered", "installed"].includes(o.status)).length;
+              const procPct = data.procurement.length
+                ? Math.round((delivered / data.procurement.length) * 100) : null;
+              const bars: { label: string; pct: number | null; note: string; danger?: boolean }[] = [
+                { label: "Programme progress", pct: programmePct,
+                  note: programmePct != null ? `${programmePct}% across ${data.schedule.length} programme item${data.schedule.length === 1 ? "" : "s"}` : "No programme yet — build it below and progress draws itself." },
+                { label: "BOQ against budget", pct: budgetPct,
+                  note: budgetPct != null ? `${compactMoney(p.currency, sum.total)} forecast of ${compactMoney(p.currency, p.budget!)} budget` : "Price the BOQ and set a budget to see the forecast bar.",
+                  danger: budgetPct != null && budgetPct > 100 },
+                { label: "Procurement delivered", pct: procPct,
+                  note: procPct != null ? `${delivered} of ${data.procurement.length} orders delivered or installed` : "Nothing ordered yet — procurement below tracks delivery to installation." },
+              ];
+              return bars.map((bar) => (
+                <div key={bar.label}>
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <p className="text-sm font-bold">{bar.label}</p>
+                    <p className={`font-mono text-xs font-bold ${bar.danger ? "text-[var(--danger)]" : "text-[var(--dim)]"}`}>
+                      {bar.pct != null ? `${bar.pct}%` : "NOT RECORDED"}
+                    </p>
+                  </div>
+                  <div className="mt-1.5">
+                    <ProgressBar pct={bar.pct ?? 0}
+                      color={bar.danger ? "var(--danger)" : "var(--accent)"}
+                      label={`${bar.label}: ${bar.note}`} />
+                  </div>
+                  <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">{bar.note}</p>
+                </div>
+              ));
+            })()}
+          </div>
+        </div>
+      </section>
 
       <section className="app-panel" aria-label="My open items">
         <div className="app-panel-head flex flex-wrap items-center gap-3 px-4 py-3">
@@ -367,6 +426,7 @@ function Boq({ data, invalidate, goTab }: { data: Detail; invalidate: () => void
           e.preventDefault();
           if (!description.trim()) { setError("Describe the work or material first."); return; }
           if (!(Number(quantity) > 0) || rate === "" || Number(rate) < 0) { setError("Quantity must be above zero, and the rate can't be blank."); return; }
+          if (Number(rate) > 0 && (!source.trim() || !sourceDate)) { setError("A priced line needs its rate source and effective date. Add the quotation or estimate, or save it unpriced at rate 0."); return; }
           add.mutate();
         }}>
         <Field label="Section">
@@ -385,10 +445,10 @@ function Boq({ data, invalidate, goTab }: { data: Detail; invalidate: () => void
         <Field label="Quantity"><input inputMode="decimal" value={quantity} onChange={(e) => setQuantity(e.target.value)} step="any" placeholder="420" className={inputCls} {...FIELDS.addBoqItem.quantity} /></Field>
         <Field label={`Rate (${p.currency})`}><input inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} step="any" placeholder="18500" className={inputCls} {...FIELDS.addBoqItem.rate} /></Field>
         <button type="submit" disabled={add.isPending} className={`${primaryBtn} self-end`}>Add line</button>
-        <Field label="Rate source (quotation / supplier)">
+        <Field label="Rate source (required if priced)">
           <input value={source} onChange={(e) => setSource(e.target.value)} placeholder="Dangote depot quote, QS estimate…" className={inputCls} {...FIELDS.addBoqItem.source} />
         </Field>
-        <Field label="Rate date">
+        <Field label="Rate date (required if priced)">
           <input type="date" value={sourceDate} onChange={(e) => setSourceDate(e.target.value)} className={inputCls} aria-label="Date the rate was quoted" />
         </Field>
         <Field label="Confidence">
@@ -522,6 +582,7 @@ function BoqEditor({ line, currency, projectType, invalidate, onDone }: {
       onSubmit={(e) => {
         e.preventDefault();
         if (!f.description.trim() || !(Number(f.quantity) > 0) || f.rate === "") { setError("Description, quantity and rate are all needed."); return; }
+        if (Number(f.rate) > 0 && (!f.source.trim() || !f.sourceDate)) { setError("A priced line needs its rate source and effective date. Add the quotation or estimate, or set the rate to 0."); return; }
         save.mutate();
       }}>
       <Field label="Section">
@@ -537,10 +598,10 @@ function BoqEditor({ line, currency, projectType, invalidate, onDone }: {
       </Field>
       <Field label="Quantity"><input inputMode="decimal" step="any" value={f.quantity} onChange={(e) => setF({ ...f, quantity: e.target.value })} className={inputCls} {...FIELDS.updateBoqItem.quantity} /></Field>
       <Field label={`Rate (${currency})`}><input inputMode="decimal" step="any" value={f.rate} onChange={(e) => setF({ ...f, rate: e.target.value })} className={inputCls} {...FIELDS.updateBoqItem.rate} /></Field>
-      <Field label="Rate source">
+      <Field label="Rate source (required if priced)">
         <input value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })} placeholder="Quotation / supplier" className={inputCls} {...FIELDS.updateBoqItem.source} />
       </Field>
-      <Field label="Rate date">
+      <Field label="Rate date (required if priced)">
         <input type="date" value={f.sourceDate} onChange={(e) => setF({ ...f, sourceDate: e.target.value })} className={inputCls} aria-label="Date the rate was quoted" />
       </Field>
       <Field label="Confidence">
@@ -683,7 +744,7 @@ function Programme({ data, invalidate }: { data: Detail; invalidate: () => void 
                     </button>
                     <div className="relative h-7 rounded-md bg-[var(--bg)]">
                       {i.milestone && (
-                        <span className="absolute top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 text-[var(--bronze-bright)]"
+                        <span className="absolute top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 text-[var(--accent-soft)]"
                           style={{ left: `${left + width}%` }} aria-hidden>◆</span>
                       )}
                       <div className={`absolute inset-y-1 overflow-hidden rounded ${isLate ? "bg-[color-mix(in_srgb,var(--danger)_25%,transparent)]" : "bg-[color-mix(in_srgb,var(--accent)_25%,transparent)]"}`}
@@ -753,7 +814,7 @@ function ScheduleEditor({ item, today, onSave, onDelete, onProgress }: {
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <button type="button" aria-pressed={f.milestone} onClick={() => setF({ ...f, milestone: !f.milestone })}
-          className={`min-h-10 rounded-full px-3.5 text-xs font-bold ${f.milestone ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+          className={`min-h-10 rounded-full px-3.5 text-xs font-bold ${f.milestone ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
           ◆ Milestone
         </button>
         <button type="button" className={ghostBtn}
@@ -924,7 +985,7 @@ function Procurement({ data, invalidate, goTab }: { data: Detail; invalidate: ()
                         onClick={() => update.mutate({ ...o, status: s.id })}
                         className={`min-h-9 flex-1 rounded-md px-1 text-[11px] font-bold ${
                           i < step ? "bg-[color-mix(in_srgb,var(--accent)_30%,transparent)] text-[var(--accent-soft)]"
-                          : i === step ? (s.id === "installed" ? "bg-emerald-500 text-white" : "bg-[var(--accent)] text-[var(--on-accent)]")
+                          : i === step ? (s.id === "installed" ? "bg-[var(--success)] text-white" : "bg-[var(--accent)] text-[var(--on-accent)]")
                           : "border border-[var(--border)] text-[var(--dim)]"
                         }`}>
                         {s.name}

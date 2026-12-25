@@ -570,7 +570,7 @@ function Lifecycle({ data, refresh }: { data: Detail; refresh: () => void }) {
       ) : (
         <Bars format={(x) => compactMoney(p.currency, x)}
           rows={plan.slice(0, 20).map(([y, r]) => ({
-            label: String(y), value: r.today, color: y <= thisYear + 2 ? "var(--danger)" : "var(--bronze)",
+            label: String(y), value: r.today, color: y <= thisYear + 2 ? "var(--danger)" : "var(--accent)",
             note: `${r.items.slice(0, 3).join(", ")}${r.items.length > 3 ? ` +${r.items.length - 3} more` : ""} · inflated ${compactMoney(p.currency, r.inflated)}`,
           }))} />
       )}
