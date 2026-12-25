@@ -44,7 +44,7 @@ export type FeedRejection = { row: number; reason: string };
 
 export const FEED_FORMAT_DOC =
   "JSON: an array (or {\"prices\": [...]}) of objects with material, price, currency, unit and priceDate (YYYY-MM-DD); " +
-  "optional productName, brand, specification, country, countryCode, region, city, supplier, availability, deliveryCharge. " +
+  "country (or a fixed country on the feed), and optional productName, brand, specification, countryCode, region, city, supplier, availability, deliveryCharge. " +
   "CSV: a header row with the same column names (material, price, currency, unit, priceDate required). " +
   "If a list uses different column names, set the feed's column mapping (material, price, unit and date columns; a currency column or one fixed 3-letter currency; same for country). " +
   "Every row needs a source date; rows without a valid price, currency or date are rejected with a reason.";
@@ -204,6 +204,9 @@ export function validateFeedRow(raw: unknown, rowNo: number): { row: FeedRow } |
   const priceDate = asDate(raw.priceDate ?? raw.date);
   if (!priceDate)
     return { rejection: { row: rowNo, reason: `Price date for "${material}" is missing, malformed or in the future (use YYYY-MM-DD).` } };
+  if (!asText(raw.country, 100) && !asText(raw.countryCode ?? raw.country_code, 3)
+    && !asText(raw.region, 100) && !asText(raw.city, 100))
+    return { rejection: { row: rowNo, reason: `Location for "${material}" is missing — add country (or set a fixed country on the feed), region or city. Prices are location-specific.` } };
   const deliveryCharge = raw.deliveryCharge == null || raw.deliveryCharge === ""
     ? null
     : asPrice(raw.deliveryCharge);

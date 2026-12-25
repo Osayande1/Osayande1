@@ -23,7 +23,7 @@ const PROJECT_GROUPS = [...new Set(PROJECT_TYPE_OPTIONS.map((x) => x.group))];
 
 export function VerifiedPartnerBadge() {
   return (
-    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--bronze)_18%,transparent)] px-2.5 py-1 font-mono text-[11px] font-bold tracking-wide text-[var(--bronze)]">
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] px-2.5 py-1 font-mono text-[11px] font-bold tracking-wide text-[var(--accent-soft)]">
       ✓ VERIFIED PARTNER
     </span>
   );
@@ -43,8 +43,8 @@ function useHubRefresh() {
  * and with each other — only after applying from their own account and
  * being approved by the founder. The directory starts empty and stays
  * honest: nobody is listed by association, partnership opens no
- * private project, and payments stay in Billing (invoice-first until
- * a payment provider is connected).
+ * private project, and payments stay in Billing (invoice-first;
+ * Paystack checkout is connected live).
  */
 export function PartnerHub({ onBilling }: { onBilling?: () => void }) {
   const hub = useQuery({ queryKey: ["partner-hub"], queryFn: () => api.getPartnerHub({}) });
@@ -65,7 +65,8 @@ export function PartnerHub({ onBilling }: { onBilling?: () => void }) {
         <ul className="mt-3 max-w-2xl space-y-1.5 text-sm leading-relaxed text-[var(--dim)]">
           <li><span className="font-bold text-[var(--text)]">No partnership without founder approval.</span> Nobody is listed as a partner until they apply and the founder says yes.</li>
           <li><span className="font-bold text-[var(--text)]">No automatic access.</span> Partnership never opens another user's private projects — joint work starts with a project owner's invitation and a single-use claim code.</li>
-          <li><span className="font-bold text-[var(--text)]">No payments here.</span> Money still goes through Billing, invoice-first until Paystack is connected.
+          <li><span className="font-bold text-[var(--text)]">Not ready to apply?</span> Join the partner waitlist below — the founder follows up when the app is out. Joining emails nobody and lists nobody as a partner.</li>
+          <li><span className="font-bold text-[var(--text)]">No payments here.</span> Money still goes through Billing — invoice-first, paid by Paystack checkout.
             {onBilling && <> <button type="button" onClick={onBilling} className="font-bold text-[var(--accent-soft)] underline">Open Billing</button></>}
           </li>
         </ul>
@@ -85,12 +86,261 @@ export function PartnerHub({ onBilling }: { onBilling?: () => void }) {
       {data && (
         <>
           {data.isFounder && <FounderQueue data={data} />}
+          <PartnerWaitlist data={data} />
           <MyPartnership data={data} />
           <PartnerDirectory data={data} />
           <CollaborationBoard data={data} />
         </>
       )}
     </div>
+  );
+}
+
+/* ---------------- Partner waitlist ---------------- */
+
+type WaitlistEntry = Hub["waitlist"][number];
+
+function PartnerWaitlist({ data }: { data: Hub }) {
+  if (data.isFounder) return <FounderWaitlistQueue data={data} />;
+  return <JoinWaitlist data={data} />;
+}
+
+function FounderWaitlistQueue({ data }: { data: Hub }) {
+  const waiting = data.waitlist.filter((w) => w.status === "waiting");
+  const contacted = data.waitlist.filter((w) => w.status === "contacted");
+  const archived = data.waitlist.filter((w) => w.status === "archived");
+  return (
+    <Panel title="Partner waitlist — your follow-up queue"
+      sub="Companies that want to explore partnering when the app is out. This queue is yours alone: joining sent them no email and listed nobody as a partner. Marking a company contacted only records your follow-up — partnership still needs their full application below and your approval.">
+      {data.waitlist.length === 0 ? (
+        <Empty title="The partner waitlist is empty">
+          No company has joined yet. When an interested company leaves its name,
+          company, email and what it wants to explore, it lands here for your
+          follow-up — honestly empty until then, with nobody listed by association.
+        </Empty>
+      ) : (
+        <div className="mt-3 space-y-5">
+          {waiting.length > 0 && (
+            <div>
+              <p className="text-xs font-semibold text-[var(--warning-text)]">
+                {waiting.length} WAITING FOR FOLLOW-UP
+              </p>
+              <ul className="mt-2 space-y-2">
+                {waiting.map((w) => <WaitlistRow key={w.id} w={w} />)}
+              </ul>
+            </div>
+          )}
+          {contacted.length > 0 && (
+            <div>
+              <p className="text-xs font-semibold text-[var(--dim)]">CONTACTED</p>
+              <ul className="mt-2 space-y-2">
+                {contacted.map((w) => <WaitlistRow key={w.id} w={w} />)}
+              </ul>
+            </div>
+          )}
+          {archived.length > 0 && (
+            <details className="explain">
+              <summary>Archived waitlist entries ({archived.length})</summary>
+              <ul className="space-y-2 pb-2">
+                {archived.map((w) => <WaitlistRow key={w.id} w={w} />)}
+              </ul>
+            </details>
+          )}
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+function WaitlistRow({ w }: { w: WaitlistEntry }) {
+  const refresh = useHubRefresh();
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const setStatus = useMutation({
+    mutationFn: (status: "waiting" | "contacted" | "archived") =>
+      api.setPartnerWaitlistStatus({ id: w.id, status }),
+    onSuccess: (r) => { setMessage(r.message); setError(""); refresh(); },
+    onError: (e) => setError(errMsg(e, "Couldn't update that waitlist entry.")),
+  });
+  return (
+    <li className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3.5 py-3">
+      <div className="flex flex-wrap items-start gap-3">
+        <Monogram name={w.companyName} />
+        <div className="min-w-48 flex-1">
+          <p className="font-bold leading-snug">{w.companyName}</p>
+          <p className="mt-1 text-sm leading-relaxed">
+            <span className="font-semibold">Wants to explore:</span>{" "}
+            <span className="text-[var(--dim)]">{w.explore}</span>
+          </p>
+          <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
+            {w.contactName} · <span className="select-all">{w.contactEmail}</span>
+            {" · "}joined {fmtDate(w.joinedAt.slice(0, 10))}
+            {w.status !== "waiting" && w.decidedAt
+              ? ` · ${w.status} ${fmtDate(w.decidedAt.slice(0, 10))}` : ""}
+          </p>
+        </div>
+        <span className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-bold ${w.status === "waiting" ? "bg-[color-mix(in_srgb,var(--amber)_15%,transparent)] text-[var(--warning-text)]" : "bg-[var(--surface)] text-[var(--dim)]"}`}>
+          {w.status.toUpperCase()}
+        </span>
+      </div>
+      <div className="mt-2.5 flex flex-wrap gap-2">
+        {w.status === "waiting" && (
+          <button type="button" disabled={setStatus.isPending}
+            onClick={() => setStatus.mutate("contacted")} className={primaryBtn}>
+            Mark contacted
+          </button>
+        )}
+        {w.status !== "waiting" && (
+          <button type="button" disabled={setStatus.isPending}
+            onClick={() => setStatus.mutate("waiting")} className={ghostBtn}>
+            Back to waiting
+          </button>
+        )}
+        {w.status !== "archived" && (
+          <button type="button" disabled={setStatus.isPending}
+            onClick={() => setStatus.mutate("archived")} className={ghostBtn}>
+            Archive
+          </button>
+        )}
+      </div>
+      {message && <p role="status" className="mt-2 text-sm font-semibold text-[var(--success)]">{message}</p>}
+      <ErrorLine error={error} />
+    </li>
+  );
+}
+
+function JoinWaitlist({ data }: { data: Hub }) {
+  const refresh = useHubRefresh();
+  const mine = data.myWaitlist;
+  const [editing, setEditing] = useState(false);
+  const [confirmingLeave, setConfirmingLeave] = useState(false);
+  const [f, setF] = useState({
+    contactName: mine?.contactName ?? data.account?.name ?? "",
+    companyName: mine?.companyName ?? data.account?.organisation ?? "",
+    contactEmail: mine?.contactEmail ?? data.account?.email ?? "",
+    explore: mine?.explore ?? "",
+  });
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const join = useMutation({
+    mutationFn: () => api.joinPartnerWaitlist({
+      contactName: f.contactName.trim(), companyName: f.companyName.trim(),
+      contactEmail: f.contactEmail.trim(), explore: f.explore.trim(),
+    }),
+    onSuccess: (r) => { setMessage(r.message); setError(""); setEditing(false); refresh(); },
+    onError: (e) => setError(errMsg(e, "Couldn't join the waitlist. Check the form and try again.")),
+  });
+  const leave = useMutation({
+    mutationFn: () => api.withdrawPartnerWaitlist({}),
+    onSuccess: (r) => { setMessage(r.message); setError(""); setConfirmingLeave(false); refresh(); },
+    onError: (e) => setError(errMsg(e, "Couldn't leave the waitlist.")),
+  });
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) =>
+    setF({ ...f, [k]: e.target.value });
+  const showForm = !mine || editing;
+  return (
+    <Panel title="Partner waitlist"
+      sub="Interested in partnering, but not ready to apply? Leave your name, company, email and what you want to explore, and the founder will follow up when the app is out. Joining sends no email, lists your company nowhere, and is not a partnership — the full application below is how a company becomes a partner.">
+      {mine && !editing && (
+        <div className="mt-3">
+          <p className="flex flex-wrap items-center gap-2 font-bold">
+            {mine.companyName} is on the waitlist
+            <span className="rounded-full bg-[color-mix(in_srgb,var(--amber)_15%,transparent)] px-2.5 py-1 font-mono text-[11px] font-bold text-[var(--warning-text)]">
+              {mine.status.toUpperCase()}
+            </span>
+          </p>
+          <p className="mt-1 text-sm leading-relaxed">
+            <span className="font-semibold">You want to explore:</span>{" "}
+            <span className="text-[var(--dim)]">{mine.explore}</span>
+          </p>
+          <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
+            {mine.contactName} · {mine.contactEmail} · joined {fmtDate(mine.joinedAt.slice(0, 10))}.
+            Only the founder sees this queue.
+          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button type="button" className={ghostBtn} onClick={() => {
+              setF({
+                contactName: mine.contactName, companyName: mine.companyName,
+                contactEmail: mine.contactEmail, explore: mine.explore,
+              });
+              setMessage(""); setEditing(true);
+            }}>
+              Update waitlist details
+            </button>
+            {!confirmingLeave ? (
+              <button type="button" onClick={() => setConfirmingLeave(true)}
+                className="min-h-11 px-2 text-sm font-semibold text-[var(--dim)] hover:text-[var(--danger)]">
+                Leave the waitlist
+              </button>
+            ) : (
+              <>
+                <span className="text-sm font-semibold">Remove {mine.companyName} from the waitlist?</span>
+                <button type="button" disabled={leave.isPending} onClick={() => leave.mutate()}
+                  className="min-h-11 rounded-md border border-[color-mix(in_srgb,var(--danger)_50%,transparent)] px-4 text-sm font-bold text-[var(--danger-soft)] disabled:opacity-60">
+                  Yes, leave
+                </button>
+                <button type="button" onClick={() => setConfirmingLeave(false)} className={ghostBtn}>
+                  Stay on it
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+      {showForm && (
+        <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={(e) => {
+          e.preventDefault();
+          if (!f.contactName.trim()) { setError("Name the person ARCHSPHERE should talk to."); return; }
+          if (!f.companyName.trim()) { setError("Name the company joining the waitlist."); return; }
+          if (!f.contactEmail.trim()) { setError("Add a contact email for the founder's follow-up."); return; }
+          if (f.explore.trim().length < 10) {
+            setError("Say what you want to explore — a sentence or two is enough.");
+            return;
+          }
+          setError(""); join.mutate();
+        }}>
+          <Field label="Your name">
+            <input value={f.contactName} onChange={set("contactName")}
+              placeholder="The person ARCHSPHERE should talk to" className={inputCls}
+              {...FIELDS.joinPartnerWaitlist.contactName} />
+          </Field>
+          <Field label="Company">
+            <input value={f.companyName} onChange={set("companyName")}
+              placeholder="The company interested in partnering" className={inputCls}
+              {...FIELDS.joinPartnerWaitlist.companyName} />
+          </Field>
+          <Field label="Email" className="sm:col-span-2">
+            <input value={f.contactEmail} onChange={set("contactEmail")}
+              placeholder="For the founder's follow-up when the app is out" className={inputCls}
+              {...FIELDS.joinPartnerWaitlist.contactEmail} />
+          </Field>
+          <Field label="What you want to explore" className="sm:col-span-2">
+            <textarea value={f.explore} onChange={set("explore")} rows={3}
+              placeholder="A technology integration, supplying materials, firm collaboration, teaching with ARCHSPHERE…"
+              className={inputCls} {...FIELDS.joinPartnerWaitlist.explore} />
+          </Field>
+          <div className="sm:col-span-2">
+            <ErrorLine error={error} />
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="submit" disabled={join.isPending} className={primaryBtn}>
+                {mine ? "Save waitlist details" : "Join the partner waitlist"}
+              </button>
+              {mine && editing && (
+                <button type="button" onClick={() => setEditing(false)} className={ghostBtn}>
+                  Cancel
+                </button>
+              )}
+            </div>
+            <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
+              No email is sent when you join, and your company is not listed as a
+              partner. Only the founder sees the waitlist.
+            </p>
+          </div>
+        </form>
+      )}
+      {message && <p role="status" className="mt-3 text-sm font-semibold text-[var(--success)]">{message}</p>}
+      {!showForm && <ErrorLine error={error} />}
+    </Panel>
   );
 }
 

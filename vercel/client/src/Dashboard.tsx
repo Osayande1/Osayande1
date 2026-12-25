@@ -1,6 +1,3 @@
-// VERCEL PORT ONLY: binary command-centre images replaced by the base64
-// data URI from ./cover-images (1024w). Single size: no srcSet.
-import { commandCentre, commandCentre as commandCentre1024, commandCentre as commandCentre640 } from "./cover-images";
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -16,7 +13,12 @@ import { AppIcon } from "./AppIcons";
 import { ExampleTypeImage, STRUCTURE_TYPES, StructureGallery, StructureModel, startProjectLabel, structureKindForType } from "./Structures";
 import { Model3D } from "./tools";
 const ProjectStructure = lazy(() => import("./ProjectStructure").then((m) => ({ default: m.ProjectStructure })));
+const LocationWeatherCard = lazy(() => import("./Weather").then((m) => ({ default: m.LocationWeatherCard })));
 import { divisionIcon } from "./AppIcons";
+import { divisionGuide } from "./Guidance";
+// VERCEL PORT ONLY: binary command-centre images replaced by the base64
+// data URI from ./cover-images (1024w). Single size: no srcSet.
+import { commandCentre, commandCentre as commandCentre1024, commandCentre as commandCentre640 } from "./cover-images";
 
 const FIELDS = actionFields<typeof Actions>();
 type Dash = ApiResponse<typeof api, "getDashboard">;
@@ -62,9 +64,89 @@ const selForItem = (i: OpenItem): DetailSel => ({
   tab: tabForItem(i), owner: i.owner, date: i.date, days: i.days,
 });
 
+/**
+ * Command Centre identity band: the poster's dark premium skin —
+ * deep-blue imagery, precision-blue division numbers — above the light working
+ * canvas. Greeting and workspace identity live here; numbers, next
+ * action and work stay on the calm light surface below it.
+ */
+function CommandBand({ viewerName, workspaceLabel, today, counts }: {
+  viewerName: string; workspaceLabel: string; today: string; counts: string;
+}) {
+  return (
+    <div className="on-dark relative overflow-hidden bg-[var(--ink)] px-5 py-6 sm:px-6">
+      <img decoding="async" src={commandCentre1024} alt="" aria-hidden
+        className="pointer-events-none absolute inset-y-0 right-0 h-full w-full object-cover opacity-45 sm:w-[58%]" />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#102A56] via-[#102A56]/92 to-[#102A56]/30" aria-hidden />
+      <div className="relative">
+        <p className="text-xs font-semibold tracking-[0.14em] text-[var(--accent-soft)]">
+          ARCHSPHERE · COMMAND CENTRE
+        </p>
+        <h1 className="mt-2 max-w-xl text-[26px] font-bold leading-[1.12] tracking-tight text-[var(--text)] sm:text-4xl">
+          Design. Engineer. Build. Operate.{" "}
+          <span className="text-[var(--accent-soft)]">One ecosystem.</span>
+        </h1>
+        <p className="mt-2.5 text-[15px] font-semibold text-[var(--text)]">
+          Welcome back, {viewerName}
+        </p>
+        <p className="mt-0.5 text-sm text-[var(--dim)]">
+          {fmtDate(today)} · {workspaceLabel} · {counts}
+        </p>
+        <p className="mt-3.5 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px] font-bold tracking-[0.12em]"
+          aria-label="The seven divisions, 01 to 07">
+          {DIVISIONS.map((d) => (
+            <span key={d.id} className="text-[var(--dim)]">
+              <span className="text-[var(--accent-soft)]">{d.code}</span> {d.name.toUpperCase()}
+            </span>
+          ))}
+        </p>
+      </div>
+      <div className="absolute inset-x-0 bottom-0 h-0.5 bg-[var(--accent)]" aria-hidden />
+    </div>
+  );
+}
+
+/** Today's schedule: real dated items due today, from the record. */
+function TodaySchedule({ data, onOpenTab }: { data: Dash; onOpenTab: (id: number, tab: string) => void }) {
+  const today = data.openItems.filter((i) => i.days === 0);
+  const next = [...data.openItems]
+    .filter((i) => i.days != null && i.days > 0)
+    .sort((a, b) => (a.days ?? 9999) - (b.days ?? 9999))
+    .slice(0, 3);
+  const row = (i: OpenItem) => (
+    <li key={i.key}>
+      <button type="button" onClick={() => onOpenTab(i.projectId, tabForItem(i))}
+        className="flex w-full flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2.5 text-left hover:bg-[var(--surface-2)]">
+        <span className={`w-24 shrink-0 font-mono text-[11px] font-bold ${i.days === 0 ? "text-[var(--warning-text)]" : "text-[var(--dim)]"}`}>
+          {i.days != null ? dueLabel(i.days) : "No date"}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block font-semibold leading-snug">{i.title}</span>
+          <span className="block text-[13px] text-[var(--dim)]">{i.kind} · {i.projectName} · With: {i.owner}</span>
+        </span>
+        <span className="text-[var(--dim)]" aria-hidden>›</span>
+      </button>
+    </li>
+  );
+  return (
+    <Panel title="Today's schedule" sub={`Dated work landing today, ${fmtDate(data.today)} — tasks, approvals, deadlines and reviews from the real record.`}>
+      {today.length === 0 ? (
+        <div className="mt-3">
+          <p className="text-[15px] leading-relaxed text-[var(--dim)]">
+            Nothing is dated for today. {next.length ? "The next dated items are:" : "Add dated tasks or a programme in Build and the day fills itself."}
+          </p>
+          {next.length > 0 && <ul className="mt-1 divide-y divide-[var(--border)]">{next.map(row)}</ul>}
+        </div>
+      ) : (
+        <ul className="mt-1 divide-y divide-[var(--border)]">{today.map(row)}</ul>
+      )}
+    </Panel>
+  );
+}
+
 export function Dashboard({
   data, loading, error, errorMessage, onSignIn, focus, currentProjectId, onOpen, onOpenTab, onSelectProject, onCreate, openConnect, onChat, onDesign, onMarket, onBilling, onRetry,
-  onGoProjects, pendingType, onClearPendingType,
+  onGoProjects, pendingType, onClearPendingType, workspaceName, onOpenDivision,
 }: {
   data: Dash | undefined; loading: boolean; error: boolean;
   /** The server's own words for the failure — never a guessed cause. */
@@ -83,6 +165,11 @@ export function Dashboard({
   onGoProjects?: (projectType?: string) => void;
   pendingType?: string;
   onClearPendingType?: () => void;
+  /** Organisation / workspace name where one exists; the welcome line
+      falls back to the person's name when there is none. */
+  workspaceName?: string;
+  /** Open a division (its preview first when no project exists yet). */
+  onOpenDivision?: (division: string) => void;
 }) {
   const queryClient = useQueryClient();
   const goProjects = onGoProjects ?? (() => undefined);
@@ -138,49 +225,132 @@ export function Dashboard({
     );
   }
 
+  // Workspace identity for the Command Centre welcome line: the
+  // organisation / workspace name where one exists, falling back to
+  // the person's name. The same label serves the empty Home and the
+  // with-projects Home, so a user always knows which workspace
+  // they are in.
+  const workspaceLabel = workspaceName?.trim() ? workspaceName.trim() : data.viewerName;
+
   // Home and Projects are different screens: the capturing Command
   // Centre below is Home only. Projects is the browser, even when empty.
   if (list.length === 0 && focus === "home")
     return (
       <main className="mx-auto max-w-6xl space-y-3 px-3 pb-8 pt-3 sm:px-4">
         <section className="app-panel" aria-label="Command Centre">
+          <CommandBand viewerName={data.viewerName} workspaceLabel={workspaceLabel}
+            today={data.today} counts="0 projects" />
+          <div className="px-5 py-5 sm:px-6 sm:py-6">
+
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-x-5 gap-y-3 rounded-md border border-[color-mix(in_srgb,var(--accent)_35%,var(--border))] bg-[color-mix(in_srgb,var(--accent)_6%,var(--surface))] px-4 py-4">
+            <div className="min-w-0 flex-1 basis-64">
+              <p className="text-xs font-bold text-[var(--accent-soft)]">Next action</p>
+              <p className="mt-1 text-base font-semibold leading-snug">
+                Create your first project — just its name, type and location, in under a
+                minute. Its structure (3D model, quantities, schedule, BIM data) is
+                then created automatically; you do not build it yourself.
+              </p>
+            </div>
+            <button type="button" onClick={() => onCreate()}
+              className="min-h-11 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)]">
+              Create your first project →
+            </button>
+          </div>
+
+          <div className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-md border border-[var(--border)] bg-[var(--border)] lg:grid-cols-4"
+            role="group" aria-label="Workspace summary">
+            {([
+              ["Active projects", data.projects.filter((p) => p.status === "active").length],
+              ["My open items", data.openItems.filter((i) => i.mine).length],
+              ["Overdue", data.attention.filter((a) => a.severity === "overdue").length],
+              ["Approvals waiting", data.overview.pendingApprovals],
+            ] as [string, number][]).map(([label, value]) => (
+              <div key={label} className="bg-[var(--surface)] px-4 py-4">
+                <span className="block text-[34px] font-bold leading-none tracking-tight tabular-nums">
+                  {value}
+                </span>
+                <span className="mt-1.5 block text-[13px] font-medium text-[var(--dim)]">{label}</span>
+              </div>
+            ))}
+          </div>
+
+          <h2 className="mt-5 text-sm font-bold">Quick actions</h2>
+          <div className="mt-2 grid grid-cols-2 gap-2 lg:grid-cols-4">
+            {([
+              ["intelligence", "Ask Intelligence", "Ask about a project or decision", onChat],
+              ["projects", "Open Projects", "Browse every project here", () => goProjects()],
+              ["model", "Design Studio", "Describe a building, download a concept pack", onDesign],
+              ["connect", "Directory", "Firms, professionals, suppliers", openConnect],
+            ] as [string, string, string, () => void][]).map(([icon, title, desc, run]) => (
+              <button key={title} type="button" onClick={run}
+                className="flex min-h-11 flex-col items-start gap-2.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3.5 text-left hover:border-[var(--accent)] sm:flex-row sm:gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] text-[var(--accent-soft)]">
+                  <AppIcon name={icon as "intelligence" | "projects" | "model" | "connect"} className="h-5 w-5" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-bold leading-tight">{title}</span>
+                  <span className="mt-0.5 block text-[13px] leading-snug text-[var(--dim)]">{desc}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+
+          <p className="mt-4 flex flex-wrap gap-x-5 gap-y-1 text-sm">
+            <button type="button" onClick={onMarket} className="min-h-11 font-semibold text-[var(--dim)] hover:text-[var(--text)]">Market intelligence</button>
+            <button type="button" onClick={onBilling} className="min-h-11 font-semibold text-[var(--dim)] hover:text-[var(--text)]">Billing &amp; plans</button>
+          </p>
+          <p className="mt-3 rounded-md border border-[color-mix(in_srgb,var(--accent)_35%,var(--border))] bg-[color-mix(in_srgb,var(--accent)_6%,var(--surface))] px-3.5 py-3 text-sm leading-relaxed" role="status">
+            Intelligence can already help: ask it anything before your first project
+            exists — it keeps facts, assumptions and estimates apart.
+          </p>
+          </div>
+        </section>
+
+        <div className="grid items-start gap-3 lg:grid-cols-2">
+          <TodaySchedule data={data} onOpenTab={onOpenTab} />
+          <Panel title="Site weather" sub="Live weather and typical climate for building at your project's place.">
+            <p className="mt-3 text-[15px] leading-relaxed text-[var(--dim)]">
+              No project place is recorded yet, so there is no site weather to show —
+              it is never invented. Create your first project with its real place and
+              sourced Open-Meteo weather, forecast and climate appear here and in Site.
+            </p>
+          </Panel>
+        </div>
+
+        <section aria-label="Recent projects">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 px-1 pb-2">
+            <h2 className="section-title">Recent projects</h2>
+            <p className="text-[13px] text-[var(--dim)]">Most recently active first — continue where you left off.</p>
+          </div>
+          <div className="app-panel px-5 py-6 sm:px-6">
+            <p className="font-bold">No projects yet — create your first project to see it here.</p>
+            <p className="mt-1 max-w-2xl text-[15px] leading-relaxed text-[var(--dim)]">
+              Your recent projects will appear here, most recently active first, with
+              their stage, health and next deadline — tap one to continue where you
+              left off. Your Next action above creates the first one.
+            </p>
+          </div>
+        </section>
+
+        <section className="app-panel" aria-label="What ARCHSPHERE does">
           <div className="grid items-stretch lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
             <div className="order-2 flex flex-col justify-center px-5 py-6 sm:px-8 lg:order-1 lg:py-10">
               <p className="text-xs font-semibold text-[var(--accent-soft)]">
                 Command Centre · {fmtDate(data.today)}
               </p>
-              <h1 className="mt-2 text-[28px] font-bold leading-[1.12] tracking-tight sm:text-4xl">
+              <h2 className="mt-2 text-[28px] font-bold leading-[1.12] tracking-tight sm:text-4xl">
                 Every layer of your project, connected.
-              </h1>
+              </h2>
               <p className="mt-2 text-[15px] leading-relaxed text-[var(--dim)]">
-                Creating the project — name, country, place, type — is the only step
-                you do. Its structure (3D model, quantities, schedule, BIM data,
-                documents and site records) is then created automatically; you do
-                not build the structure yourself.
-              </p>
-              <button type="button" onClick={() => onCreate()}
-                className="mt-5 flex min-h-12 w-full items-center justify-center gap-2 rounded-md bg-[var(--accent)] px-6 text-[15px] font-bold text-[var(--on-accent)] sm:w-auto sm:self-start">
-                <AppIcon name="plus" className="h-4 w-4" /> New project
-              </button>
-              <div className="mt-3 grid grid-cols-3 gap-2" role="group" aria-label="Workspace actions">
-                {([
-                  ["Intelligence", onChat],
-                  ["Design", onDesign],
-                  ["Directory", openConnect],
-                ] as [string, () => void][]).map(([label, action]) => (
-                  <button key={label} type="button" onClick={action}
-                    className="min-h-11 rounded-md border border-[var(--border)] px-2 text-[13px] font-bold hover:border-[var(--accent)]">
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <p className="mt-4 flex flex-wrap gap-x-5 gap-y-1 text-sm">
-                <button type="button" onClick={onMarket} className="min-h-11 font-semibold text-[var(--dim)] hover:text-[var(--text)]">Market intelligence</button>
-                <button type="button" onClick={onBilling} className="min-h-11 font-semibold text-[var(--dim)] hover:text-[var(--text)]">Billing &amp; plans</button>
+                Creating a project takes under a minute — name, type and location only.
+                Its structure (3D model, quantities, schedule, BIM data, documents
+                and site records) is then created automatically, and every other
+                detail is added inside the project when you need it.
               </p>
             </div>
             <figure className="order-1 lg:order-2 lg:border-l lg:border-[var(--border)]">
-              <img src={commandCentre1024}
+              <img decoding="async" src={commandCentre1024}
+                srcSet={`${commandCentre640} 640w, ${commandCentre1024} 1024w, ${commandCentre} 2048w`}
                 sizes="(max-width: 1024px) 100vw, 760px"
                 alt="Exploded architectural model showing site, structure, services, interiors, facade and landscape as connected layers"
                 className="aspect-video w-full object-cover" />
@@ -195,49 +365,33 @@ export function Dashboard({
           heading="Example types — tap one to start"
           sub="These are example types, not projects: houses, apartments, offices, skyscrapers, bridges, roads, hospitals, schools, hotels and industrial buildings. Tap an example type and Projects opens with that type selected, ready to start your real project."
           cta={(label) => `${startProjectLabel(label)} →`}
-          note="Creating the project is the only step you do — its structure (3D model, quantities, schedule, BIM data) is created automatically from its own record."
+          note="Creating takes under a minute — name, type and location only. Its structure (3D model, quantities, schedule, BIM data) is created automatically, and every other detail is added inside the project."
           onStart={(type) => goProjects(type)} />
-
-        <section className="app-panel px-5 py-6 sm:px-8" aria-label="Getting started">
-          <h2 className="text-xl font-bold tracking-tight">Getting started</h2>
-          <p className="mt-1 text-[15px] leading-relaxed text-[var(--dim)]">
-            Three ways in. Everything you record stays private to your workspace.
-          </p>
-          <div className="mt-5 grid gap-3 sm:grid-cols-3">
-            {([
-              ["New", "New project", "Any country, any type — place and weather first, then the model, cost and team.", () => onCreate()],
-              ["Open", "Open Intelligence", "Ask before any project exists. It answers with facts, assumptions and estimates kept apart.", onChat],
-              ["Team", "Set up your team", "The firms, professionals and suppliers your projects will quote and build from.", openConnect],
-            ] as [string, string, string, () => void][]).map(([kicker, title, body, action], i) => (
-              <button key={kicker} type="button" onClick={action}
-                className="rounded-md border border-[var(--border)] bg-[var(--surface-2)] px-5 py-5 text-left hover:border-[var(--accent)]">
-                <span className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[var(--bronze-bright)]">{kicker}</span>
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full border border-[var(--border-strong)] text-[13px] font-bold text-[var(--dim)]">{i + 1}</span>
-                </span>
-                <span className="mt-2 block text-base font-bold leading-tight">{title}</span>
-                <span className="mt-1.5 block text-sm leading-relaxed text-[var(--dim)]">{body}</span>
-                <span className="mt-3 block text-sm font-bold text-[var(--accent-soft)]">Start →</span>
-              </button>
-            ))}
-          </div>
-        </section>
 
         <div className="grid items-start gap-3 lg:grid-cols-2">
           <section className="app-panel px-5 py-6 sm:px-8" aria-label="The seven divisions">
             <h2 className="text-xl font-bold tracking-tight">Seven divisions, one record</h2>
+            <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+              Tap a division to see its own workbench — what it does, and what it
+              needs from your first project.
+            </p>
             <ol className="mt-3 divide-y divide-[var(--border)]">
               {DIVISIONS.map((d) => (
-                <li key={d.id} className="flex items-center gap-3 py-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] text-[var(--accent-soft)]">
-                    <AppIcon name={divisionIcon(d.id)} className="h-5 w-5" />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block font-bold leading-tight">
-                      <span className="mr-2 font-mono text-[11px] font-bold text-[var(--bronze-bright)]">{d.code}</span>{d.name}
+                <li key={d.id}>
+                  <button type="button" onClick={() => onOpenDivision?.(d.id)}
+                    aria-label={`${d.code} ${d.name} — see what it does`}
+                    className="flex min-h-11 w-full items-center gap-3 py-3 text-left hover:bg-[var(--surface-2)]">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] text-[var(--accent-soft)]">
+                      <AppIcon name={divisionIcon(d.id)} className="h-5 w-5" />
                     </span>
-                    <span className="block text-sm leading-relaxed text-[var(--dim)]">{d.tagline}</span>
-                  </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-bold leading-tight">
+                        <span className="mr-2 font-mono text-[11px] font-bold text-[var(--accent-soft)]">{d.code}</span>{d.name}
+                      </span>
+                      <span className="block text-sm leading-relaxed text-[var(--dim)]">{divisionGuide(d.id).plain}</span>
+                    </span>
+                    <span aria-hidden className="shrink-0 font-bold text-[var(--accent-soft)]">→</span>
+                  </button>
                 </li>
               ))}
             </ol>
@@ -280,6 +434,25 @@ export function Dashboard({
   if (focus === "projects")
     return (
       <main className="workspace-wide mx-auto space-y-3 px-3 pb-8 pt-3 sm:px-4">
+        <header className="app-panel px-4 py-4 sm:px-5" aria-label="Projects">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-[var(--accent-soft)]">ARCHSPHERE · PROJECT BROWSER</p>
+              <h1 className="page-title mt-0.5">Projects</h1>
+              <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
+                {list.length === 0
+                  ? "No projects yet — create your first project below and it opens into its own workspace."
+                  : `${list.length} project${list.length === 1 ? "" : "s"} · ${list.filter((p) => p.status === "active").length} active. Pick one to see its structure, or open it into Workspace and its seven divisions.`}
+              </p>
+            </div>
+            {list.length > 0 && !pendingType && (
+              <button type="button" onClick={() => onCreate()}
+                className="flex min-h-11 shrink-0 items-center gap-2 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)]">
+                <AppIcon name="plus" className="h-4 w-4" /> New project
+              </button>
+            )}
+          </div>
+        </header>
         {pendingType && (() => {
           const picked = STRUCTURE_TYPES.find((t) => t.projectType === pendingType);
           const label = picked?.label ?? pendingType;
@@ -296,10 +469,11 @@ export function Dashboard({
                 </h1>
                 <p className="mt-1.5 max-w-2xl text-[15px] leading-relaxed text-[var(--dim)]">
                   {list.length === 0 ? "No projects yet — this is where your first one starts. " : ""}
-                  Creating the project — name, country, place, type — is the only step
-                  you do. Its structure (3D model, material quantities, schedule,
-                  BIM explorer, documents &amp; site) is then created automatically
-                  from its own record. You do not build the structure yourself.
+                  Creating a project takes under a minute — name, type and location only.
+                  Its structure (3D model, material quantities, schedule, BIM
+                  explorer, documents &amp; site) is then created automatically from
+                  its own record; client, budget, floors and the rest are added
+                  inside the project, when you need them.
                 </p>
                 <div className="mt-4 flex flex-wrap items-center gap-2">
                   <button type="button" onClick={() => onCreate(pendingType)}
@@ -329,12 +503,12 @@ export function Dashboard({
         })()}
         {list.length === 0 && !pendingType && (
           <section className="app-panel px-5 py-8 sm:px-8" aria-label="No projects yet">
-            <h1 className="page-title">No projects yet</h1>
+            <h2 className="page-title">No projects yet — create your first project</h2>
             <p className="mt-2 max-w-2xl text-[15px] leading-relaxed text-[var(--dim)]">
-              Tap an example type on Home, or tap New project — your structure
+              Tap an example type on Home, or start here — your structure
               (3D model, quantities, schedule, BIM data) is created automatically
-              when your project is created. Creating the project is the only step
-              you do; you do not build the structure yourself.
+              when your project is created. Creating takes under a minute — name, type
+              and location only; you do not build the structure yourself.
             </p>
             <button type="button" onClick={() => onCreate()}
               className="mt-5 flex min-h-12 items-center gap-2 rounded-md bg-[var(--accent)] px-6 text-[15px] font-bold text-[var(--on-accent)]">
@@ -343,7 +517,7 @@ export function Dashboard({
           </section>
         )}
         {list.length > 0 && (<>
-        <ProjectBrowser data={data} onOpen={onOpen} onOpenTab={onOpenTab} onCreate={onCreate}
+        <ProjectBrowser data={data} onOpen={onOpen} onOpenTab={onOpenTab}
           currentProjectId={currentProjectId} onSelectProject={onSelectProject} />
         {selected ? (
           detail.data?.project ? (
@@ -389,57 +563,421 @@ export function Dashboard({
       </main>
     );
 
-  const overdue = data.attention.filter((a) => a.severity === "overdue").length;
-  const approvalsWaiting = data.overview.pendingApprovals;
   const currencies = [...new Set(list.map((p) => p.currency))];
   const primary = [...currencies].sort((a, b) =>
     list.filter((p) => p.currency === b).length - list.filter((p) => p.currency === a).length)[0] ?? "";
 
+  // One next action only, in priority order, from the real record:
+  // most urgent overdue item assigned to you, then the first pending
+  // approval, then your next open item by date, then continue the
+  // selected project. Never more than one.
+  type NextAction = { sentence: string; button: string; run: () => void };
+  const byDays = (a: { days: number | null }, b: { days: number | null }) =>
+    (a.days ?? 9999) - (b.days ?? 9999);
+  const overdueMine: { title: string; projectName: string; projectId: number; tab: string; days: number }[] = [
+    ...data.openItems
+      .filter((i) => i.mine && i.days != null && i.days < 0)
+      .map((i) => ({ title: i.title, projectName: i.projectName, projectId: i.projectId, tab: tabForItem(i), days: i.days as number })),
+    ...data.attention
+      .filter((a) => a.mine && a.severity === "overdue" && a.projectId > 0)
+      .map((a) => ({ title: a.title, projectName: a.projectName, projectId: a.projectId, tab: a.division, days: a.days })),
+  ].sort((a, b) => a.days - b.days);
+  const firstApproval = [...data.openItems.filter((i) => i.kind === "Approval")].sort(byDays)[0];
+  const nextMine = [...data.openItems.filter((i) => i.mine)].sort(byDays)[0];
+  const itemSentence = (title: string, projectName: string, days: number | null) =>
+    `${title} — ${projectName}${days != null ? ` · ${dueLabel(days).toLowerCase()}` : ""}.`;
+  const topOverdue = overdueMine[0];
+  const nextAction: NextAction = topOverdue
+    ? {
+        sentence: itemSentence(topOverdue.title, topOverdue.projectName, topOverdue.days),
+        button: "Open this item",
+        run: () => onOpenTab(topOverdue.projectId, topOverdue.tab),
+      }
+    : firstApproval
+      ? {
+          sentence: `Approval waiting: ${itemSentence(firstApproval.title, firstApproval.projectName, firstApproval.days)}`,
+          button: "Open this approval",
+          run: () => onOpenTab(firstApproval.projectId, tabForItem(firstApproval)),
+        }
+      : nextMine
+        ? {
+            sentence: itemSentence(nextMine.title, nextMine.projectName, nextMine.days),
+            button: "Open this item",
+            run: () => onOpenTab(nextMine.projectId, tabForItem(nextMine)),
+          }
+        : selected
+          ? {
+              sentence: `Continue ${selected.name} — ${STAGES[selected.currentStage]?.name ?? "in progress"} stage, ${[selected.location, selected.country].filter(Boolean).join(", ") || selected.type}.`,
+              button: "Continue project",
+              run: () => { onSelectProject(selected.id); onOpen(selected.id); },
+            }
+          : { sentence: "Start your first project.", button: "New project", run: () => onCreate() };
+
+  const recentProjects = [...list]
+    .sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt))
+    .slice(0, 4);
+
+  const portfolioHealth = [...list].sort((a, b) => a.health.score - b.health.score).slice(0, 4);
+  const quickActions: { icon: "model" | "intelligence" | "plus" | "connect" | "inspector" | "money" | "documents" | "record"; title: string; desc: string; run: () => void }[] = [
+    { icon: "intelligence", title: "Ask Intelligence", desc: "AI specialists, project-aware", run: onChat },
+    { icon: "plus", title: "New project", desc: "Name, type and location only", run: () => onCreate() },
+    ...(selected ? [
+      { icon: "inspector" as const, title: "Impact & Graph", desc: `${selected.pendingImpacts} change${selected.pendingImpacts === 1 ? "" : "s"} awaiting review`, run: () => onOpenTab(selected.id, "system") },
+      { icon: "documents" as const, title: "Drawing sheets", desc: "Printable sheets, PDF, revisions", run: () => onOpenTab(selected.id, "studio") },
+      { icon: "record" as const, title: "Collaboration", desc: "Files, RFIs, approvals, audit trail", run: () => onOpenTab(selected.id, "record") },
+    ] : []),
+    { icon: "money", title: "Materials & prices", desc: "Sourced prices, never invented", run: onMarket },
+    { icon: "model", title: "Design Studio", desc: "Describe a building, concept pack", run: onDesign },
+    { icon: "connect", title: "Directory & marketplace", desc: "Firms, professionals, suppliers", run: openConnect },
+  ];
+
   return (
     <main className="mx-auto max-w-6xl space-y-3 px-3 pb-8 pt-3 sm:px-4">
-      {(overdue > 0 || approvalsWaiting > 0) && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-4 py-2" role="status">
-          <span className="flex items-center gap-2 text-sm font-semibold">
-            <span className={`h-2 w-2 rounded-full ${overdue ? "bg-[var(--danger)]" : "bg-[var(--amber)]"}`} aria-hidden />
-            {overdue > 0 ? `${overdue} overdue` : "Nothing overdue"}
-            {approvalsWaiting > 0 ? ` · ${approvalsWaiting} approval${approvalsWaiting === 1 ? "" : "s"} waiting` : ""}
-          </span>
-          <button type="button" onClick={() => document.getElementById("my-open-items")?.scrollIntoView({ behavior: "smooth", block: "start" })}
-            className="min-h-9 text-sm font-bold text-[var(--accent-soft)]">Review my open items ↓</button>
-          <span className="ml-auto hidden text-sm text-[var(--dim)] sm:block">{fmtDate(data.today)}</span>
+      <section className="app-panel" aria-label="Command Centre">
+        <CommandBand viewerName={data.viewerName} workspaceLabel={workspaceLabel}
+          today={data.today}
+          counts={`${list.length} project${list.length === 1 ? "" : "s"}`} />
+        <div className="px-5 py-5 sm:px-6 sm:py-6">
+
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-x-5 gap-y-3 rounded-md border border-[color-mix(in_srgb,var(--accent)_35%,var(--border))] bg-[color-mix(in_srgb,var(--accent)_6%,var(--surface))] px-4 py-4">
+          <div className="min-w-0 flex-1 basis-64">
+            <p className="text-xs font-bold text-[var(--accent-soft)]">Next action</p>
+            <p className="mt-1 text-base font-semibold leading-snug">{nextAction.sentence}</p>
+          </div>
+          <button type="button" onClick={nextAction.run}
+            className="min-h-11 shrink-0 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)]">
+            {nextAction.button} →
+          </button>
         </div>
-      )}
+
+        <div className="mt-4" role="group" aria-label="Portfolio health, weakest first">
+          <p className="text-[13px] font-bold">Portfolio health — weakest first</p>
+          <ul className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            {portfolioHealth.map((p) => (
+              <li key={p.id}>
+                <button type="button" onClick={() => { onSelectProject(p.id); onOpen(p.id); }}
+                  aria-label={`${p.name}: health ${p.health.score} of 100, ${p.doneStages} of 14 stages done. Open project`}
+                  className="w-full rounded-md border border-[var(--border)] px-3.5 py-3 text-left hover:border-[var(--accent)]">
+                  <span className="flex items-baseline justify-between gap-2">
+                    <span className="min-w-0 break-words text-sm font-bold leading-tight">{p.name}</span>
+                    <span className="shrink-0 text-lg font-extrabold tabular-nums" style={{ color: RAG[p.health.rag as Rag].dot }}>{p.health.score}</span>
+                  </span>
+                  <span className="mt-2 block"><ProgressBar pct={p.health.score} color={RAG[p.health.rag as Rag].dot} label={`Health ${p.health.score} of 100`} /></span>
+                  <span className="mt-1.5 block text-[12px] leading-snug text-[var(--dim)]">
+                    {p.doneStages}/14 stages · {STAGES[p.currentStage]?.name}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <h2 className="mt-5 text-sm font-bold">Quick actions</h2>
+        <div className="mt-2 grid grid-cols-2 gap-2 lg:grid-cols-4">
+          {quickActions.map((action) => (
+            <button key={action.title} type="button" onClick={action.run}
+              className="flex min-h-11 flex-col items-start gap-2.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3.5 text-left hover:border-[var(--accent)] sm:flex-row sm:gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] text-[var(--accent-soft)]">
+                <AppIcon name={action.icon} className="h-5 w-5" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-sm font-bold leading-tight">{action.title}</span>
+                <span className="mt-0.5 block text-[13px] leading-snug text-[var(--dim)]">{action.desc}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+        </div>
+      </section>
+
+      <ActionCentre data={data} onOpenTab={onOpenTab} />
+
+      <section aria-label="Recent projects">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 px-1 pb-2">
+          <h2 className="section-title">Recent projects</h2>
+          <p className="text-[13px] text-[var(--dim)]">Most recently active first — continue where you left off.</p>
+        </div>
+        <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {recentProjects.map((p) => (
+            <li key={p.id} className="app-panel flex flex-col overflow-hidden">
+              <div className="relative" aria-hidden>
+                {p.modelRooms.length ? (
+                  <div className="model-viewport h-32 rounded-none border-0">
+                    <Model3D rooms={p.modelRooms} interactive={false} minimal height="h-32"
+                      label={`Live 3D preview of ${p.name}`} />
+                  </div>
+                ) : (
+                  <ExampleTypeImage kind={structureKindForType(p.type)} className="h-32" />
+                )}
+                <span className="absolute left-2.5 top-2.5 rounded bg-[#102A56]/80 px-2 py-1 font-mono text-[10px] font-bold tracking-[0.12em] text-white">
+                  {p.modelRooms.length ? `LIVE 3D · ${p.roomCount} SPACES` : `${p.type.toUpperCase()} · TYPE IMAGE`}
+                </span>
+                <span className="absolute right-2.5 top-2.5 rounded bg-[#102A56]/80 px-2 py-1 font-mono text-[10px] font-bold tracking-[0.12em] text-white">
+                  HEALTH {p.health.score}/100
+                </span>
+              </div>
+              <div className="flex flex-1 flex-col px-4 py-4">
+              <div className="flex items-start gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] text-[var(--accent-soft)]">
+                  <AppIcon name="projects" className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <h3 className="break-words font-bold leading-tight">{p.name}</h3>
+                  <p className="mt-0.5 text-[13px] leading-snug text-[var(--dim)]">
+                    {p.type} · {[p.location, p.country].filter(Boolean).join(", ") || "Location not set"}
+                  </p>
+                </div>
+              </div>
+              <p className="mt-3 flex flex-wrap items-center gap-2 text-[13px] font-semibold">
+                <span>{String(p.currentStage + 1).padStart(2, "0")} {STAGES[p.currentStage]?.name}</span>
+                <HealthChip rag={p.health.rag as Rag} score={p.health.score} />
+              </p>
+              <div className="mt-3" aria-label={`Progress: ${p.doneStages} of 14 stages complete`}>
+                <div className="flex items-baseline justify-between text-[12px] font-semibold text-[var(--dim)]">
+                  <span>Progress</span>
+                  <span className="tabular-nums text-[var(--text)]">{Math.round((p.doneStages / 14) * 100)}% · {p.doneStages}/14 stages</span>
+                </div>
+                <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[var(--surface-3)]" aria-hidden>
+                  <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${Math.round((p.doneStages / 14) * 100)}%` }} />
+                </div>
+              </div>
+              <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 border-t border-[var(--border)] pt-3 text-[12.5px]">
+                <div>
+                  <dt className="font-semibold text-[var(--dim)]">Budget / BOQ</dt>
+                  <dd className="font-bold tabular-nums">
+                    {p.budget ? compactMoney(p.currency, p.budget) : "Not set"}
+                    {p.boqLines ? ` · ${compactMoney(p.currency, p.boqTotal)}` : ""}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-semibold text-[var(--dim)]">Schedule</dt>
+                  <dd className="font-bold tabular-nums">
+                    {p.scheduleProgress != null ? `${p.scheduleProgress}% complete` : "No programme"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-semibold text-[var(--dim)]">Open / overdue</dt>
+                  <dd className={`font-bold tabular-nums ${p.overdueTasks ? "text-[var(--danger-soft)]" : ""}`}>
+                    {p.openTasks} open{p.overdueTasks ? ` · ${p.overdueTasks} overdue` : ""}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-semibold text-[var(--dim)]">Risks to clear</dt>
+                  <dd className={`font-bold tabular-nums ${p.failedChecks || p.pendingImpacts ? "text-[var(--warning-text)]" : ""}`}>
+                    {p.failedChecks} failed checks · {p.pendingImpacts} impacts
+                  </dd>
+                </div>
+              </dl>
+              {p.nextDeadline && (
+                <p className="mt-2 text-[13px] leading-snug text-[var(--dim)]">
+                  Next: {p.nextDeadline.title} · {fmtDate(p.nextDeadline.date)}
+                </p>
+              )}
+              <button type="button" onClick={() => { onSelectProject(p.id); onOpen(p.id); }}
+                aria-label={`Open ${p.name}`}
+                className="mt-auto min-h-11 pt-3 text-left text-sm font-bold text-[var(--accent-soft)]">
+                Open →
+              </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
 
       {selected && (
         <ProjectHero data={data} selected={selected} detail={detail.data} detailLoading={detail.isPending}
           onOpenTab={onOpenTab} onSelectProject={onSelectProject} />
       )}
 
-      <StructureGallery
-        heading="Example types — tap one to start"
-        sub="These are example types, not projects — houses to skyscrapers, bridges to hospitals. Tap an example type and Projects opens with that type selected, ready to start a new real project; your existing projects keep their own live models and structure there."
-        cta={(label) => `${startProjectLabel(label)} →`}
-        note="Creating the project is the only step you do — its structure (3D model, quantities, schedule, BIM data) is created automatically from its own record."
-        onStart={(type) => goProjects(type)} />
-
-      <MyOpenItems data={data} onOpenTab={onOpenTab} />
-
-      <div className="grid items-start gap-3 xl:grid-cols-2">
-        <DecisionsColumn data={data} onOpenTab={onOpenTab} />
-        <div className="space-y-3">
-          <BudgetSchedule data={data} primary={primary} currencies={currencies} onOpen={onOpen} onOpenTab={onOpenTab} />
-          <AiInsights data={data} onOpenTab={onOpenTab} />
-          <RecentActivity data={data} onOpenTab={onOpenTab} />
-        </div>
-      </div>
-
       {selected && (
         <ModelPreview data={data} selected={selected} detail={detail.data} detailLoading={detail.isPending}
           onOpenTab={onOpenTab} onSelectProject={onSelectProject} />
       )}
 
+      <MyOpenItems data={data} onOpenTab={onOpenTab} />
+
+      <div className="grid items-start gap-3 lg:grid-cols-2">
+        <TodaySchedule data={data} onOpenTab={onOpenTab} />
+        {selected ? (
+          <Suspense fallback={
+            <Panel title="Site weather" sub={`Loading sourced weather for ${selected.name}…`}>
+              <p className="mt-3 text-sm text-[var(--dim)]">Contacting Open-Meteo…</p>
+            </Panel>
+          }>
+            <LocationWeatherCard projectId={selected.id} onOpenSite={() => onOpenTab(selected.id, "site")} />
+          </Suspense>
+        ) : (
+          <Panel title="Site weather" sub="Live weather for the open project's place.">
+            <p className="mt-3 text-[15px] leading-relaxed text-[var(--dim)]">
+              Open a project and its sourced site weather appears here.
+            </p>
+          </Panel>
+        )}
+      </div>
+
+      <div className="grid items-start gap-3 xl:grid-cols-2">
+        <BudgetSchedule data={data} primary={primary} currencies={currencies} onOpen={onOpen} onOpenTab={onOpenTab} />
+        <div className="space-y-3">
+          <AiInsights data={data} onOpenTab={onOpenTab} />
+          <RecentActivity data={data} onOpenTab={onOpenTab} />
+        </div>
+      </div>
+
+      <ConnectedRecord data={data} selected={selected} onOpenTab={onOpenTab}
+        onMarket={onMarket} openConnect={openConnect} onCreate={() => onCreate()} />
+
       <ClaimAccess onClaimed={(id) => onOpen(id)} />
     </main>
+  );
+}
+
+/* ---------------- Action Centre: what needs you, first glance ----------------
+   Section 8 queues at the top of the Command Centre: pending actions,
+   approvals waiting, decisions needed and risks — each from the real
+   record, each row opening the exact place it is worked. */
+
+function ActionCentre({ data, onOpenTab }: { data: Dash; onOpenTab: (id: number, tab: string) => void }) {
+  const queues: {
+    id: string; title: string; count: number; empty: string; tone?: string;
+    items: OpenItem[]; countNote?: string;
+  }[] = [
+    {
+      id: "pending", title: "Pending actions",
+      count: data.openItems.filter((i) => i.kind === "Task").length,
+      items: data.openItems.filter((i) => i.kind === "Task"),
+      empty: "No open tasks across your projects.",
+    },
+    {
+      id: "approvals", title: "Approvals waiting",
+      count: data.overview.pendingApprovals,
+      items: data.openItems.filter((i) => i.kind === "Approval" || i.kind === "Submittal review"),
+      empty: "Nothing is waiting for approval.",
+      tone: data.overview.pendingApprovals ? "text-[var(--warning-text)]" : undefined,
+      countNote: data.overview.submittalsAwaiting
+        ? `incl. ${data.overview.submittalsAwaiting} submittal${data.overview.submittalsAwaiting === 1 ? "" : "s"} under review`
+        : undefined,
+    },
+    {
+      id: "decisions", title: "Decisions needed",
+      count: data.openItems.filter((i) => i.kind === "Downstream review").length + data.overview.proposedDecisions,
+      items: data.openItems.filter((i) => i.kind === "Downstream review"),
+      empty: "No downstream reviews or proposed decisions waiting.",
+      countNote: data.overview.proposedDecisions
+        ? `${data.overview.proposedDecisions} proposed decision${data.overview.proposedDecisions === 1 ? "" : "s"} on record`
+        : undefined,
+    },
+    {
+      id: "risks", title: "Risks",
+      count: data.overview.openRisks,
+      items: data.openItems.filter((i) => i.kind === "Risk"),
+      empty: "No open risks on the register.",
+      tone: data.overview.highRisks ? "text-[var(--danger-soft)]" : undefined,
+      countNote: data.overview.highRisks ? `${data.overview.highRisks} high exposure` : undefined,
+    },
+  ];
+  return (
+    <section className="app-panel overflow-hidden" aria-label="Action Centre">
+      <div className="on-dark bg-[var(--ink)] px-4 py-3.5 sm:px-5">
+        <p className="text-xs font-bold tracking-[0.12em] text-[var(--accent-soft)]">COMMAND CENTRE · ACTION CENTRE</p>
+        <h2 className="mt-0.5 text-lg font-bold leading-tight tracking-tight text-[var(--text)]">
+          What is happening — and what needs you next
+        </h2>
+      </div>
+      <div className="grid gap-px bg-[var(--border)] sm:grid-cols-2 xl:grid-cols-4">
+        {queues.map((q) => (
+          <div key={q.id} className="bg-[var(--surface)] px-4 py-4">
+            <p className={`text-[30px] font-extrabold leading-none tracking-tight tabular-nums ${q.tone ?? ""}`}>{q.count}</p>
+            <h3 className="mt-1 text-sm font-bold leading-tight">{q.title}</h3>
+            {q.countNote && <p className="mt-0.5 text-[12px] leading-snug text-[var(--dim)]">{q.countNote}</p>}
+            {q.items.length === 0 ? (
+              <p className="mt-2.5 text-[13px] leading-relaxed text-[var(--dim)]">{q.empty}</p>
+            ) : (
+              <ul className="mt-2 divide-y divide-[var(--border)]">
+                {q.items.slice(0, 3).map((i) => (
+                  <li key={`${q.id}-${i.key}`}>
+                    <button type="button" onClick={() => onOpenTab(i.projectId, tabForItem(i))}
+                      aria-label={`${i.title} — ${i.projectName}. Open`}
+                      className="w-full py-2 text-left hover:bg-[var(--surface-2)]">
+                      <span className="block text-[13.5px] font-semibold leading-snug">{i.title}</span>
+                      <span className="block text-[12px] leading-snug text-[var(--dim)]">
+                        {i.projectName} · With: {i.owner}
+                        {i.days != null ? ` · ${dueLabel(i.days)}` : ""}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {q.items.length > 3 && (
+              <p className="mt-1 text-[12px] font-semibold text-[var(--dim)]">+ {q.items.length - 3} more below</p>
+            )}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/* ---------------- Connected record: Sections 12–15, one strip ----------------
+   Building Intelligence Graph, global material intelligence, design &
+   documentation, and collaboration — visible from the Command Centre
+   with their real counts, each opening its working place. */
+
+function ConnectedRecord({ data, selected, onOpenTab, onMarket, openConnect, onCreate }: {
+  data: Dash; selected: Project | null;
+  onOpenTab: (id: number, tab: string) => void;
+  onMarket: () => void; openConnect: () => void; onCreate: () => void;
+}) {
+  const pendingImpacts = data.projects.reduce((s, p) => s + p.pendingImpacts, 0);
+  const cards: { icon: "inspector" | "money" | "documents" | "connect"; title: string; headline: string; detail: string; run: () => void }[] = [
+    {
+      icon: "inspector", title: "Building Intelligence Graph",
+      headline: pendingImpacts ? `${pendingImpacts} impact${pendingImpacts === 1 ? "" : "s"} awaiting review` : "No impacts awaiting review",
+      detail: "Site, architecture, engineering, materials, quantities, cost, procurement, construction and operations connected — a change flags everything it touches, with revisions, approvals and audit trail. Approved work is never silently modified.",
+      run: () => { if (selected) onOpenTab(selected.id, "system"); else onCreate(); },
+    },
+    {
+      icon: "money", title: "Material & economic intelligence",
+      headline: `${data.productCount} sourced price record${data.productCount === 1 ? "" : "s"}`,
+      detail: "Supplier and manufacturer prices with source, location, effective date and verification status, connected to quantities and BOQs. An AI estimate is never presented as a verified market quotation.",
+      run: onMarket,
+    },
+    {
+      icon: "documents", title: "Design & documentation",
+      headline: `${data.overview.documentCount} document${data.overview.documentCount === 1 ? "" : "s"} on record`,
+      detail: "Conceptual floor plans, room labels, dimensions, elevations, sections, site layouts, 3D, printable drawing sheets and PDF exports — derived from the actual model and its revision, conceptual work distinguished from authorised construction documents.",
+      run: () => { if (selected) onOpenTab(selected.id, "documents"); else onCreate(); },
+    },
+    {
+      icon: "connect", title: "Collaboration & project information",
+      headline: `${data.overview.teamCount} team · ${data.overview.decisionCount} decisions · ${data.directoryCount} in directory`,
+      detail: "Files, drawings, models, team members, tasks, approvals, decisions, RFIs, changes, project history and audit records — each tied to its responsible people.",
+      run: () => { if (selected) onOpenTab(selected.id, "connected"); else openConnect(); },
+    },
+  ];
+  return (
+    <section aria-label="Connected record">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 px-1 pb-2">
+        <h2 className="section-title">One connected record</h2>
+        <p className="text-[13px] text-[var(--dim)]">Graph, materials, documentation and collaboration — across every division.</p>
+      </div>
+      <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {cards.map((c) => (
+          <li key={c.title} className="app-panel flex flex-col px-4 py-4">
+            <span className="flex h-9 w-9 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] text-[var(--accent-soft)]">
+              <AppIcon name={c.icon} className="h-5 w-5" />
+            </span>
+            <h3 className="mt-2.5 font-bold leading-tight">{c.title}</h3>
+            <p className="mt-1 text-sm font-semibold leading-snug text-[var(--accent-soft)]">{c.headline}</p>
+            <p className="mt-1 flex-1 text-[13px] leading-relaxed text-[var(--dim)]">{c.detail}</p>
+            <button type="button" onClick={c.run} aria-label={`Open ${c.title}`}
+              className="mt-2 min-h-11 text-left text-sm font-bold text-[var(--accent-soft)]">
+              Open →
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -514,59 +1052,6 @@ function MyOpenItems({ data, onOpenTab }: { data: Dash; onOpenTab: (id: number, 
   );
 }
 
-/* ---------------- Left: decisions, approvals, risks ---------------- */
-
-function DecisionsColumn({ data, onOpenTab }: { data: Dash; onOpenTab: (id: number, tab: string) => void }) {
-  const [sel, setSel] = useState<DetailSel | null>(null);
-  const decisions = data.openItems.filter((i) => i.kind === "Downstream review" || (i.kind === "Approval" && i.mine));
-  const approvals = data.openItems.filter((i) => i.kind === "Approval" || i.kind === "Submittal review");
-  const risks = data.openItems.filter((i) => i.kind === "Risk");
-  const section = (title: string, sub: string, items: OpenItem[], empty: string) => (
-    <Panel title={title} sub={sub}>
-      {items.length === 0 ? (
-        <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">{empty}</p>
-      ) : (
-        <ul className="mt-2 divide-y divide-[var(--border)]">
-          {items.slice(0, 6).map((i) => (
-            <li key={`${title}-${i.key}`}>
-              <button type="button" onClick={() => setSel(selForItem(i))}
-                className="flex w-full flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2.5 text-left hover:bg-[var(--surface-2)]">
-                <span className={`w-24 shrink-0 font-mono text-[11px] font-bold ${i.days != null && i.days < 0 ? "text-[var(--danger-soft)]" : "text-[var(--dim)]"}`}>
-                  {i.days != null ? dueLabel(i.days) : "No date"}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block font-semibold leading-snug">{i.title}</span>
-                  <span className="block text-[13px] text-[var(--dim)]">{i.projectName} · With: {i.owner}</span>
-                </span>
-                <span className="text-[var(--dim)]" aria-hidden>›</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {items.length > 6 && <p className="mt-2 text-[13px] text-[var(--dim)]">And {items.length - 6} more in the project record.</p>}
-    </Panel>
-  );
-  return (
-    <div className={`grid items-start gap-3 ${sel ? "lg:grid-cols-[minmax(0,1fr)_300px]" : ""}`}>
-      <div className="space-y-3">
-        {section("Decisions awaiting you", "Downstream reviews and approvals that name you as the decision owner.",
-          decisions, "No decision is waiting on you. Changes that need your review will appear here with the area they affect.")}
-        {section("Approvals", "Every approval and submittal review outstanding, whoever owns it.",
-          approvals, "No approvals outstanding. Request one in the project Record and it will be tracked here.")}
-        {section("Risks", "Open risks with their score and named owner.",
-          risks, "No open risks recorded. Risks raised in Connected appear here with an owner and review date.")}
-        {data.overview.highRisks > 0 && (
-          <p className="px-1 text-sm font-semibold text-[var(--danger-soft)]">
-            {data.overview.highRisks} high risk{data.overview.highRisks === 1 ? "" : "s"} open across the portfolio.
-          </p>
-        )}
-      </div>
-      {sel && <DetailAside sel={sel} onOpen={onOpenTab} onClose={() => setSel(null)} />}
-    </div>
-  );
-}
-
 /* ---------------- Right: budget & schedule, AI, activity ---------------- */
 
 function BudgetSchedule({ data, primary, currencies, onOpen, onOpenTab }: {
@@ -623,13 +1108,19 @@ function BudgetSchedule({ data, primary, currencies, onOpen, onOpenTab }: {
 function AiInsights({ data, onOpenTab }: { data: Dash; onOpenTab: (id: number, tab: string) => void }) {
   const [sel, setSel] = useState<DetailSel | null>(null);
   const sev = { critical: "text-[var(--danger-soft)]", warning: "text-[var(--warning-text)]", insight: "text-[var(--accent-soft)]" } as const;
+  const critical = data.intelligenceFeed.filter((f) => f.severity === "critical").length;
+  const warnings = data.intelligenceFeed.filter((f) => f.severity === "warning").length;
+  const first = data.intelligenceFeed[0];
   return (
     <Panel title="AI insights" sub="Computed from the shared record — never typed by hand, never a professional approval.">
-      {data.intelligenceFeed.length === 0 ? (
-        <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
-          Nothing to flag. No failed checks, high risks, pending reviews or missing foundations right now.
-        </p>
-      ) : (
+      <p className="mt-3 rounded-md border border-[color-mix(in_srgb,var(--accent)_35%,var(--border))] bg-[color-mix(in_srgb,var(--accent)_6%,var(--surface))] px-3.5 py-3 text-sm leading-relaxed" role="status">
+        {first
+          ? <>The record is flagging {data.intelligenceFeed.length} thing{data.intelligenceFeed.length === 1 ? "" : "s"}
+              {critical ? ` — ${critical} critical` : ""}{warnings ? `${critical ? "," : " —"} ${warnings} warning${warnings === 1 ? "" : "s"}` : ""}.
+              {" "}Start with “{first.title}” in {first.projectName}.</>
+          : "Nothing needs attention right now — the record is raising no failed checks, high risks, pending reviews or missing foundations."}
+      </p>
+      {data.intelligenceFeed.length === 0 ? null : (
         <div className={`grid items-start gap-3 ${sel ? "lg:grid-cols-[minmax(0,1fr)_280px]" : ""}`}>
           <ul className="mt-1 divide-y divide-[var(--border)]">
             {data.intelligenceFeed.slice(0, 6).map((f) => (
@@ -656,7 +1147,7 @@ function AiInsights({ data, onOpenTab }: { data: Dash; onOpenTab: (id: number, t
 function RecentActivity({ data, onOpenTab }: { data: Dash; onOpenTab: (id: number, tab: string) => void }) {
   const [sel, setSel] = useState<DetailSel | null>(null);
   return (
-    <Panel title="Recent activity" sub="Who changed what, and what each change left waiting.">
+    <Panel title="Recently changed" sub="Who changed what, and what each change left waiting.">
       {data.activity.length === 0 ? (
         <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
           No recorded changes yet. Edit the model, the site or the BOQ and the stream starts.
@@ -699,9 +1190,9 @@ function loadFavourites(): number[] {
   catch { return []; }
 }
 
-export function ProjectBrowser({ data, onOpen, onOpenTab, onCreate, currentProjectId, onSelectProject }: {
+export function ProjectBrowser({ data, onOpen, onOpenTab, currentProjectId, onSelectProject }: {
   data: Dash; onOpen: (id: number) => void; onOpenTab: (id: number, tab: string) => void;
-  onCreate: (projectType?: string) => void; currentProjectId: number | null;
+  currentProjectId: number | null;
   onSelectProject?: (id: number) => void;
 }) {
   const [find, setFind] = useState("");
@@ -736,7 +1227,7 @@ export function ProjectBrowser({ data, onOpen, onOpenTab, onCreate, currentProje
   const star = (p: Project) => (
     <button type="button" onClick={() => toggleFav(p.id)} aria-pressed={favourites.includes(p.id)}
       aria-label={`${favourites.includes(p.id) ? "Remove" : "Add"} ${p.name} ${favourites.includes(p.id) ? "from" : "to"} favourites`}
-      className={`flex min-h-11 min-w-11 items-center justify-center rounded-md text-lg ${favourites.includes(p.id) ? "text-[var(--bronze-bright)]" : "text-[var(--dim)]"}`}>
+      className={`flex min-h-11 min-w-11 items-center justify-center rounded-md text-lg ${favourites.includes(p.id) ? "text-[var(--accent-soft)]" : "text-[var(--dim)]"}`}>
       {favourites.includes(p.id) ? "★" : "☆"}
     </button>
   );
@@ -766,19 +1257,10 @@ export function ProjectBrowser({ data, onOpen, onOpenTab, onCreate, currentProje
 
   return (
     <section aria-label="Projects">
-      <div className="flex flex-wrap items-end justify-between gap-3 px-1 pb-3">
-        <div>
-          <h1 className="page-title">Projects</h1>
-          <p className="mt-1 text-[15px] text-[var(--dim)]">
-            Recent work first — pick a project and its structure opens below. {visible.length} of {data.projects.length} shown
-            {favourites.length ? ` · ${favourites.length} favourite${favourites.length === 1 ? "" : "s"}` : ""}.
-          </p>
-        </div>
-        <button type="button" onClick={() => onCreate()}
-          className="flex min-h-11 items-center gap-2 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)]">
-          <AppIcon name="plus" className="h-4 w-4" /> New project
-        </button>
-      </div>
+      <p className="px-1 pb-3 text-[15px] text-[var(--dim)]">
+        Recent work first — pick a project and its structure opens below. {visible.length} of {data.projects.length} shown
+        {favourites.length ? ` · ${favourites.length} favourite${favourites.length === 1 ? "" : "s"}` : ""}.
+      </p>
       <div className="flex flex-wrap gap-2">
         <input aria-label="Find a project" value={find} onChange={(e) => setFind(e.target.value)}
           placeholder="Find by name, type, place or client…"
@@ -801,7 +1283,7 @@ export function ProjectBrowser({ data, onOpen, onOpenTab, onCreate, currentProje
           <option value="target">Target date</option>
         </select>
         <button type="button" onClick={() => setFavOnly((f) => !f)} aria-pressed={favOnly}
-          className={`min-h-11 rounded-md border px-4 text-sm font-bold ${favOnly ? "border-[var(--bronze-bright)] text-[var(--bronze-bright)]" : "border-[var(--border)] text-[var(--dim)]"}`}>
+          className={`min-h-11 rounded-md border px-4 text-sm font-bold ${favOnly ? "border-[var(--accent)] text-[var(--accent-soft)]" : "border-[var(--border)] text-[var(--dim)]"}`}>
           ★ Favourites
         </button>
         <div className="flex overflow-hidden rounded-md border border-[var(--border)]" role="group" aria-label="Project browser view">
@@ -819,14 +1301,10 @@ export function ProjectBrowser({ data, onOpen, onOpenTab, onCreate, currentProje
           <div className="mt-5 rounded-md border border-dashed border-[var(--border-strong)] px-4 py-6">
             <p className="font-bold">No projects yet</p>
             <p className="mt-1 max-w-xl text-[15px] leading-relaxed text-[var(--dim)]">
-              Tap an example type on Home, or tap New project — your structure
-              (3D model, quantities, schedule, BIM data) is created automatically
-              when your project is created.
+              Tap an example type on Home, or start from the top of this screen —
+              your structure (3D model, quantities, schedule, BIM data) is created
+              automatically when your project is created.
             </p>
-            <button type="button" onClick={() => onCreate()}
-              className="mt-4 flex min-h-11 items-center gap-2 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)]">
-              <AppIcon name="plus" className="h-4 w-4" /> New project
-            </button>
           </div>
         ) : (
         <p className="mt-5 rounded-md border border-dashed border-[var(--border-strong)] px-4 py-5 text-[var(--dim)]">

@@ -231,24 +231,24 @@ export const BOQ_SECTIONS = [
 ];
 
 export const ROOM_KINDS: { kind: string; width: number; length: number; finish: string; color: string }[] = [
-  { kind: "Living room", width: 5, length: 4.5, finish: "Tiles", color: "#14606e" },
-  { kind: "Bedroom", width: 4, length: 3.6, finish: "Tiles", color: "#2a7d8c" },
-  { kind: "Kitchen", width: 3.6, length: 3, finish: "Tiles", color: "#d99a2b" },
+  { kind: "Living room", width: 5, length: 4.5, finish: "Tiles", color: "#2563EB" },
+  { kind: "Bedroom", width: 4, length: 3.6, finish: "Tiles", color: "#3B82F6" },
+  { kind: "Kitchen", width: 3.6, length: 3, finish: "Tiles", color: "#B45309" },
   { kind: "Bathroom", width: 2.4, length: 1.8, finish: "Wall & floor tiles", color: "#3aa981" },
-  { kind: "Dining", width: 4, length: 3.5, finish: "Tiles", color: "#b08d57" },
-  { kind: "Office", width: 4, length: 3.5, finish: "Carpet tiles", color: "#5b6066" },
-  { kind: "Retail / open plan", width: 10, length: 8, finish: "Polished concrete", color: "#d64545" },
-  { kind: "Staircase", width: 2.4, length: 4.5, finish: "Tiles", color: "#8a8f94" },
-  { kind: "Corridor / lobby", width: 5, length: 1.8, finish: "Tiles", color: "#9aa0a6" },
-  { kind: "Store / utility", width: 2.4, length: 2, finish: "Screed", color: "#8a6d3f" },
-  { kind: "Plant / services", width: 3, length: 2.5, finish: "Screed", color: "#6f747a" },
-  { kind: "Garage / parking", width: 5.5, length: 5, finish: "Concrete", color: "#4a4f55" },
+  { kind: "Dining", width: 4, length: 3.5, finish: "Tiles", color: "#526985" },
+  { kind: "Office", width: 4, length: 3.5, finish: "Carpet tiles", color: "#526985" },
+  { kind: "Retail / open plan", width: 10, length: 8, finish: "Polished concrete", color: "#B91C1C" },
+  { kind: "Staircase", width: 2.4, length: 4.5, finish: "Tiles", color: "#7C90AB" },
+  { kind: "Corridor / lobby", width: 5, length: 1.8, finish: "Tiles", color: "#7C90AB" },
+  { kind: "Store / utility", width: 2.4, length: 2, finish: "Screed", color: "#7C90AB" },
+  { kind: "Plant / services", width: 3, length: 2.5, finish: "Screed", color: "#526985" },
+  { kind: "Garage / parking", width: 5.5, length: 5, finish: "Concrete", color: "#172B4D" },
   { kind: "Balcony / terrace", width: 4, length: 1.8, finish: "External tiles", color: "#047857" },
-  { kind: "Other", width: 4, length: 3, finish: "", color: "#9aa0a6" },
+  { kind: "Other", width: 4, length: 3, finish: "", color: "#7C90AB" },
 ];
 
 export function roomColor(kind: string): string {
-  return ROOM_KINDS.find((r) => r.kind === kind)?.color ?? "#9aa0a6";
+  return ROOM_KINDS.find((r) => r.kind === kind)?.color ?? "#7C90AB";
 }
 
 export const floorName = (f: number) =>
@@ -312,6 +312,13 @@ export const CHECK_TEMPLATES: Partial<Record<SystemId, string[]>> = {
     "Soil and waste stacks coordinated with structure",
     "Water pressure and booster pump requirement checked",
     "Rainwater goods sized for roof area",
+  ],
+  drainage: [
+    "Surface water route, falls and outfall confirmed",
+    "Foul drainage route and connection / septic position confirmed",
+    "Roof drainage and rainwater goods sized for roof area",
+    "Manhole / inspection chamber positions coordinated with plan",
+    "Flood level, finished floor level and backflow protection checked",
   ],
   fire: [
     "Escape routes and travel distances checked",
@@ -532,11 +539,11 @@ export type SpaceKind = { kind: string; width: number; length: number; finish: s
 
 export function spaceKindsForType(type: string): SpaceKind[] {
   const family = projectFamily(type);
-  const make = (kind: string, width = 8, length = 5, finish = "", color = "#14606e"): SpaceKind => ({ kind, width, length, finish, color });
-  if (family === "bridge") return [make("Deck segment", 30, 12, "Deck / surfacing"), make("Span", 40, 12), make("Pier", 4, 12, "Concrete", "#8a8f94"), make("Abutment", 8, 14, "Concrete", "#4a4f55"), make("Approach", 25, 10, "Pavement", "#d99a2b"), make("Bearing zone", 3, 8), make("Drainage zone", 20, 2, "Drainage", "#3aa981"), make("Inspection access", 10, 2)];
-  if (family === "road") return [make("Carriageway segment", 50, 14, "Pavement"), make("Junction", 30, 30, "Pavement", "#d99a2b"), make("Drainage zone", 50, 3, "Drainage", "#3aa981"), make("Footway / cycleway", 50, 4), make("Utility corridor", 50, 3, "", "#5b6066"), make("Structure", 20, 12), make("Lighting zone", 50, 2), make("Landscape strip", 50, 5, "Planting", "#047857")];
-  if (family === "tower") return [make("Typical floor", 35, 25), make("Core", 12, 10, "", "#d99a2b"), make("Plant level", 30, 22, "Plant", "#6f747a"), make("Refuge level", 30, 22), make("Podium", 45, 35), make("Lobby", 20, 14), make("Roof plant", 18, 12, "Plant"), make("Facade zone", 35, 2, "Facade", "#2a7d8c")];
-  if (family === "transport" || family === "infrastructure") return [make("Alignment segment", 50, 12), make("Structure", 20, 12), make("Systems room", 10, 6, "Plant"), make("Access zone", 20, 6), make("Chamber / shaft", 5, 5), make("Plant area", 20, 14, "Plant", "#6f747a"), make("Safety zone", 15, 6), make("External works", 30, 15)];
+  const make = (kind: string, width = 8, length = 5, finish = "", color = "#2563EB"): SpaceKind => ({ kind, width, length, finish, color });
+  if (family === "bridge") return [make("Deck segment", 30, 12, "Deck / surfacing"), make("Span", 40, 12), make("Pier", 4, 12, "Concrete", "#7C90AB"), make("Abutment", 8, 14, "Concrete", "#172B4D"), make("Approach", 25, 10, "Pavement", "#B45309"), make("Bearing zone", 3, 8), make("Drainage zone", 20, 2, "Drainage", "#3aa981"), make("Inspection access", 10, 2)];
+  if (family === "road") return [make("Carriageway segment", 50, 14, "Pavement"), make("Junction", 30, 30, "Pavement", "#B45309"), make("Drainage zone", 50, 3, "Drainage", "#3aa981"), make("Footway / cycleway", 50, 4), make("Utility corridor", 50, 3, "", "#526985"), make("Structure", 20, 12), make("Lighting zone", 50, 2), make("Landscape strip", 50, 5, "Planting", "#047857")];
+  if (family === "tower") return [make("Typical floor", 35, 25), make("Core", 12, 10, "", "#B45309"), make("Plant level", 30, 22, "Plant", "#526985"), make("Refuge level", 30, 22), make("Podium", 45, 35), make("Lobby", 20, 14), make("Roof plant", 18, 12, "Plant"), make("Facade zone", 35, 2, "Facade", "#3B82F6")];
+  if (family === "transport" || family === "infrastructure") return [make("Alignment segment", 50, 12), make("Structure", 20, 12), make("Systems room", 10, 6, "Plant"), make("Access zone", 20, 6), make("Chamber / shaft", 5, 5), make("Plant area", 20, 14, "Plant", "#526985"), make("Safety zone", 15, 6), make("External works", 30, 15)];
   if (/hospital|healthcare/i.test(type)) return [make("Ward", 18, 12), make("Emergency", 20, 14), make("Theatre", 9, 8), make("Imaging", 10, 8), make("Clinic", 14, 10), make("Plant", 12, 8, "Plant"), make("Staff area", 12, 8), make("Public area", 16, 10)];
   if (/school|university|education/i.test(type)) return [make("Classroom", 8, 7), make("Hall", 20, 14), make("Laboratory", 12, 9), make("Sports", 30, 18), make("Dining", 18, 12), make("Admin", 12, 8), make("Library", 16, 12), make("Plant", 8, 6, "Plant")];
   if (/hotel|hospitality/i.test(type)) return [make("Guestroom floor", 35, 18), make("Lobby", 20, 14), make("Restaurant / bar", 18, 12), make("Function space", 24, 16), make("Back of house", 18, 12), make("Plant", 12, 8, "Plant"), make("Spa / leisure", 18, 12), make("Parking", 35, 25, "Concrete")];

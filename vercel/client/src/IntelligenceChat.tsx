@@ -6,6 +6,7 @@ import { divisionById } from "./data";
 import { DeleteBtn, ErrorLine, FIELDS } from "./ui";
 import { AiTestSuite } from "./AiTests";
 import { DivisionHeader } from "./DivisionHeader";
+import { DivisionGuide } from "./Guidance";
 import { SkeletonRows } from "./DivisionChrome";
 
 export type ChatProject = { id: number; name: string; type: string };
@@ -95,6 +96,10 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
       </DivisionHeader>
       </div>
 
+      <div className="mb-3">
+        <DivisionGuide divisionId="intelligence" context="standalone" />
+      </div>
+
       <button type="button"
         onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }))}
         className="mb-3 flex min-h-12 w-full items-center gap-3 rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-4 text-left transition-colors hover:border-[var(--accent)]"
@@ -106,7 +111,7 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
       </button>
 
       <div className={`mb-3 rounded-md border px-4 py-3 text-sm leading-relaxed ${
-        project ? "border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[var(--accent)]/[0.06]" : "border-[color-mix(in_srgb,var(--bronze)_45%,transparent)] bg-[var(--bronze)]/[0.07]"}`}>
+        project ? "border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[var(--accent)]/[0.06]" : "border-[color-mix(in_srgb,var(--accent)_45%,transparent)] bg-[var(--accent)]/[0.07]"}`}>
         {project ? (
           <>
             <span className="font-bold">Context: {project.name}.</span>{" "}
@@ -125,11 +130,11 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
             Tell an agent what you want to build, in any country, and it will talk it through:
             what it involves, the decisions that matter, and the exact next step. When you're
             ready,{" "}
-            <button type="button" onClick={onDesignStudio} className="min-h-9 font-bold text-[var(--bronze-bright)]">
+            <button type="button" onClick={onDesignStudio} className="min-h-9 font-bold text-[var(--accent-soft)]">
               describe it in Design Studio
             </button>{" "}
             for a conceptual plan pack, or{" "}
-            <button type="button" onClick={onCreateProject} className="min-h-9 font-bold text-[var(--bronze-bright)]">
+            <button type="button" onClick={onCreateProject} className="min-h-9 font-bold text-[var(--accent-soft)]">
               create the project
             </button>{" "}
             with its real location so weather, feasibility and costs switch on.
@@ -210,7 +215,7 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
               {mine.map((c) => (
                 <div key={c.id}
                   className={`flex items-start gap-1 rounded-md border px-3 py-2 ${
-                    active?.id === c.id ? "border-[var(--bronze)] bg-[var(--bronze)]/[0.07]" : "border-[var(--border)]"}`}>
+                    active?.id === c.id ? "border-[var(--accent)] bg-[var(--accent)]/[0.07]" : "border-[var(--border)]"}`}>
                   <button type="button" onClick={() => setConversationId(c.id)}
                     className="min-w-0 flex-1 text-left">
                     <span className="block break-words text-sm font-semibold">{c.title}</span>
@@ -265,7 +270,7 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
                     </button>
                   ))}
                 </div>
-                <div className="mt-5 rounded-md border border-[color-mix(in_srgb,var(--bronze)_45%,transparent)] bg-[var(--bronze)]/[0.07] px-4 py-3 text-sm leading-relaxed">
+                <div className="mt-5 rounded-md border border-[color-mix(in_srgb,var(--accent)_45%,transparent)] bg-[var(--accent)]/[0.07] px-4 py-3 text-sm leading-relaxed">
                   <span className="font-bold">How it answers.</span> Answer first, detail right
                   after — no project, plot or budget needed before asking. Typical ranges are
                   labelled typical, assumptions are stated, and nothing is invented: no fake
@@ -303,7 +308,7 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
             <div className="space-y-5">
               {[...(active ? olderMessages[active.id]?.messages ?? [] : []), ...(active?.messages ?? [])].map((m) => m.role === "user" ? (
                 <div key={m.id} className="ml-auto max-w-[88%] rounded-lg bg-[var(--surface-3)] px-4 py-3 text-[var(--text)]">
-                  <p className="text-xs font-semibold text-[var(--bronze-bright)]">
+                  <p className="text-xs font-semibold text-[var(--accent-soft)]">
                     YOU · {m.createdAt.slice(0, 10)}
                   </p>
                   <p className="mt-1 whitespace-pre-wrap leading-relaxed">{m.body}</p>

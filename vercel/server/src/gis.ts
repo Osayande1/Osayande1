@@ -281,6 +281,16 @@ export function unavailableLayers(jurisdiction: string, country: string, country
       note: "The plot boundary shown is the rectangle from your recorded dimensions, not a surveyed cadastral parcel.",
     },
     {
+      layer: "Satellite / aerial imagery",
+      neededSource: "A licensed aerial-imagery provider or the authority orthophoto for this place",
+      note: "The live map here is a street map with recorded layers over it. Satellite imagery is not provided, and no image is drawn to imitate it.",
+    },
+    {
+      layer: "Surveyed topographic contours",
+      neededSource: "A topographic / level survey, or a national elevation model for this place",
+      note: "Terrain context comes from sampled elevation and the slope you recorded; contours on the map canvas are schematic and labelled as such.",
+    },
+    {
       layer: "Floodplain / flood-risk map",
       neededSource: auth?.flood ?? `The national flood authority's floodplain data for ${place}`,
       note: "Flood risk stays 'unknown' until a flood map or a site assessment is recorded.",

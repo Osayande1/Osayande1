@@ -73,14 +73,14 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-/* ---------------- Dark professional panels ---------------- */
+/* ---------------- Shared tool panels (one component language) ---------------- */
 
 export const darkInput =
-  "w-full rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-base text-[var(--text)] outline-none transition-colors focus:border-[var(--accent)] focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_14%,transparent)] [color-scheme:dark] sm:text-sm";
+  "w-full rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2.5 text-base text-[var(--text)] outline-none transition-colors placeholder:text-[var(--dim)] focus:border-[var(--accent)] focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_14%,transparent)] sm:text-sm";
 export const darkBtn =
-  "min-h-10 rounded-md border border-[var(--border-strong)] bg-[var(--surface-3)] px-3.5 text-xs font-bold text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] disabled:opacity-50";
-export const bronzeBtn =
-  "min-h-10 rounded-md bg-[var(--bronze)] px-4 text-xs font-bold text-[var(--on-bronze)] transition-colors hover:bg-[var(--bronze-bright)] disabled:opacity-50";
+  "min-h-11 rounded-md border border-[var(--border-strong)] bg-[var(--surface-3)] px-4 text-sm font-semibold text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] disabled:opacity-50";
+export const toolPrimaryBtn =
+  "min-h-11 rounded-md bg-[var(--accent)] px-4 text-sm font-bold text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-50";
 export const darkLabel = "block text-[13px] font-semibold text-[var(--dim)]";
 
 export function DarkPanel({ id, kicker, title, sub, action, children }: {
@@ -90,7 +90,7 @@ export function DarkPanel({ id, kicker, title, sub, action, children }: {
     <section id={id} data-panel className="app-panel scroll-mt-3 text-[var(--text)]">
       <div className="app-panel-head flex flex-wrap items-start justify-between gap-3 px-4 py-3">
         <div className="min-w-0">
-          <p className="text-xs font-semibold text-[var(--bronze-bright)]">{kicker}</p>
+          <p className="text-xs font-semibold text-[var(--accent-soft)]">{kicker}</p>
           <h3 className="mt-0.5 text-[16px] font-bold leading-tight tracking-tight">{title}</h3>
           {sub && <p className="mt-0.5 max-w-3xl text-[12.5px] leading-relaxed text-[var(--dim)]">{sub}</p>}
         </div>
@@ -145,7 +145,7 @@ function hexShade(hex: string, factor: number): string {
 /** Real finish words drive real facade colours; kind colour is the fallback. */
 function finishColor(finish: string, kind: string): string {
   const f = finish.toLowerCase();
-  if (/glass|glaz|curtain/.test(f)) return "#5fb8d8";
+  if (/glass|glaz|curtain/.test(f)) return "#60A5FA";
   if (/timber|wood|oak|walnut|teak/.test(f)) return "#a9743f";
   if (/brick/.test(f)) return "#a85b43";
   if (/stone|granite|marble/.test(f)) return "#b7ab98";
@@ -208,7 +208,8 @@ export function Model3D({
   const [explodeT, setExplodeT] = useState(0);
   const [autoRotate, setAutoRotate] = useState(false);
   const reducedMotion = typeof window !== "undefined"
-    && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    && (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+      || document.documentElement.dataset.motion === "reduced");
   /* Smooth motion: auto-orbit and the exploded-floors separation run on
      requestAnimationFrame with real elapsed time, zoom eases toward its
      target, and a flicked orbit keeps a decaying inertia — the model
@@ -216,35 +217,56 @@ export function Model3D({
      inertia and an instant explode. */
   const zoomTarget = useRef(1);
   const yawVelocity = useRef(0);
+  const zoomRef = useRef(1);
+  const explodeRef = useRef(0);
+  const [animWake, setAnimWake] = useState(0);
   useEffect(() => {
     if (!interactive) return;
-    let raf = 0; let last = performance.now();
+    let raf = 0; let last = performance.now(); let stopped = false;
     const tick = (now: number) => {
+      if (stopped) return;
       const dt = Math.min(64, now - last); last = now;
-      if (autoRotate) setYaw((y) => y + dt * 0.014);
+      // Performance: the loop runs only while something is actually
+      // moving — auto-orbit, flick inertia, zoom easing or floors
+      // separating — and pauses entirely while the tab is hidden.
+      // A still model costs no rendering at all.
+      const explodeTarget = exploded ? 1 : 0;
+      const moving = autoRotate
+        || (!reducedMotion && Math.abs(yawVelocity.current) > 0.002 && !drag.current)
+        || Math.abs(zoomTarget.current - zoomRef.current) >= 0.001
+        || Math.abs(explodeTarget - explodeRef.current) >= 0.001;
+      if (!moving) return;
+      if (typeof document !== "undefined" && document.hidden) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
+      if (autoRotate && !reducedMotion) setYaw((y) => y + dt * 0.014);
       else if (!reducedMotion && Math.abs(yawVelocity.current) > 0.002 && !drag.current) {
         setYaw((y) => y + yawVelocity.current * dt);
         yawVelocity.current *= Math.pow(0.92, dt / 16.7);
       }
-      setZoom((z) => {
-        const next = z + (zoomTarget.current - z) * Math.min(1, dt / 90);
-        return Math.abs(zoomTarget.current - next) < 0.001 ? zoomTarget.current : next;
-      });
-      setExplodeT((t) => {
-        const target = exploded ? 1 : 0;
-        if (reducedMotion) return target;
-        const next = t + Math.sign(target - t) * Math.min(Math.abs(target - t), dt / 650);
-        return next;
-      });
+      const nextZoom = reducedMotion
+        ? zoomTarget.current
+        : zoomRef.current + (zoomTarget.current - zoomRef.current) * Math.min(1, dt / 90);
+      zoomRef.current = Math.abs(zoomTarget.current - nextZoom) < 0.001
+        ? zoomTarget.current : nextZoom;
+      setZoom(zoomRef.current);
+      explodeRef.current = reducedMotion
+        ? explodeTarget
+        : explodeRef.current
+          + Math.sign(explodeTarget - explodeRef.current)
+            * Math.min(Math.abs(explodeTarget - explodeRef.current), dt / 650);
+      setExplodeT(explodeRef.current);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    return () => { stopped = true; cancelAnimationFrame(raf); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoRotate, exploded, interactive, reducedMotion]);
+  }, [autoRotate, exploded, interactive, reducedMotion, animWake]);
   const easeZoom = (next: number) => {
     zoomTarget.current = Math.max(0.55, Math.min(2.6, next));
-    if (reducedMotion) setZoom(zoomTarget.current);
+    if (reducedMotion) { zoomRef.current = zoomTarget.current; setZoom(zoomTarget.current); }
+    else setAnimWake((w) => w + 1);
   };
   const [tagHighlight, setTagHighlight] = useState<number[] | null>(null);
   const [activeTag, setActiveTag] = useState<string | null>(null);
@@ -287,7 +309,7 @@ export function Model3D({
         <svg viewBox="0 0 120 90" className="h-24 w-32 opacity-80" aria-hidden>
           <polygon points="60,12 104,34 60,56 16,34" fill="none" stroke="var(--accent)" strokeWidth="1.4" />
           <polygon points="16,34 60,56 60,80 16,58" fill="color-mix(in srgb, var(--accent) 8%, transparent)" stroke="var(--accent)" strokeWidth="1.2" />
-          <polygon points="104,34 60,56 60,80 104,58" fill="color-mix(in srgb, var(--bronze) 10%, transparent)" stroke="var(--bronze)" strokeWidth="1.2" />
+          <polygon points="104,34 60,56 60,80 104,58" fill="color-mix(in srgb, var(--accent) 10%, transparent)" stroke="var(--accent)" strokeWidth="1.2" />
         </svg>
         <p className="mt-3 max-w-sm text-sm font-bold text-[var(--text)]">No modelled spaces yet</p>
         <p className="mt-1 max-w-md text-[13px] leading-relaxed text-[var(--dim)]">
@@ -297,7 +319,7 @@ export function Model3D({
         </p>
         {emptyAction && (
           <button type="button" onClick={emptyAction.onClick}
-            className="mt-4 min-h-11 rounded-md bg-[var(--bronze)] px-5 text-sm font-bold text-[var(--on-bronze)]">
+            className="mt-4 min-h-11 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)]">
             {emptyAction.label}
           </button>
         )}
@@ -397,7 +419,7 @@ export function Model3D({
           ];
           addFace(`${r.id}-win-${key}-${c}`,
             [at(u0, 0.34), at(u1, 0.34), at(u1, 0.8), at(u0, 0.8)],
-            mode === "materials" ? "#5fb8d8" : "url(#archsphere-glass)",
+            mode === "materials" ? "#60A5FA" : "url(#archsphere-glass)",
             { room: r, kind: "glass", opacity: 0.96, stroke: "rgba(18,42,52,0.65)" });
           // Diagonal sheen + transom line: glazing reads as glass with a
           // frame, not a flat blue band, at every zoom.
@@ -423,10 +445,10 @@ export function Model3D({
     if (layers.roof && !hasAbove(r)) {
       const rz = z1 + 0.28;
       addFace(`roof-${r.id}`, [[x0 - 0.18, y0 - 0.18, rz], [x1 + 0.18, y0 - 0.18, rz], [x1 + 0.18, y1 + 0.18, rz], [x0 - 0.18, y1 + 0.18, rz]],
-        mode === "xray" ? "color-mix(in srgb, var(--bronze-bright) 18%, transparent)" : hexShade("#5b4a38", ghost ? 0.6 : 1),
-        { room: r, kind: "roof", opacity: ghost ? 0.45 : 1, stroke: "color-mix(in srgb, var(--bronze-bright) 50%, transparent)" });
+        mode === "xray" ? "color-mix(in srgb, var(--accent) 18%, transparent)" : hexShade("#5b4a38", ghost ? 0.6 : 1),
+        { room: r, kind: "roof", opacity: ghost ? 0.45 : 1, stroke: "color-mix(in srgb, var(--accent) 50%, transparent)" });
       addFace(`roof-edge-${r.id}`, [[x0 - 0.18, y0 - 0.18, z1], [x1 + 0.18, y0 - 0.18, z1], [x1 + 0.18, y0 - 0.18, rz], [x0 - 0.18, y0 - 0.18, rz]],
-        mode === "xray" ? "color-mix(in srgb, var(--bronze-bright) 14%, transparent)" : hexShade("#4a3b2c", ghost ? 0.6 : 1),
+        mode === "xray" ? "color-mix(in srgb, var(--accent) 14%, transparent)" : hexShade("#4a3b2c", ghost ? 0.6 : 1),
         { room: r, kind: "roof", opacity: ghost ? 0.45 : 1 });
     }
   }
@@ -441,14 +463,14 @@ export function Model3D({
     const isWindow = el.elementType === "Window";
     const z0 = baseZ + (isWindow ? 0.9 : 0);
     const z1 = z0 + Math.max(0.15, el.heightM ?? (el.elementType === "Door" ? 2.1 : 1));
-    const fill = el.elementType === "Door" ? "#c19a5b"
+    const fill = el.elementType === "Door" ? "#526985"
       : isWindow ? "color-mix(in srgb, var(--accent-soft) 85%, transparent)"
-      : el.discipline === "Structure" ? "#e87a5d"
+      : el.discipline === "Structure" ? "#2563EB"
       : el.discipline === "Plumbing" ? "#5b8def"
-      : el.discipline === "Electrical" ? "#e8a13a"
+      : el.discipline === "Electrical" ? "#B45309"
       : el.discipline === "Mechanical" ? "#3ec6b8" : "#b8c7d9";
     const sel = selectedElementId === el.id;
-    const stroke = sel ? "#ffffff" : "rgba(23,25,29,0.65)";
+    const stroke = sel ? "#ffffff" : "rgba(23,43,77,0.65)";
     const corners: Pt[] = [[x0, y0, z0], [x0 + w, y0, z0], [x0 + w, y0 + d, z0], [x0, y0 + d, z0]];
     const tops: Pt[] = corners.map(([x, y]) => [x, y, z1] as Pt);
     for (let i = 0; i < 4; i++) {
@@ -525,6 +547,7 @@ export function Model3D({
       if (drag.current?.lastT != null && performance.now() - drag.current.lastT > 90)
         yawVelocity.current = 0;
       drag.current = null;
+      if (Math.abs(yawVelocity.current) > 0.002) setAnimWake((w) => w + 1);
     }
   };
   const reset = () => { setYaw(-32); setPitch(38); easeZoom(1); setPan({ x: 0, y: 0 }); setFloorSel(null); yawVelocity.current = 0; };
@@ -537,7 +560,19 @@ export function Model3D({
           viewBox={`0 0 800 ${viewH}`}
           preserveAspectRatio="xMidYMid meet"
           role="img"
-          aria-label={label ?? `Interactive 3D model: ${rooms.length} spaces over ${maxFloor + 1} floor${maxFloor ? "s" : ""}, ${totalArea.toFixed(0)} square metres modelled. Drag to orbit.`}
+          tabIndex={interactive ? 0 : undefined}
+          aria-label={label ?? `Interactive 3D model: ${rooms.length} spaces over ${maxFloor + 1} floor${maxFloor ? "s" : ""}, ${totalArea.toFixed(0)} square metres modelled. Drag to orbit, or focus here and use arrow keys to orbit, plus and minus to zoom, 0 to reset.`}
+          onKeyDown={(e) => {
+            if (!interactive) return;
+            const step = e.shiftKey ? 24 : 8;
+            if (e.key === "ArrowLeft") { e.preventDefault(); setYaw((y) => y - step); }
+            else if (e.key === "ArrowRight") { e.preventDefault(); setYaw((y) => y + step); }
+            else if (e.key === "ArrowUp") { e.preventDefault(); setPitch((p) => Math.min(82, p + step / 2)); }
+            else if (e.key === "ArrowDown") { e.preventDefault(); setPitch((p) => Math.max(8, p - step / 2)); }
+            else if (e.key === "+" || e.key === "=") { e.preventDefault(); easeZoom(zoomTarget.current * 1.18); }
+            else if (e.key === "-" || e.key === "_") { e.preventDefault(); easeZoom(zoomTarget.current / 1.18); }
+            else if (e.key === "0") { e.preventDefault(); reset(); }
+          }}
           className={`h-full w-full ${interactive ? "cursor-grab touch-none active:cursor-grabbing" : ""}`}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -552,7 +587,7 @@ export function Model3D({
           <defs>
             <linearGradient id="archsphere-glass" x1="0" y1="0" x2="0.7" y2="1">
               <stop offset="0%" stopColor="#cfeef7" />
-              <stop offset="42%" stopColor="#7fc4d8" />
+              <stop offset="42%" stopColor="#8FB6FF" />
               <stop offset="72%" stopColor="#3d7f99" />
               <stop offset="100%" stopColor="#5ea9c2" />
             </linearGradient>
@@ -563,8 +598,8 @@ export function Model3D({
             </linearGradient>
           </defs>
           <rect x="0" y="0" width="800" height={viewH} fill="url(#archsphere-sky)" />
-          <circle cx="688" cy={Math.max(46, viewH * 0.14)} r="26" fill="color-mix(in srgb, var(--bronze-bright) 20%, transparent)" />
-          <circle cx="688" cy={Math.max(46, viewH * 0.14)} r="13" fill="color-mix(in srgb, var(--bronze-bright) 75%, transparent)" />
+          <circle cx="688" cy={Math.max(46, viewH * 0.14)} r="26" fill="color-mix(in srgb, var(--accent) 20%, transparent)" />
+          <circle cx="688" cy={Math.max(46, viewH * 0.14)} r="13" fill="color-mix(in srgb, var(--accent) 75%, transparent)" />
           {projected.map((f) => (
             <polygon
               key={f.key}
@@ -602,7 +637,7 @@ export function Model3D({
             const z0 = floorZ(r.floor), z1 = z0 + floorHeight;
             const corners: Pt[] = [[r.x, r.y, z0], [r.x + r.width, r.y, z0], [r.x + r.width, r.y + r.length, z0], [r.x, r.y + r.length, z0]];
             return (
-              <g key={`cols-${r.id}`} stroke="var(--bronze-bright)" strokeWidth="2.4" opacity={dimmed(r) ? 0.3 : 0.9}>
+              <g key={`cols-${r.id}`} stroke="var(--accent)" strokeWidth="2.4" opacity={dimmed(r) ? 0.3 : 0.9}>
                 {corners.map((c, i) => {
                   const a = toScreen(project(c));
                   const b = toScreen(project([c[0], c[1], z1]));
@@ -636,10 +671,10 @@ export function Model3D({
             const c = toScreen(project([maxX, maxY, 0]));
             const top = toScreen(project([minRX, minRY, heightM]));
             const dim = (p1: [number, number], p2: [number, number], text: string) => (
-              <g stroke="var(--bronze-bright)" strokeWidth="1.4">
+              <g stroke="var(--accent)" strokeWidth="1.4">
                 <line x1={p1[0]} y1={p1[1]} x2={p2[0]} y2={p2[1]} strokeDasharray="5 4" />
                 <text x={(p1[0] + p2[0]) / 2} y={(p1[1] + p2[1]) / 2 - 6} textAnchor="middle" stroke="none"
-                  fill="var(--bronze-bright)" fontSize="12" fontWeight="700" fontFamily="monospace"
+                  fill="var(--accent)" fontSize="12" fontWeight="700" fontFamily="monospace"
                   style={{ paintOrder: "stroke", stroke: "color-mix(in srgb, var(--bg) 90%, transparent)", strokeWidth: 3 }}>{text}</text>
               </g>
             );
@@ -696,7 +731,7 @@ export function Model3D({
           <span className="text-xs font-semibold text-[var(--dim)]">View</span>
           {(["realistic", "materials", "xray"] as const).map((m) => (
             <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}
-              className={`min-h-9 rounded px-2.5 text-[11px] font-bold capitalize ${mode === m ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "border border-[var(--border)] text-[var(--dim)] hover:border-[var(--accent)]"}`}>
+              className={`min-h-9 rounded px-2.5 text-[11px] font-bold capitalize ${mode === m ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--dim)] hover:border-[var(--accent)]"}`}>
               {m === "xray" ? "X-ray" : m}
             </button>
           ))}
@@ -723,33 +758,33 @@ export function Model3D({
           {maxFloor > 0 && (<>
             <span className="ml-1 text-xs font-semibold text-[var(--dim)]">Floor</span>
             <button type="button" aria-pressed={floorSel == null} onClick={() => setFloorSel(null)}
-              className={`min-h-9 rounded px-2.5 text-[11px] font-bold ${floorSel == null ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+              className={`min-h-9 rounded px-2.5 text-[11px] font-bold ${floorSel == null ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
               All floors
             </button>
             {Array.from({ length: maxFloor + 1 }, (_, f) => (
               <button key={f} type="button" aria-pressed={floorSel === f} aria-label={`View ${floorName(f)} floor only`}
                 onClick={() => setFloorSel(floorSel === f ? null : f)}
-                className={`min-h-9 rounded px-2.5 text-[11px] font-bold ${floorSel === f ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+                className={`min-h-9 rounded px-2.5 text-[11px] font-bold ${floorSel === f ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
                 {floorName(f)}
               </button>
             ))}
           </>)}
           <button type="button" aria-pressed={panMode} onClick={() => setPanMode((v) => !v)}
-            className={`min-h-9 rounded px-2.5 text-[11px] font-bold ${panMode ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+            className={`min-h-9 rounded px-2.5 text-[11px] font-bold ${panMode ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
             Pan
           </button>
           <button type="button" aria-pressed={showDims} onClick={() => setShowDims((v) => !v)}
-            className={`min-h-9 rounded px-2.5 text-[11px] font-bold ${showDims ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+            className={`min-h-9 rounded px-2.5 text-[11px] font-bold ${showDims ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
             Dimensions
           </button>
           {maxFloor > 0 && (
             <button type="button" aria-pressed={exploded} onClick={() => setExploded((v) => !v)}
-              className={`min-h-9 rounded px-2.5 text-[11px] font-bold ${exploded ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+              className={`min-h-9 rounded px-2.5 text-[11px] font-bold ${exploded ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
               Exploded floors
             </button>
           )}
           <button type="button" aria-pressed={autoRotate} onClick={() => setAutoRotate((v) => !v)}
-            className={`min-h-9 rounded px-2.5 text-[11px] font-bold ${autoRotate ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+            className={`min-h-9 rounded px-2.5 text-[11px] font-bold ${autoRotate ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
             Auto-orbit
           </button>
           <span className="text-xs font-semibold text-[var(--dim)]">
@@ -773,7 +808,7 @@ export function Model3D({
                 if (activeTag === tagId) { setActiveTag(null); setTagHighlight(null); }
                 else { setActiveTag(tagId); setTagHighlight(tagRooms); setMode("materials"); }
               }}
-              className={`min-h-9 rounded-full px-3 text-[11px] font-bold ${isActive ? "bg-[var(--bronze-bright)] text-[var(--on-bronze)]" : "border border-[color-mix(in_srgb,var(--bronze)_50%,transparent)] text-[var(--bronze-bright)] hover:bg-[color-mix(in_srgb,var(--bronze)_15%,transparent)]"}`}>
+              className={`min-h-9 rounded-full px-3 text-[11px] font-bold ${isActive ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] text-[var(--accent-soft)] hover:bg-[color-mix(in_srgb,var(--accent)_15%,transparent)]"}`}>
               {tag.color && <span aria-hidden className="mr-1.5 inline-block h-2.5 w-2.5 rounded-full align-[-1px]" style={{ background: tag.color }} />}
               {tag.label}{tag.detail ? <span className="font-medium opacity-75"> · {tag.detail}</span> : null}
             </button>
@@ -805,7 +840,7 @@ function ViewportButton({ label, onClick, children }: {
 
 /* ---------------- Charts, from the same numbers as the tables ---------------- */
 
-export const CHART_COLORS = ["#14606e", "#b08d57", "#2a7d8c", "#8a8f94", "#5b6066", "#d99a2b", "#3aa981", "#d64545"];
+export const CHART_COLORS = ["#2563EB", "#102A56", "#3B82F6", "#7C90AB", "#526985", "#B45309", "#047857", "#B91C1C"];
 
 export function Donut({ slices, center, label }: {
   slices: { label: string; value: number; color: string }[]; center: string; label: string;
@@ -857,7 +892,7 @@ export function Bars({ items, format, onPick, active }: {
         const row = (
           <>
             <span className="flex items-baseline justify-between gap-2 text-xs">
-              <span className={`min-w-0 break-words ${active === i.key ? "font-bold text-[var(--bronze-bright)]" : "text-[var(--dim)]"}`}>{i.label}</span>
+              <span className={`min-w-0 break-words ${active === i.key ? "font-bold text-[var(--accent-soft)]" : "text-[var(--dim)]"}`}>{i.label}</span>
               <span className="shrink-0 font-mono text-[var(--dim)]">{format(i.value)}</span>
             </span>
             <span className="mt-1 block h-2.5 overflow-hidden rounded bg-[var(--surface-3)]">
@@ -903,7 +938,7 @@ export function LineChart({ points, label, format }: {
         <polyline points={`${xy[0]![0]},${H - padB} ${xy.map((p) => p.join(",")).join(" ")} ${xy[xy.length - 1]![0]},${H - padB}`}
           fill="color-mix(in srgb, var(--accent) 14%, transparent)" stroke="none" />
         <polyline points={xy.map((p) => p.join(",")).join(" ")} fill="none" stroke="var(--accent)" strokeWidth={2} strokeLinejoin="round" />
-        {xy.map((p, i) => <circle key={i} cx={p[0]} cy={p[1]} r={2.6} fill="var(--bronze-bright)" />)}
+        {xy.map((p, i) => <circle key={i} cx={p[0]} cy={p[1]} r={2.6} fill="var(--accent)" />)}
         <text x={padL} y={H - 6} fill="var(--dim)" fontSize={9} fontFamily="monospace">{first.date}</text>
         <text x={W - padR} y={H - 6} textAnchor="end" fill="var(--dim)" fontSize={9} fontFamily="monospace">{last.date}</text>
       </svg>

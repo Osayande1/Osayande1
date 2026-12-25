@@ -5,7 +5,7 @@ import { spaceKindsForType, floorName, money, roomColor } from "./data";
 import { gfaOf, siteMetrics, type Detail, type Room } from "./analysis";
 import { ErrorLine, errMsg, FIELDS } from "./ui";
 import {
-  DarkEmpty, DarkField, DarkPanel, MeterBar, Model3D, bronzeBtn, darkBtn, darkInput,
+  DarkEmpty, DarkField, DarkPanel, MeterBar, Model3D, toolPrimaryBtn, darkBtn, darkInput,
   downloadFile, slugName, useTools, useToolsInvalidate,
 } from "./tools";
 
@@ -62,7 +62,7 @@ export function ProgramSpreadsheet({ data, invalidate }: { data: Detail; invalid
     const mine = rooms.filter((r) => r.kind === kind);
     return { kind, count: mine.length, area: mine.reduce((s, r) => s + r.width * r.length, 0) };
   }).sort((a, b) => b.area - a.area);
-  const cell = "w-full min-w-16 rounded-md border border-transparent bg-transparent px-1.5 py-1.5 text-sm text-[var(--text)] outline-none focus:border-[var(--bronze)] focus:bg-[var(--surface-3)]";
+  const cell = "w-full min-w-16 rounded-md border border-transparent bg-transparent px-1.5 py-1.5 text-sm text-[var(--text)] outline-none focus:border-[var(--accent)] focus:bg-[var(--surface-3)]";
 
   return (
     <DarkPanel kicker="Program · the spreadsheet is the model"
@@ -111,7 +111,7 @@ export function ProgramSpreadsheet({ data, invalidate }: { data: Detail; invalid
                 {rooms.map((r) => {
                   const count = rooms.filter((x) => x.kind === r.kind).length;
                   return (
-                    <tr key={r.id} className={`border-t border-[var(--border)] ${drafts[r.id] ? "bg-[color-mix(in_srgb,var(--bronze)_8%,transparent)]" : ""}`}>
+                    <tr key={r.id} className={`border-t border-[var(--border)] ${drafts[r.id] ? "bg-[color-mix(in_srgb,var(--accent)_8%,transparent)]" : ""}`}>
                       <td className="px-1.5 py-1">
                         <span className="flex items-center gap-1.5">
                           <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: roomColor(r.kind) }} aria-hidden />
@@ -163,7 +163,7 @@ export function ProgramSpreadsheet({ data, invalidate }: { data: Detail; invalid
                 })}
               </tbody>
               <tfoot>
-                <tr className="border-t-2 border-[color-mix(in_srgb,var(--bronze)_60%,transparent)] bg-[var(--surface-3)] font-bold">
+                <tr className="border-t-2 border-[color-mix(in_srgb,var(--accent)_60%,transparent)] bg-[var(--surface-3)] font-bold">
                   <td className="px-2.5 py-2.5" colSpan={5}>{rooms.length} rooms · {[...new Set(rooms.map((r) => r.floor))].length} floors</td>
                   <td className="px-2 py-2.5 text-right font-mono text-[var(--accent-soft)]">{gfa.toFixed(1)} m²</td>
                   <td colSpan={3} className="px-2 py-2.5 text-right font-mono text-xs text-[var(--dim)]">
@@ -414,7 +414,7 @@ export function ConceptOptions({ data, invalidate }: { data: Detail; invalidate:
             </button>
           ))}
         </div>
-        <button type="button" className={bronzeBtn}
+        <button type="button" className={toolPrimaryBtn}
           onClick={() => { setOptions(generateOptions(data, { ...brief, target: Number(brief.target) || 0 })); setMessage(""); }}>
           Generate options
         </button>
@@ -436,9 +436,9 @@ export function ConceptOptions({ data, invalidate }: { data: Detail; invalidate:
       ) : (
         <ul className="mt-5 grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">
           {options.map((o, rank) => (
-            <li key={o.key} className={`rounded-lg border px-4 py-4 ${rank === 0 ? "border-[color-mix(in_srgb,var(--bronze)_70%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_6%,transparent)]" : "border-[var(--border)]"}`}>
+            <li key={o.key} className={`rounded-lg border px-4 py-4 ${rank === 0 ? "border-[color-mix(in_srgb,var(--accent)_70%,transparent)] bg-[color-mix(in_srgb,var(--accent)_6%,transparent)]" : "border-[var(--border)]"}`}>
               <div className="flex items-start gap-3">
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-3)] font-mono text-base font-bold text-[var(--bronze-bright)]">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-3)] font-mono text-base font-bold text-[var(--accent-soft)]">
                   {o.scores.total}
                 </span>
                 <span className="min-w-0 flex-1">
@@ -474,7 +474,7 @@ export function ConceptOptions({ data, invalidate }: { data: Detail; invalidate:
                     materials and programme stay, but they'll be reading a new plan.
                   </p>
                   <div className="mt-2 flex flex-wrap gap-2">
-                    <button type="button" disabled={apply.isPending} onClick={() => apply.mutate(o)} className={bronzeBtn}>
+                    <button type="button" disabled={apply.isPending} onClick={() => apply.mutate(o)} className={toolPrimaryBtn}>
                       Yes, make it the model
                     </button>
                     <button type="button" onClick={() => setConfirmKey(null)} className={darkBtn}>Keep mine</button>
@@ -482,7 +482,7 @@ export function ConceptOptions({ data, invalidate }: { data: Detail; invalidate:
                 </div>
               ) : (
                 <div className="mt-2.5 flex flex-wrap gap-2">
-                  <button type="button" className={bronzeBtn}
+                  <button type="button" className={toolPrimaryBtn}
                     onClick={() => (data.rooms.length ? setConfirmKey(o.key) : apply.mutate(o))}>
                     Apply & edit
                   </button>
@@ -649,7 +649,7 @@ export function MassingAndLibrary({ data, invalidate }: { data: Detail; invalida
         {data.site?.buildCostPerM2 ? (
           <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
             At your recorded {money(p.currency, data.site.buildCostPerM2)}/m², this mass is roughly{" "}
-            <span className="font-bold text-[var(--bronze-bright)]">{money(p.currency, gfa * data.site.buildCostPerM2)}</span> to build
+            <span className="font-bold text-[var(--accent-soft)]">{money(p.currency, gfa * data.site.buildCostPerM2)}</span> to build
             {p.budget ? `, against a ${money(p.currency, p.budget)} budget` : ""}. Order-of-magnitude only.
           </p>
         ) : (

@@ -159,8 +159,8 @@ export function MonitoringPanel() {
                 Slow actions (≥2s): {h.slowActions.map((s) => `${s.action} slowest ${ms(s.slowestMs)} over ${s.runs} measured run${s.runs === 1 ? "" : "s"}`).join(" · ")}.
               </p>
             )}
-            <div className="mt-4 rounded-md border border-[color-mix(in_srgb,var(--bronze)_45%,transparent)] bg-[var(--bronze)]/[0.07] px-4 py-3 text-sm leading-relaxed text-[var(--dim)]">
-              <p className="text-xs font-semibold text-[var(--bronze-bright)]">
+            <div className="mt-4 rounded-md border border-[color-mix(in_srgb,var(--accent)_45%,transparent)] bg-[var(--accent)]/[0.07] px-4 py-3 text-sm leading-relaxed text-[var(--dim)]">
+              <p className="text-xs font-semibold text-[var(--accent-soft)]">
                 KNOWN LIVE-DEPLOYMENT COST — STATED HONESTLY, NOT MEASURED HERE
               </p>
               <p className="mt-1">

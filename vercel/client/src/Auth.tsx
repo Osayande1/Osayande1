@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, setSessionToken } from "./api";
 import { BrandMark } from "./AppIcons";
+import { blueWhiteVars } from "./brand";
 import type { UserPrefs } from "./prefs";
 import { ErrorLine, FIELDS, errMsg, inputCls, labelCls } from "./ui";
 
@@ -283,23 +284,14 @@ export function AuthScreen({ mode, theme, themeChoice, onToggleTheme, onMode, on
   };
 
   return (
-    <div className="archsphere-app flex min-h-[100dvh] w-full flex-col overflow-x-clip text-[var(--text)]" data-theme={theme}>
+    <div style={blueWhiteVars(theme)} className="archsphere-app flex min-h-[100dvh] w-full flex-col overflow-x-clip bg-[var(--bg)] text-[var(--text)]" data-theme={theme}>
       {/* The wide tracked subtitle must shrink on phone: unshrunk it
           made the header wider than the screen, which pushed the whole
           sign-in form half off the edge. */}
-      <header className="flex min-w-0 items-center gap-2 px-3 py-3 pt-safe sm:gap-3 sm:px-6">
-        <button type="button" onClick={onBack} aria-label="Back to the launch page"
-          className="flex min-h-11 min-w-0 items-center gap-2.5">
-          <BrandMark className="h-9 w-9 shrink-0" />
-          <span className="min-w-0 text-left leading-none">
-            <span className="block break-words font-mono text-[13px] font-bold tracking-[0.2em]">ARCHSPHERE</span>
-            <span className="mt-1 block whitespace-nowrap font-mono text-[10px] tracking-[0.08em] text-[var(--bronze-bright)] sm:hidden">
-              ARCHITECTURE SPHERE
-            </span>
-            <span className="mt-1 hidden whitespace-nowrap font-mono text-[11px] tracking-[0.16em] text-[var(--bronze-bright)] sm:block">
-              ARCHITECTURE · ENGINEERING · CONSTRUCTION
-            </span>
-          </span>
+      <header className="flex min-w-0 items-center gap-2 px-3 py-2 pt-safe sm:gap-3 sm:px-6">
+        <button type="button" onClick={onBack} aria-label="ARCHSPHERE — back to the launch page"
+          className="flex min-w-0 shrink-0 items-center">
+          <BrandMark decorative variant="compact" className="w-[124px] min-[440px]:w-[148px] sm:w-[172px]" />
         </button>
         <button type="button" onClick={onToggleTheme}
           aria-label={theme === "dark" ? "Theme: dark. Switch to light theme" : "Theme: light. Switch to dark theme"}
@@ -725,7 +717,7 @@ export function AccountPage({ user, onUser, onSignOut, onBilling }: {
     <div className="mx-auto grid w-full min-w-0 max-w-6xl gap-3 px-3 pb-8 pt-3 sm:px-4 lg:grid-cols-2">
       <section className="app-panel min-w-0 break-words">
         <div className="app-panel-head px-5 py-4">
-          <p className="text-xs font-semibold text-[var(--bronze-bright)]">Your account</p>
+          <p className="text-xs font-semibold text-[var(--accent-soft)]">Your account</p>
           <h1 className="mt-1 page-title">{user.name}</h1>
           <p className="mt-1 text-sm text-[var(--dim)]">
             {user.email} · {user.profession}
@@ -1120,12 +1112,9 @@ export function OAuthCallbackHandler({ theme, onDone, onLinked, onMfa, onError }
   }, []);
 
   return (
-    <div className="archsphere-app flex min-h-[100dvh] w-full flex-col items-center justify-center px-4 text-[var(--text)]" data-theme={theme}>
+    <div style={blueWhiteVars(theme)} className="archsphere-app flex min-h-[100dvh] w-full flex-col items-center justify-center bg-[var(--bg)] px-4 text-[var(--text)]" data-theme={theme}>
       <section className="app-panel w-full max-w-md px-5 py-6" aria-labelledby="oauth-callback-title">
-        <p className="flex items-center gap-2.5">
-          <BrandMark className="h-9 w-9" />
-          <span className="font-mono text-[13px] font-bold tracking-[0.2em]">ARCHSPHERE</span>
-        </p>
+        <BrandMark className="w-[196px] max-w-full" />
         <h2 id="oauth-callback-title" className="mt-5 text-2xl font-bold tracking-tight">
           {error ? `${providerLabel} sign-in` : `Completing ${providerLabel} sign-in…`}
         </h2>

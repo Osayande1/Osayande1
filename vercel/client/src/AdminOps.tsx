@@ -92,7 +92,7 @@ export function PermissionMatrix() {
       <div className="mt-4 space-y-5">
         {groups.map((g) => (
           <div key={g}>
-            <p className="text-xs font-semibold text-[var(--bronze)]">{g}</p>
+            <p className="text-xs font-semibold text-[var(--accent-soft)]">{g}</p>
             <ul className="mt-2 divide-y divide-[var(--border)] rounded-xl border border-[var(--border)] px-4">
               {CAPABILITIES.filter((c) => c.group === g).map((c) => {
                 const on = allowed(role, c);
@@ -101,7 +101,7 @@ export function PermissionMatrix() {
                   <li key={c.id} className="flex flex-wrap items-center gap-3 py-2.5">
                     <span className="min-w-[200px] flex-1 text-sm font-medium">
                       {c.name}
-                      {overridden && <span className="ml-2 text-xs font-semibold text-[var(--bronze)]">Your override</span>}
+                      {overridden && <span className="ml-2 text-xs font-semibold text-[var(--accent-soft)]">Your override</span>}
                     </span>
                     <span className="hidden font-mono text-[11px] text-[var(--dim)] sm:block">
                       {MATRIX_ROLES.filter((r) => allowed(r, c)).length}/{MATRIX_ROLES.length} roles
@@ -230,10 +230,10 @@ function CommercialOverview({ o, refresh }: { o: AdminOps; refresh: () => void }
           {pendingInvoices.map((i) => {
             const sub = o.subscriptions.find((s) => s.id === i.subscriptionId);
             return (
-              <li key={i.id} className="rounded-xl border border-[color-mix(in_srgb,var(--bronze)_60%,transparent)] bg-[var(--bronze)]/[0.05] px-4 py-3">
+              <li key={i.id} className="rounded-xl border border-[color-mix(in_srgb,var(--accent)_60%,transparent)] bg-[var(--accent)]/[0.05] px-4 py-3">
                 <div className="flex flex-wrap items-center gap-3">
                   <div className="min-w-[220px] flex-1">
-                    <p className="font-mono text-[11px] text-[var(--bronze)]">{i.number} · {fmtDate(i.issuedDate)}</p>
+                    <p className="font-mono text-[11px] text-[var(--accent-soft)]">{i.number} · {fmtDate(i.issuedDate)}</p>
                     <p className="font-bold">{i.organisation} — {money(i.currency, i.amount)}</p>
                     <p className="text-sm text-[var(--dim)]">
                       {sub?.planKey ? `${planByKey(sub.planKey).name} · ${sub.billingCycle} · ${sub.seats} seat${sub.seats === 1 ? "" : "s"} · ` : ""}
@@ -295,8 +295,8 @@ function CommercialOverview({ o, refresh }: { o: AdminOps; refresh: () => void }
             <button type="submit" disabled={grant.isPending} className={primaryBtn}>Grant after payment</button>
           </form>
         </div>
-        <div className="rounded-xl border border-dashed border-[color-mix(in_srgb,var(--bronze)_70%,transparent)] px-4 py-3">
-          <p className="text-xs font-semibold text-[var(--bronze)]">Illustrative only — not actual revenue</p>
+        <div className="rounded-xl border border-dashed border-[color-mix(in_srgb,var(--accent)_70%,transparent)] px-4 py-3">
+          <p className="text-xs font-semibold text-[var(--accent-soft)]">Illustrative only — not actual revenue</p>
           <ul className="mt-2 space-y-1 text-sm text-[var(--dim)]">
             {ILLUSTRATIVE.map((row) => (
               <li key={row.label} className="flex justify-between gap-3"><span>{row.label}</span><span className="font-mono">{ngn(row.monthly)}/mo</span></li>
@@ -396,7 +396,7 @@ function Plans({ o, refresh }: { o: AdminOps; refresh: () => void }) {
       ) : (
         <ul className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {o.plans.map((p) => (
-            <li key={p.id} className={`rounded-xl border p-4 ${p.status === "active" ? "border-[var(--bronze)]" : "border-[var(--border)]"}`}>
+            <li key={p.id} className={`rounded-xl border p-4 ${p.status === "active" ? "border-[var(--accent)]" : "border-[var(--border)]"}`}>
               <div className="flex items-start gap-2">
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-semibold text-[var(--dim)]">{p.audience || "Plan"}</p>
@@ -520,7 +520,7 @@ function Subscriptions({ o, refresh }: { o: AdminOps; refresh: () => void }) {
                   <DeleteBtn label={`Delete ${s.organisation}`} onClick={() => remove.mutate(s.id)} />
                 </div>
                 {s.planKey && s.status === "pending_payment" && (
-                  <p className="mt-2 text-xs font-semibold text-[var(--bronze)]">
+                  <p className="mt-2 text-xs font-semibold text-[var(--accent-soft)]">
                     Pending payment — confirm its invoice above to activate. Manual status changes are disabled for catalogue plans.
                   </p>
                 )}
@@ -637,7 +637,7 @@ function Invoices({ o, refresh }: { o: AdminOps; refresh: () => void }) {
               <li key={i.id} className={`rounded-xl border px-4 py-3 ${overdue ? "border-[color-mix(in_srgb,var(--danger)_70%,transparent)] bg-[color-mix(in_srgb,var(--danger)_4%,transparent)]" : "border-[var(--border)]"}`}>
                 <div className="flex flex-wrap items-center gap-3">
                   <div className="min-w-[190px] flex-1">
-                    <p className="font-mono text-[11px] text-[var(--bronze)]">{i.number} · {fmtDate(i.issuedDate)}</p>
+                    <p className="font-mono text-[11px] text-[var(--accent-soft)]">{i.number} · {fmtDate(i.issuedDate)}</p>
                     <p className="font-bold tracking-tight">{i.organisation}</p>
                     <p className="text-sm text-[var(--dim)]">
                       {i.notes || "Subscription"}

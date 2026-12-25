@@ -62,7 +62,7 @@ export function IntelligenceDivision({ data, invalidate, goTab }: {
         <kbd className="shrink-0 rounded border border-[var(--border-strong)] bg-[var(--surface-3)] px-2 py-1 font-mono text-[11px] font-bold">Ctrl/⌘ K</kbd>
       </button>
       <AgentDirectory data={data} invalidate={invalidate} goTab={goTab} />
-      <div className="app-panel p-5 text-[var(--text)] sm:p-6">
+      <div id="intelligence-briefs" className="app-panel scroll-mt-3 p-5 text-[var(--text)] sm:p-6">
         <div className="flex flex-wrap items-center gap-3">
           <h3 className="text-lg font-bold">Written briefs</h3>
           {data.health && <HealthChip rag={data.health.rag as Rag} score={data.health.score} />}
