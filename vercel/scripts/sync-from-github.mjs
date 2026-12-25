@@ -19,6 +19,14 @@
 //   client/src/example-images.ts     (base64 example/group images, ~2 MB —
 //                                      same reason; the built client loads
 //                                      it as a separate chunk)
+//   client/src/logo-images.ts        (official logo as base64 data URIs,
+//                                      ~440 KB — same reason; AppIcons.tsx
+//                                      imports it for the BrandMark)
+//   client/src/division-images.ts    (two example images DivisionHeader
+//                                      needs — skyscraper, office — as base64
+//                                      data URIs, ~291 KB; kept out of
+//                                      ./example-images so the main bundle
+//                                      stays under the snapshot-push cap)
 //   client/dist/manifest.json        (lists every built client file)
 //   client/dist/*                    (every file the manifest lists: the
 //                                      entry, the CSS, and all code-split
@@ -48,6 +56,8 @@ const FILES = [
   "server/src/schema.ts",
   "client/src/cover-images.ts",
   "client/src/example-images.ts",
+  "client/src/logo-images.ts",
+  "client/src/division-images.ts",
 ];
 
 async function fetchFile(rel) {

@@ -5,7 +5,7 @@ import { compactMoney, fmtDate } from "./data";
 import type { Detail } from "./analysis";
 import { ErrorLine, errMsg, FIELDS } from "./ui";
 import {
-  CHART_COLORS, DarkEmpty, DarkField, DarkPanel, Donut, LineChart, bronzeBtn, darkBtn,
+  CHART_COLORS, DarkEmpty, DarkField, DarkPanel, Donut, LineChart, toolPrimaryBtn, darkBtn,
   darkInput, useTools, useToolsInvalidate, type Parcel, type Tools,
 } from "./tools";
 
@@ -67,7 +67,7 @@ export function scoreParcel(x: Parcel, c: Constraints): Score {
 }
 
 export const scoreColor = (n: number) =>
-  n >= 80 ? "#3aa981" : n >= 65 ? "#2a7d8c" : n >= 50 ? "#d99a2b" : n >= 35 ? "#b08d57" : "#d64545";
+  n >= 80 ? "#047857" : n >= 65 ? "#2563EB" : n >= 50 ? "#B45309" : n >= 35 ? "#92400E" : "#B91C1C";
 
 const LAYERS = [
   ["score", "Parcel score", true],
@@ -187,7 +187,7 @@ function SiteSelectionInner({ data, invalidate, tools, initial }: {
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,6fr)_minmax(0,3fr)]">
         <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-3)] px-4 py-4">
           <div className="flex items-baseline justify-between gap-2">
-            <p className="text-xs font-semibold text-[var(--bronze-bright)]">Constraints</p>
+            <p className="text-xs font-semibold text-[var(--accent-soft)]">Constraints</p>
             {dirty && <span className="font-mono text-[11px] text-[var(--warning-text)]">Unsaved</span>}
           </div>
           <input {...FIELDS.saveConstraints.name} aria-label="Constraint set name" value={c.name}
@@ -209,7 +209,7 @@ function SiteSelectionInner({ data, invalidate, tools, initial }: {
               (n) => set({ maxSlopeDeviationPct: n }), `${c.maxSlopeDeviationPct}%`)}
           </div>
           <button type="button" disabled={saveConstraints.isPending} onClick={() => saveConstraints.mutate()}
-            className={`${bronzeBtn} mt-4 w-full`}>
+            className={`${toolPrimaryBtn} mt-4 w-full`}>
             {saveConstraints.isPending ? "Saving…" : "Save constraints"}
           </button>
           <p className="mt-2.5 text-[13px] leading-relaxed text-[var(--dim)]">
@@ -287,19 +287,19 @@ function SiteSelectionInner({ data, invalidate, tools, initial }: {
         <div className="flex flex-wrap items-center gap-2">
           <h4 className="font-bold">Sites list ({parcels.length})</h4>
           <span className="flex-1" />
-          <button type="button" onClick={() => setEditing(editing === "new" ? null : "new")} className={bronzeBtn}>
+          <button type="button" onClick={() => setEditing(editing === "new" ? null : "new")} className={toolPrimaryBtn}>
             + Record a parcel
           </button>
         </div>
 
         {checked.size > 0 && (
-          <div className="mt-3 flex flex-wrap items-end gap-2 rounded-lg border border-[color-mix(in_srgb,var(--bronze)_50%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_8%,transparent)] px-4 py-3">
-            <p className="w-full text-xs font-semibold text-[var(--bronze-bright)]">
+          <div className="mt-3 flex flex-wrap items-end gap-2 rounded-lg border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] px-4 py-3">
+            <p className="w-full text-xs font-semibold text-[var(--accent-soft)]">
               {checked.size} SELECTED · {parcels.filter((x) => checked.has(x.id)).reduce((s, x) => s + x.areaM2, 0).toLocaleString()} M² TOGETHER
             </p>
             <input {...FIELDS.projectFromParcels.name} aria-label="Name for the new project" value={newProjectName}
               onChange={(e) => setNewProjectName(e.target.value)} placeholder="New project name" className={`${darkInput} w-48`} />
-            <button type="button" disabled={!newProjectName.trim() || act.isPending} onClick={() => act.mutate("new")} className={bronzeBtn}>
+            <button type="button" disabled={!newProjectName.trim() || act.isPending} onClick={() => act.mutate("new")} className={toolPrimaryBtn}>
               Add to new project
             </button>
             <select aria-label="Existing project" value={targetProject} onChange={(e) => setTargetProject(e.target.value)} className={`${darkInput} w-48`}>
@@ -387,11 +387,11 @@ function SiteSelectionInner({ data, invalidate, tools, initial }: {
               <tbody>
                 {scored.map(({ x, s }) => (
                   <tr key={x.id} onClick={() => setPickedId(pickedId === x.id ? null : x.id)}
-                    className={`cursor-pointer border-t border-[var(--border)] ${pickedId === x.id ? "bg-[color-mix(in_srgb,var(--bronze)_12%,transparent)]" : "hover:bg-[var(--surface-3)]"}`}>
+                    className={`cursor-pointer border-t border-[var(--border)] ${pickedId === x.id ? "bg-[color-mix(in_srgb,var(--accent)_12%,transparent)]" : "hover:bg-[var(--surface-3)]"}`}>
                     <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
                       <input type="checkbox" aria-label={`Select parcel ${x.parcelRef}`} checked={checked.has(x.id)}
                         onChange={(e) => setChecked((set) => { const n = new Set(set); if (e.target.checked) n.add(x.id); else n.delete(x.id); return n; })}
-                        className="h-4 w-4 accent-[var(--bronze)]" />
+                        className="h-4 w-4 accent-[var(--accent)]" />
                     </td>
                     <td className="px-2 py-2 font-mono text-[13px] font-semibold text-[var(--accent-soft)]">{x.parcelRef}</td>
                     <td className="px-2 py-2 text-right font-mono text-[13px]">{x.areaM2.toLocaleString()} m²</td>
@@ -459,7 +459,7 @@ function ParcelCanvas({ scored, layer, pickedId, onPick }: {
     if (layer === "flood") return r.x.floodplain == null ? "var(--surface-3)" : r.x.floodplain ? "color-mix(in srgb, var(--accent) 55%, var(--surface))" : "color-mix(in srgb, var(--success) 30%, var(--surface))";
     if (layer === "terrain") {
       if (r.x.slopePct == null) return "var(--surface-3)";
-      return r.x.slopePct <= 2 ? "color-mix(in srgb, var(--success) 30%, var(--surface))" : r.x.slopePct <= 5 ? "color-mix(in srgb, var(--amber) 28%, var(--surface))" : r.x.slopePct <= 10 ? "color-mix(in srgb, var(--bronze) 42%, var(--surface))" : "color-mix(in srgb, var(--danger) 38%, var(--surface))";
+      return r.x.slopePct <= 2 ? "color-mix(in srgb, var(--success) 30%, var(--surface))" : r.x.slopePct <= 5 ? "color-mix(in srgb, var(--amber) 28%, var(--surface))" : r.x.slopePct <= 10 ? "color-mix(in srgb, var(--accent) 42%, var(--surface))" : "color-mix(in srgb, var(--danger) 38%, var(--surface))";
     }
     if (layer === "green") return r.x.protectedHabitat == null ? "var(--surface-3)" : r.x.protectedHabitat ? "color-mix(in srgb, var(--success) 45%, var(--surface))" : "var(--surface-3)";
     if (layer === "zoning") return `${CHART_COLORS[uses.indexOf(r.x.landUse) % CHART_COLORS.length]}44`;
@@ -489,7 +489,7 @@ function ParcelCanvas({ scored, layer, pickedId, onPick }: {
           <g key={b.x.id} onClick={() => onPick(b.x.id)} className="cursor-pointer" role="button"
             aria-label={`${b.x.parcelRef}, score ${b.s.total}`} aria-pressed={pickedId === b.x.id}>
             <rect x={b.x0} y={b.y0} width={b.w} height={b.h} rx={5} fill={fill(b)}
-              stroke={pickedId === b.x.id ? "var(--bronze-bright)" : scoreColor(b.s.total)}
+              stroke={pickedId === b.x.id ? "var(--accent)" : scoreColor(b.s.total)}
               strokeWidth={pickedId === b.x.id ? 2.5 : 1.4} />
             {layer === "flood" && b.x.floodplain && (
               <rect x={b.x0} y={b.y0} width={b.w} height={b.h} rx={5} fill="url(#parcel-flood)" />
@@ -498,7 +498,7 @@ function ParcelCanvas({ scored, layer, pickedId, onPick }: {
               <rect x={b.x0 + 6} y={b.y0 + b.h - 6 - (b.h - 12) * Math.min(1, b.x.occupiedPct / 100) * 0.55}
                 width={(b.w - 12) * Math.min(1, Math.sqrt(b.x.occupiedPct / 100))}
                 height={(b.h - 12) * Math.min(1, b.x.occupiedPct / 100) * 0.55}
-                fill="color-mix(in srgb, var(--bronze-bright) 35%, transparent)" stroke="color-mix(in srgb, var(--bronze-bright) 70%, transparent)" strokeWidth={1} />
+                fill="color-mix(in srgb, var(--accent) 35%, transparent)" stroke="color-mix(in srgb, var(--accent) 70%, transparent)" strokeWidth={1} />
             )}
             <text x={b.x0 + 8} y={b.y0 + 18} fill="var(--text)" fontSize={12} fontWeight={700} fontFamily="monospace">
               {b.x.parcelRef.length > 16 ? `${b.x.parcelRef.slice(0, 15)}…` : b.x.parcelRef}
@@ -651,7 +651,7 @@ function ParcelForm({ data, existing, onDone, onCancel }: {
       if (!f.parcelRef.trim() || !(Number(f.areaM2) > 0)) { setError("A parcel needs a reference and a real area."); return; }
       setError(""); save.mutate();
     }}>
-      <p className="text-xs font-semibold text-[var(--bronze-bright)]">
+      <p className="text-xs font-semibold text-[var(--accent-soft)]">
         {existing ? `EDIT ${existing.parcelRef.toUpperCase()}` : "RECORD A PARCEL FROM WHAT YOU KNOW"}
       </p>
       <div className="mt-3 grid gap-2 sm:grid-cols-3 lg:grid-cols-4">
@@ -695,7 +695,7 @@ function ParcelForm({ data, existing, onDone, onCancel }: {
       </DarkField>
       <ErrorLine error={error} />
       <div className="mt-3 flex flex-wrap gap-2">
-        <button type="submit" disabled={save.isPending} className={bronzeBtn}>
+        <button type="submit" disabled={save.isPending} className={toolPrimaryBtn}>
           {existing ? "Save parcel" : "Add to the sites list"}
         </button>
         <button type="button" onClick={onCancel} className={darkBtn}>Cancel</button>

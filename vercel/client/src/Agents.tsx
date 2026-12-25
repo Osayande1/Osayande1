@@ -380,7 +380,7 @@ export function AgentDirectory({ data, invalidate, goTab }: {
             );
           })}
         </ul>
-        <p className="mt-4 rounded-lg border border-[color-mix(in_srgb,var(--bronze)_50%,transparent)] bg-[var(--bronze)]/[0.08] px-4 py-3 text-sm leading-relaxed">
+        <p className="mt-4 rounded-lg border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] bg-[var(--accent)]/[0.08] px-4 py-3 text-sm leading-relaxed">
           <span className="font-bold">How to read an answer.</span> Facts come from your records.
           Assumptions are what the agent had to suppose, and estimates show their arithmetic.
           Sources can only be records this workspace holds — a citation it doesn't hold gets
@@ -399,7 +399,7 @@ export function AgentDirectory({ data, invalidate, goTab }: {
             </button>
             {intelligence.isPending && <SkeletonRows rows={3} label="Reading conversations" />}
             {mine.map((c) => (
-              <div key={c.id} className={`flex items-start gap-1 rounded-lg border px-3 py-2 ${active?.id === c.id ? "border-[var(--bronze)] bg-[var(--bronze)]/[0.07]" : "border-[var(--border)]"}`}>
+              <div key={c.id} className={`flex items-start gap-1 rounded-lg border px-3 py-2 ${active?.id === c.id ? "border-[var(--accent)] bg-[var(--accent)]/[0.07]" : "border-[var(--border)]"}`}>
                 <button type="button" onClick={() => setConversationId(c.id)} className="min-w-0 flex-1 text-left">
                   <span className="block break-words text-sm font-semibold">{c.title}</span>
                   <span className="font-mono text-[11px] text-[var(--dim)]">
@@ -454,7 +454,7 @@ export function AgentDirectory({ data, invalidate, goTab }: {
           <div className="mt-4 space-y-5">
             {active?.messages.map((m) => m.role === "user" ? (
               <div key={m.id} className="ml-auto max-w-[88%] rounded-xl bg-[var(--ink)] px-4 py-3 text-[var(--text)]">
-                <p className="text-xs font-semibold text-[var(--bronze-bright)]">YOU · {m.createdAt.slice(0, 10)}</p>
+                <p className="text-xs font-semibold text-[var(--accent-soft)]">YOU · {m.createdAt.slice(0, 10)}</p>
                 <p className="mt-1 whitespace-pre-wrap leading-relaxed">{m.body}</p>
               </div>
             ) : (
@@ -476,7 +476,7 @@ export function AgentDirectory({ data, invalidate, goTab }: {
               <span className="sr-only">Your question for the {agent.name}</span>
               <textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={3}
                 placeholder={`Ask about ${p.name}…`}
-                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-base outline-none focus:border-[var(--bronze)]"
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-base outline-none focus:border-[var(--accent)]"
                 {...FIELDS.askAgent.message} />
             </label>
             <ErrorLine error={error} />

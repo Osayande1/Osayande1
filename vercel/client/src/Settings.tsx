@@ -5,46 +5,56 @@ import {
   EmailVerificationPanel, MfaAccountPanel, PROFESSIONS, ProviderLinksPanel, type AppUser,
 } from "./Auth";
 import type { ThemeChoice, ThemePref } from "./App";
-import { AppIcon } from "./AppIcons";
+import { AppIcon, type AppIconName } from "./AppIcons";
+import { blueWhiteVars } from "./brand";
 import { COUNTRIES, CURRENCIES, currencyName } from "./global";
 import { fmtArea, fmtDate, fmtLength, money } from "./data";
 import { LANGUAGES, type NotifPrefs, type UserPrefs } from "./prefs";
 import { ErrorLine, FIELDS, errMsg, inputCls, labelCls } from "./ui";
 
 /**
- * Settings — the complete screen, not just Appearance.
+ * Settings — Phase 4: eight categories, each a grouped card with an icon,
+ * a clear title and a short explanation, in the Premium Architectural
+ * Blue & White identity. Every setting lives in exactly one category:
  *
- * Every control here does something real:
- *  - Appearance: the one saved light/dark/system choice.
- *  - Account & profile: name, profession, organisation, email change
- *    (password-verified, new address starts unverified), password
- *    change, sign-out.
- *  - Notifications: five toggles enforced on the derived attention
- *    feed — on the server for accounts, on this device for the founder.
- *  - Language, region, currency, units: dates/numbers reformat at
- *    once; measurements convert; region + currency seed new projects.
- *  - Privacy & security: MFA enrolment, email verification, session,
- *    workspace export (founder), account controls as they exist.
- *  - Billing & plan: the real plan, usage and invoices from
- *    getBilling, linking into the Billing centre.
- *  - About / support: version, help, Privacy, Terms, contact — the
- *    real texts and the real request form action.
- * Anything that cannot work yet is labelled on the roadmap, never
- * shown as a working control.
+ *  - My Account: personal information, profile details, email, sign-out.
+ *  - Workspace: organisation details, workspace identity, your data export.
+ *  - Team and Access: project team, roles and permissions, administration
+ *    (authorised users only — sensitive admin settings stay gated).
+ *  - Notifications: five toggles enforced on the derived attention feed.
+ *  - Security: password, two-factor authentication, email verification,
+ *    active session.
+ *  - Integrations: Google & Apple sign-in links, the integrations register
+ *    and the connected ecosystem, with honest status.
+ *  - Billing: the real plan, usage and invoices from getBilling.
+ *  - Preferences: appearance (the one saved light/dark/system choice),
+ *    language, region, currency, units, and About & support.
+ *
+ * Every control does something real; anything that cannot work yet is
+ * labelled on the roadmap, never shown as a working control.
  */
 
-type SectionId =
-  | "appearance" | "account" | "notifications" | "language"
-  | "security" | "billing" | "about";
+type CategoryId =
+  | "account" | "workspace" | "team" | "notifications"
+  | "security" | "integrations" | "billing" | "preferences";
 
-const SECTIONS: { id: SectionId; label: string; detail: string }[] = [
-  { id: "appearance", label: "Appearance", detail: "Light, dark or system" },
-  { id: "account", label: "Account & profile", detail: "Name, profession, email, password" },
-  { id: "notifications", label: "Notifications", detail: "What reaches you, and what doesn't" },
-  { id: "language", label: "Language & region", detail: "Dates, currency and units" },
-  { id: "security", label: "Privacy & security", detail: "Two-factor, session, your data" },
-  { id: "billing", label: "Billing & plan", detail: "Plan, usage and invoices" },
-  { id: "about", label: "About & support", detail: "Version, help, Privacy, Terms, contact" },
+const CATEGORIES: { id: CategoryId; label: string; detail: string; icon: AppIconName }[] = [
+  { id: "account", label: "My Account", icon: "user",
+    detail: "Your name, profession, email address and sign-out." },
+  { id: "workspace", label: "Workspace", icon: "building",
+    detail: "Your organisation, workspace identity and exporting your data." },
+  { id: "team", label: "Team and Access", icon: "connect",
+    detail: "Project team members, roles, permissions and administration." },
+  { id: "notifications", label: "Notifications", icon: "bell",
+    detail: "Choose what reaches you — project updates, approvals, decisions, assignments and billing." },
+  { id: "security", label: "Security", icon: "shield",
+    detail: "Password, two-factor authentication, email verification and your session." },
+  { id: "integrations", label: "Integrations", icon: "layers",
+    detail: "Google and Apple sign-in, and the tools ARCHSPHERE connects to — with honest status." },
+  { id: "billing", label: "Billing", icon: "money",
+    detail: "Your plan, usage, invoices and credits." },
+  { id: "preferences", label: "Preferences", icon: "palette",
+    detail: "Appearance, accessibility & performance, language, region, currency, units, and help and support." },
 ];
 
 export function SettingsPage({
@@ -61,7 +71,7 @@ export function SettingsPage({
   onSignOut: () => void;
   onUser: (user: AppUser) => void;
 }) {
-  const [section, setSection] = useState<SectionId>("appearance");
+  const [category, setCategory] = useState<CategoryId>("account");
   const [savedNote, setSavedNote] = useState("");
 
   const savePrefs = async (next: UserPrefs, what: string) => {
@@ -73,81 +83,146 @@ export function SettingsPage({
       : `${what} saved on this device.`);
   };
 
+  const pick = (id: CategoryId) => {
+    setCategory(id);
+    // On phone the cards sit above the content — bring the chosen
+    // category into view so the tap visibly lands somewhere.
+    if (window.innerWidth < 1024) {
+      window.setTimeout(() => {
+        document.getElementById("settings-category-content")
+          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 30);
+    }
+  };
+
   return (
-    <div className="mx-auto max-w-6xl px-3 pb-10 pt-3 sm:px-4">
-      <div className="px-1 pb-3">
-        <h1 className="page-title">Settings</h1>
-        <p className="mt-1 max-w-2xl text-[15px] leading-relaxed text-[var(--dim)]">
-          {user
-            ? `${user.name} · ${user.email} — every setting here takes effect immediately and is saved on your account.`
-            : isOwner
-              ? "Founder workspace — appearance, notifications, language and units are saved on this device and apply across the whole app."
-              : "Every setting here takes effect immediately."}
-        </p>
-        {savedNote && (
-          <p role="status" className="mt-2 text-sm font-semibold text-[var(--success)]">{savedNote}</p>
-        )}
-      </div>
+    <div style={blueWhiteVars(resolved)} className="min-h-full bg-[var(--bg)] text-[var(--text)]">
+      <div className="mx-auto max-w-6xl px-3 pb-10 pt-3 sm:px-4">
+        <header className="overflow-hidden rounded-xl bg-[linear-gradient(135deg,#102A56_0%,#16335F_70%,#1D4076_100%)] px-5 py-5 text-[#F7FAFF] shadow-[0_4px_24px_rgba(16,42,86,0.28)] sm:px-6">
+          <p className="text-xs font-bold tracking-[0.14em] text-[#8FB6FF]">ARCHSPHERE</p>
+          <h1 className="mt-1 text-[26px] font-bold leading-tight tracking-tight sm:text-3xl">Settings</h1>
+          <p className="mt-1 max-w-2xl text-[15px] leading-relaxed text-[#F7FAFF]/85">
+            {user
+              ? `${user.name} · ${user.email} — every setting here takes effect immediately and is saved on your account.`
+              : isOwner
+                ? "Founder workspace — appearance, notifications, language and units are saved on this device and apply across the whole app."
+                : "Every setting here takes effect immediately."}
+          </p>
+          {savedNote && (
+            <p role="status" className="mt-2 text-sm font-semibold text-[#A7F3D0]">{savedNote}</p>
+          )}
+        </header>
 
-      <div className="grid items-start gap-3 lg:grid-cols-[250px_minmax(0,1fr)]">
-        <nav className="app-panel overflow-hidden" aria-label="Settings sections">
-          <ul className="grid grid-cols-2 gap-1 p-2 sm:grid-cols-3 lg:flex lg:flex-col">
-            {SECTIONS.map((s) => (
-              <li key={s.id}>
-                <button type="button" onClick={() => setSection(s.id)} aria-pressed={section === s.id}
-                  className={`min-h-11 w-full rounded-md px-3.5 py-2 text-left ${
-                    section === s.id
-                      ? "bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] text-[var(--text)]"
-                      : "text-[var(--dim)] hover:bg-[var(--surface-2)] hover:text-[var(--text)]"
-                  }`}>
-                  <span className="block text-sm font-bold leading-tight">{s.label}</span>
-                  <span className="mt-0.5 hidden text-[12px] leading-snug text-[var(--dim)] lg:block">{s.detail}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </nav>
+        <div className="mt-3 grid items-start gap-3 lg:grid-cols-[300px_minmax(0,1fr)]">
+          <nav aria-label="Settings categories">
+            <ul className="grid grid-cols-2 gap-2 lg:flex lg:flex-col">
+              {CATEGORIES.map((c) => {
+                const selected = category === c.id;
+                return (
+                  <li key={c.id}>
+                    <button type="button" onClick={() => pick(c.id)} aria-pressed={selected}
+                      aria-label={`${c.label}. ${c.detail}`}
+                      className={`flex min-h-16 w-full flex-col items-start gap-2.5 rounded-xl border p-3.5 text-left transition-colors lg:flex-row lg:gap-3 ${
+                        selected
+                          ? "border-[#2563EB] bg-[var(--surface-2)] shadow-[0_2px_12px_rgba(37,99,235,0.18)]"
+                          : "border-[var(--border)] bg-[var(--surface)] hover:border-[#2563EB]"
+                      }`}>
+                      <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${
+                        selected ? "bg-[#2563EB] text-white" : "bg-[var(--surface-2)] text-[var(--accent-soft)]"
+                      }`} aria-hidden>
+                        <AppIcon name={c.icon} className="h-5 w-5" />
+                      </span>
+                      <span className="min-w-0 flex-1 whitespace-normal">
+                        <span className="block text-sm font-bold leading-tight">{c.label}</span>
+                        <span className="mt-0.5 block whitespace-normal break-words text-[12.5px] leading-snug text-[var(--dim)]">{c.detail}</span>
+                      </span>
+                      <AppIcon name="chevron" className={`ml-auto mt-1 hidden h-4 w-4 shrink-0 lg:block ${selected ? "text-[#2563EB]" : "text-[var(--faint)]"}`} />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </nav>
 
-        <div className="min-w-0 space-y-3">
-          {section === "appearance" && (
-            <AppearanceSection choice={choice} resolved={resolved} onChoose={onChoose} user={user} />
-          )}
-          {section === "account" && (
-            <AccountSection user={user} isOwner={isOwner} onUser={onUser}
-              onSignOut={onSignOut} onNavigate={onNavigate} />
-          )}
-          {section === "notifications" && (
-            <NotificationsSection prefs={prefs} user={user}
-              onChange={(notif) => void savePrefs({ ...prefs, notif }, "Notifications")} />
-          )}
-          {section === "language" && (
-            <LanguageSection prefs={prefs}
-              onChange={(next, what) => void savePrefs(next, what)} />
-          )}
-          {section === "security" && (
-            <SecuritySection user={user} isOwner={isOwner} onNavigate={onNavigate} />
-          )}
-          {section === "billing" && (
-            <BillingSection isOwner={isOwner} onNavigate={onNavigate} />
-          )}
-          {section === "about" && (
-            <AboutSection user={user} onNavigate={onNavigate} />
-          )}
+          <div id="settings-category-content" className="min-w-0 scroll-mt-3 space-y-3">
+            {category === "account" && (
+              <MyAccountSection user={user} isOwner={isOwner} onUser={onUser}
+                onSignOut={onSignOut} onNavigate={onNavigate} />
+            )}
+            {category === "workspace" && (
+              <WorkspaceSection user={user} isOwner={isOwner} onUser={onUser}
+                onNavigate={onNavigate} />
+            )}
+            {category === "team" && (
+              <TeamSection user={user} isOwner={isOwner} onNavigate={onNavigate} />
+            )}
+            {category === "notifications" && (
+              <NotificationsSection prefs={prefs} user={user}
+                onChange={(notif) => void savePrefs({ ...prefs, notif }, "Notifications")} />
+            )}
+            {category === "security" && (
+              <SecuritySection user={user} isOwner={isOwner} />
+            )}
+            {category === "integrations" && (
+              <IntegrationsSection user={user} isOwner={isOwner} onNavigate={onNavigate} />
+            )}
+            {category === "billing" && (
+              <BillingSection isOwner={isOwner} onNavigate={onNavigate} />
+            )}
+            {category === "preferences" && (
+              <div className="space-y-3">
+                <AppearanceSection choice={choice} resolved={resolved} onChoose={onChoose} user={user} />
+                <AccessibilitySection />
+                <LanguageSection prefs={prefs}
+                  onChange={(next, what) => void savePrefs(next, what)} />
+                <AboutSection user={user} onNavigate={onNavigate} />
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>
   );
 }
 
-function Section({ title, sub, children }: { title: string; sub: string; children: ReactNode }) {
+function Section({ title, sub, icon, children }: {
+  title: string; sub: string; icon?: AppIconName; children: ReactNode;
+}) {
   return (
     <section className="app-panel" aria-label={title}>
-      <div className="app-panel-head px-4 py-4 sm:px-5">
-        <h2 className="section-title">{title}</h2>
-        <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">{sub}</p>
+      <div className="app-panel-head flex items-start gap-3 px-4 py-4 sm:px-5">
+        {icon && (
+          <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-2)] text-[var(--accent-soft)]" aria-hidden>
+            <AppIcon name={icon} className="h-5 w-5" />
+          </span>
+        )}
+        <div className="min-w-0">
+          <h2 className="section-title">{title}</h2>
+          <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">{sub}</p>
+        </div>
       </div>
       <div className="px-4 py-5 sm:px-5">{children}</div>
     </section>
+  );
+}
+
+/** A link card inside a category: icon, title, explanation, one tap to the
+ *  real screen where that work lives — never a duplicate control. */
+function LinkCard({ icon, title, detail, action, onClick }: {
+  icon: AppIconName; title: string; detail: string; action: string; onClick: () => void;
+}) {
+  return (
+    <button type="button" onClick={onClick}
+      className="flex min-h-16 w-full items-start gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 text-left hover:border-[#2563EB]">
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-2)] text-[var(--accent-soft)]" aria-hidden>
+        <AppIcon name={icon} className="h-5 w-5" />
+      </span>
+      <span className="min-w-0">
+        <span className="block text-sm font-bold leading-tight">{title}</span>
+        <span className="mt-0.5 block text-[13px] leading-snug text-[var(--dim)]">{detail}</span>
+        <span className="mt-1.5 block text-[13px] font-bold text-[var(--accent-soft)]">{action} →</span>
+      </span>
+    </button>
   );
 }
 
@@ -172,12 +247,12 @@ function AppearanceSection({ choice, resolved, onChoose, user }: {
       : `Saved on this device — ${label(next)} stays until you change it here.`);
   };
   const options: { id: ThemeChoice; title: string; detail: string }[] = [
-    { id: "light", title: "Light mode", detail: "Warm white background everywhere. This is the default — it never changes on its own." },
-    { id: "dark", title: "Dark mode", detail: "Deep graphite everywhere, for low-light rooms and long modelling sessions." },
+    { id: "light", title: "Light mode", detail: "Architectural White everywhere, with Precision Blue actions. This is the default — it never changes on its own." },
+    { id: "dark", title: "Dark mode", detail: "Deep Architectural Blue everywhere, for low-light rooms and long modelling sessions." },
     { id: "system", title: "System", detail: `Follows your phone or computer setting. Right now that means ${resolved === "dark" ? "dark" : "light"}.` },
   ];
   return (
-    <Section title="Appearance"
+    <Section title="Appearance" icon="palette"
       sub="Your appearance stays exactly where you put it. Scrolling, dragging or pull-to-refresh never changes it — only a tap here, or on a Light / Dark switch, does.">
       <p className="text-sm leading-relaxed text-[var(--dim)]">
         Currently <strong className="text-[var(--text)]">{label(choice)}</strong>
@@ -229,8 +304,8 @@ function ThemeSwatch({ choice }: { choice: ThemeChoice }) {
       <span className="mt-1 block h-1 w-4/5 rounded-full" style={{ background: line }} />
     </span>
   );
-  const light = frame("#faf8f4", "#14606e", "#e3ddd2");
-  const dark = frame("#17191d", "#2a7d8c", "#33373d");
+  const light = frame("#F7FAFF", "#2563EB", "#DCE6F2");
+  const dark = frame("#102A56", "#2563EB", "#27497A");
   return (
     <span className="block h-16 overflow-hidden rounded-md border border-[var(--border)]" aria-hidden>
       {choice === "light" ? light : choice === "dark" ? dark : (
@@ -243,27 +318,115 @@ function ThemeSwatch({ choice }: { choice: ThemeChoice }) {
   );
 }
 
-/* ---------------- Account & profile ---------------- */
+/* ---------------- Accessibility & performance (Section 17) ----------------
+ * Device choices applied at once and before first paint on reopen
+ * (index.html reads the same key). They sit alongside — never instead
+ * of — the system settings: reduced motion from the phone is always
+ * honoured, and these toggles add to it. */
 
-function AccountSection({ user, isOwner, onUser, onSignOut, onNavigate }: {
+type A11yChoices = { contrast: boolean; reading: boolean; motion: boolean; effects: boolean };
+const A11Y_KEY = "archsphere-a11y";
+
+function loadA11y(): A11yChoices {
+  try {
+    const raw = JSON.parse(localStorage.getItem(A11Y_KEY) || "{}") as Partial<A11yChoices>;
+    return {
+      contrast: Boolean(raw.contrast), reading: Boolean(raw.reading),
+      motion: Boolean(raw.motion), effects: Boolean(raw.effects),
+    };
+  } catch {
+    return { contrast: false, reading: false, motion: false, effects: false };
+  }
+}
+
+function applyA11y(choices: A11yChoices) {
+  const root = document.documentElement;
+  if (choices.contrast) root.dataset.contrast = "strong"; else delete root.dataset.contrast;
+  if (choices.reading) root.dataset.reading = "comfortable"; else delete root.dataset.reading;
+  if (choices.motion) root.dataset.motion = "reduced"; else delete root.dataset.motion;
+  if (choices.effects) root.dataset.effects = "reduced"; else delete root.dataset.effects;
+  try { localStorage.setItem(A11Y_KEY, JSON.stringify(choices)); } catch { /* private mode */ }
+}
+
+function AccessibilitySection() {
+  const [choices, setChoices] = useState<A11yChoices>(() => loadA11y());
+  const [note, setNote] = useState("");
+  const systemReduced = typeof window !== "undefined"
+    && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const toggle = (key: keyof A11yChoices, label: string) => {
+    const next = { ...choices, [key]: !choices[key] };
+    setChoices(next);
+    applyA11y(next);
+    setNote(`${label} ${next[key] ? "on" : "off"} — applied across the app and saved on this device.`);
+  };
+  const rows: { key: keyof A11yChoices; title: string; detail: string }[] = [
+    { key: "contrast", title: "Stronger contrast",
+      detail: "Secondary text and borders step up in light and dark, so nothing important sits in faint grey or pale blue." },
+    { key: "reading", title: "Comfortable reading",
+      detail: "Larger body text with looser line spacing for descriptions, lists and explanations. Tables and figures keep their measure." },
+    { key: "motion", title: "Reduce motion",
+      detail: systemReduced
+        ? "Your device already asks for reduced motion, and ARCHSPHERE honours it. This keeps it reduced even if the device setting changes."
+        : "Stops animation and smooth scrolling across the app, including the splash and panel transitions." },
+    { key: "effects", title: "Reduce visual effects",
+      detail: "Decorative blueprint, drafting and contour backgrounds step aside so content renders first on slower phones. Project images and 3D models are content and stay." },
+  ];
+  return (
+    <Section title="Accessibility & performance" icon="focus"
+      sub="Readable contrast, keyboard navigation, reduced motion and fast loading are built in — these choices let you push them further on this device. They apply at once and survive refresh and reopening.">
+      <ul className="divide-y divide-[var(--border)]">
+        {rows.map((row) => (
+          <li key={row.key} className="flex flex-wrap items-center gap-3 py-3">
+            <span className="min-w-0 flex-1 basis-56">
+              <span className="block font-bold leading-tight">{row.title}</span>
+              <span className="mt-0.5 block text-[13px] leading-snug text-[var(--dim)]">{row.detail}</span>
+            </span>
+            <button type="button" role="switch" aria-checked={choices[row.key]}
+              aria-label={`${row.title}: ${choices[row.key] ? "on" : "off"}`}
+              onClick={() => toggle(row.key, row.title)}
+              className={`relative h-8 w-14 shrink-0 rounded-full transition-colors ${choices[row.key]
+                ? "bg-[var(--accent)]" : "bg-[var(--surface-3)]"}`}>
+              <span className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all ${choices[row.key] ? "left-7" : "left-1"}`} aria-hidden />
+              <span className="sr-only">{choices[row.key] ? "On" : "Off"}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {note && <p role="status" className="mt-2 text-sm font-semibold text-[var(--success)]">{note}</p>}
+      <div className="mt-4 rounded-md bg-[var(--surface-2)] px-4 py-3">
+        <p className="text-sm font-bold">Keyboard and loading, as built</p>
+        <ul className="mt-1.5 list-disc space-y-1 pl-5 text-[13.5px] leading-relaxed text-[var(--dim)]">
+          <li>Every control is reachable by keyboard with a visible focus ring; the 3D model orbits with arrow keys, zooms with + and −, and resets with 0.</li>
+          <li>Screens load on demand, images are compressed and delivered at phone, tablet and desktop sizes, and below-fold imagery loads lazily.</li>
+          <li>The 3D model animates only while it is moving — no background rendering when it sits still or the tab is hidden.</li>
+          <li>Loading and error states say what is happening and what to do next, in place, never as a blank page.</li>
+        </ul>
+      </div>
+    </Section>
+  );
+}
+
+/* ---------------- My Account ---------------- */
+
+function MyAccountSection({ user, isOwner, onUser, onSignOut, onNavigate }: {
   user: AppUser | null; isOwner: boolean;
   onUser: (u: AppUser) => void; onSignOut: () => void; onNavigate: (t: string) => void;
 }) {
   const [form, setForm] = useState({
-    name: user?.name ?? "", profession: user?.profession ?? "", organisation: user?.organisation ?? "",
+    name: user?.name ?? "", profession: user?.profession ?? "",
   });
   const [emailForm, setEmailForm] = useState({ newEmail: "", password: "" });
-  const [passwords, setPasswords] = useState({ current: "", next: "" });
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
 
   const saveProfile = useMutation({
     mutationFn: () => api.updateProfile({
-      name: form.name.trim(), profession: form.profession, organisation: form.organisation.trim(),
+      name: form.name.trim(), profession: form.profession,
+      organisation: user?.organisation ?? "",
     }),
     onSuccess: () => {
       setError(""); setSaved("Profile saved.");
-      if (user) onUser({ ...user, name: form.name.trim(), profession: form.profession, organisation: form.organisation.trim() });
+      if (user) onUser({ ...user, name: form.name.trim(), profession: form.profession });
     },
     onError: (e) => { setSaved(""); setError(errMsg(e, "Couldn't save your profile.")); },
   });
@@ -278,34 +441,17 @@ function AccountSection({ user, isOwner, onUser, onSignOut, onNavigate }: {
     },
     onError: (e) => { setSaved(""); setError(errMsg(e, "Couldn't change your email.")); },
   });
-  const changePassword = useMutation({
-    mutationFn: () => api.changePassword({
-      currentPassword: passwords.current, newPassword: passwords.next,
-    }),
-    onSuccess: () => {
-      setError(""); setSaved("Password changed. Your other sessions were signed out.");
-      setPasswords({ current: "", next: "" });
-    },
-    onError: (e) => { setSaved(""); setError(errMsg(e, "Couldn't change your password.")); },
-  });
 
   if (!user) {
     return (
-      <Section title="Account & profile"
+      <Section title="My Account" icon="user"
         sub={isOwner
-          ? "You're in the founder workspace — full access, no plan limits, verified by the platform rather than a password. Profile, email and password settings belong to signed-up accounts."
-          : "Sign in to manage your profile."}>
-        <div className="flex flex-wrap gap-2">
-          {isOwner && (
-            <button type="button" onClick={() => onNavigate("admin")}
-              className="min-h-11 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)]">
-              Administration — accounts & access
-            </button>
-          )}
-          <button type="button" onClick={() => onNavigate("account")}
-            className="min-h-11 rounded-md border border-[var(--border)] px-5 text-sm font-bold">
-            {isOwner ? "See what a new account gets" : "Your account"}
-          </button>
+          ? "You're in the founder workspace — full access, no plan limits, verified by the platform rather than a password. Personal information, email and password settings belong to signed-up accounts."
+          : "Sign in to manage your personal information and profile."}>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <LinkCard icon="user" title="See what a new account gets"
+            detail="The account page a signed-up professional sees — profile, password and session."
+            action="Open account page" onClick={() => onNavigate("account")} />
         </div>
       </Section>
     );
@@ -315,7 +461,7 @@ function AccountSection({ user, isOwner, onUser, onSignOut, onNavigate }: {
 
   return (
     <div className="space-y-3">
-      <Section title="Account & profile"
+      <Section title="Personal information" icon="user"
         sub={`${user.email} · member since ${fmtDate(user.createdAt.slice(0, 10))}. This workspace is yours alone, separated on the server from every other account.`}>
         <form className="grid gap-4 sm:grid-cols-2" onSubmit={submit(() => {
           if (!form.name.trim()) { setError("Tell us your name first."); return; }
@@ -332,16 +478,10 @@ function AccountSection({ user, isOwner, onUser, onSignOut, onNavigate }: {
             <select aria-label="Profession or role" value={form.profession}
               onChange={(e) => setForm({ ...form, profession: e.target.value })}
               className={`${inputCls} mt-1.5`}>
-              {[...new Set([form.profession, ...PROFESSIONS])].map((p) => (
-                <option key={p} value={p}>{p}</option>
+              {[...new Set([form.profession, ...PROFESSIONS])].map((prof) => (
+                <option key={prof} value={prof}>{prof}</option>
               ))}
             </select>
-          </label>
-          <label className="block sm:col-span-2">
-            <span className={labelCls}>Organisation</span>
-            <input aria-label="Organisation" value={form.organisation}
-              onChange={(e) => setForm({ ...form, organisation: e.target.value })}
-              className={`${inputCls} mt-1.5`} {...FIELDS.updateProfile.organisation} />
           </label>
           <div>
             <button type="submit" disabled={saveProfile.isPending}
@@ -352,7 +492,7 @@ function AccountSection({ user, isOwner, onUser, onSignOut, onNavigate }: {
         </form>
       </Section>
 
-      <Section title="Email address"
+      <Section title="Email address" icon="record"
         sub="Changing your email needs your current password. The new address starts unverified — when email delivery is connected, a verification code is emailed to it; otherwise the founder issues the code. ARCHSPHERE never claims an email was sent unless the provider accepted it.">
         <form className="grid gap-4 sm:grid-cols-2" onSubmit={submit(() => {
           if (!emailForm.newEmail.trim()) { setError("Enter the new email address."); return; }
@@ -386,41 +526,173 @@ function AccountSection({ user, isOwner, onUser, onSignOut, onNavigate }: {
         </form>
       </Section>
 
-      <Section title="Password & sign-out"
-        sub="Sessions last 30 days and rotate while in use. Changing your password signs out your other sessions.">
-        <form className="grid gap-4 sm:grid-cols-2" onSubmit={submit(() => {
-          if (!passwords.current) { setError("Enter your current password."); return; }
-          if (passwords.next.length < 8) { setError("Use at least 8 characters for your new password."); return; }
-          setError(""); changePassword.mutate();
-        })}>
-          <label className="block">
-            <span className={labelCls}>Current password</span>
-            <input aria-label="Current password" type="password" autoComplete="current-password"
-              value={passwords.current}
-              onChange={(e) => setPasswords({ ...passwords, current: e.target.value })}
-              className={`${inputCls} mt-1.5`} {...FIELDS.changePassword.currentPassword} />
-          </label>
-          <label className="block">
-            <span className={labelCls}>New password</span>
-            <input aria-label="New password" type="password" autoComplete="new-password"
-              value={passwords.next} placeholder="At least 8 characters"
-              onChange={(e) => setPasswords({ ...passwords, next: e.target.value })}
-              className={`${inputCls} mt-1.5`} {...FIELDS.changePassword.newPassword} />
-          </label>
-          <div className="flex flex-wrap gap-2 sm:col-span-2">
-            <button type="submit" disabled={changePassword.isPending}
-              className="min-h-11 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)] disabled:opacity-60">
-              {changePassword.isPending ? "Changing…" : "Change password"}
-            </button>
-            <button type="button" onClick={onSignOut}
-              className="min-h-11 rounded-md border border-[color-mix(in_srgb,var(--danger)_50%,transparent)] px-5 text-sm font-bold text-[var(--danger-soft)]">
-              Sign out
-            </button>
-          </div>
-        </form>
+      <Section title="Sign out" icon="lock"
+        sub="Sign out of this device. Your projects and settings stay exactly where you left them.">
+        <button type="button" onClick={onSignOut}
+          className="min-h-11 rounded-md border border-[color-mix(in_srgb,var(--danger)_50%,transparent)] px-5 text-sm font-bold text-[var(--danger-soft)]">
+          Sign out
+        </button>
         <ErrorLine error={error} />
         {saved && <p role="status" className="mt-3 text-sm font-semibold leading-relaxed text-[var(--success)]">{saved}</p>}
       </Section>
+    </div>
+  );
+}
+
+/* ---------------- Workspace ---------------- */
+
+function WorkspaceSection({ user, isOwner, onUser, onNavigate }: {
+  user: AppUser | null; isOwner: boolean;
+  onUser: (u: AppUser) => void; onNavigate: (t: string) => void;
+}) {
+  const [organisation, setOrganisation] = useState(user?.organisation ?? "");
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState("");
+  const [exportNote, setExportNote] = useState("");
+
+  const saveOrganisation = useMutation({
+    mutationFn: () => api.updateProfile({
+      name: user?.name ?? "", profession: user?.profession ?? "",
+      organisation: organisation.trim(),
+    }),
+    onSuccess: () => {
+      setError(""); setSaved("Organisation saved.");
+      if (user) onUser({ ...user, organisation: organisation.trim() });
+    },
+    onError: (e) => { setSaved(""); setError(errMsg(e, "Couldn't save your organisation.")); },
+  });
+  const exportWs = useMutation({
+    mutationFn: () => api.exportWorkspace({}),
+    onSuccess: (r) => {
+      const blob = new Blob([r.json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = r.filename; a.click();
+      URL.revokeObjectURL(url);
+      setExportNote(`Export downloaded — ${r.filename}. Your data is never locked in.`);
+    },
+    onError: (e) => setExportNote(errMsg(e, "Couldn't export the workspace.")),
+  });
+
+  return (
+    <div className="space-y-3">
+      <Section title="Workspace identity" icon="building"
+        sub={user
+          ? "Your workspace is separated on the server from every other account — projects, directory and Intelligence conversations stay private to you."
+          : isOwner
+            ? "The founder workspace: full access, no plan limits. Signed-up users each get their own clean workspace, separated on the server from yours."
+            : "Sign in to see your workspace identity."}>
+        <dl className="grid gap-px overflow-hidden rounded-md border border-[var(--border)] bg-[var(--surface-3)] sm:grid-cols-2">
+          {([
+            ["Workspace", user ? (user.organisation || user.name) : isOwner ? "ARCHSPHERE founder workspace" : "—"],
+            ["Owner", user ? `${user.name} · ${user.email}` : isOwner ? "Founder — verified by the platform" : "—"],
+          ] as [string, string][]).map(([k, v]) => (
+            <div key={k} className="bg-[var(--surface-2)] px-3.5 py-3">
+              <dt className="text-[11px] font-semibold text-[var(--dim)]">{k}</dt>
+              <dd className="mt-0.5 font-bold leading-snug">{v}</dd>
+            </div>
+          ))}
+        </dl>
+        {user && (
+          <form className="mt-4" onSubmit={(e) => { e.preventDefault(); setError(""); saveOrganisation.mutate(); }}>
+            <label className="block max-w-xl">
+              <span className={labelCls}>Organisation</span>
+              <input aria-label="Organisation" value={organisation}
+                onChange={(e) => setOrganisation(e.target.value)}
+                placeholder="Your firm, practice or company"
+                className={`${inputCls} mt-1.5`} {...FIELDS.updateProfile.organisation} />
+              <span className="mt-1 block text-[13px] leading-relaxed text-[var(--dim)]">
+                Shown as your workspace identity and on your professional profile in Connect.
+              </span>
+            </label>
+            <button type="submit" disabled={saveOrganisation.isPending}
+              className="mt-3 min-h-11 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)] disabled:opacity-60">
+              {saveOrganisation.isPending ? "Saving…" : "Save organisation"}
+            </button>
+          </form>
+        )}
+        <ErrorLine error={error} />
+        {saved && <p role="status" className="mt-3 text-sm font-semibold text-[var(--success)]">{saved}</p>}
+      </Section>
+
+      <Section title="Your data" icon="documents"
+        sub="Your records belong to you. Nothing of yours is used to price another practice's work or train public models.">
+        {isOwner && !user ? (
+          <>
+            <p className="text-sm leading-relaxed text-[var(--dim)]">
+              Export the whole founder workspace as JSON; uploaded files stay
+              downloadable from Documents. Deleting a project deletes
+              everything recorded under it.
+            </p>
+            <button type="button" disabled={exportWs.isPending} onClick={() => exportWs.mutate()}
+              className="mt-3 min-h-11 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)] disabled:opacity-60">
+              {exportWs.isPending ? "Preparing export…" : "Export workspace (JSON)"}
+            </button>
+          </>
+        ) : (
+          <p className="text-sm leading-relaxed text-[var(--dim)]">
+            Deleting a project deletes everything recorded under it. Self-serve
+            account export and deletion are on the roadmap — today, ask through
+            Contact support under Preferences and it is handled personally.
+          </p>
+        )}
+        {exportNote && <p role="status" className="mt-3 text-sm font-semibold text-[var(--success)]">{exportNote}</p>}
+        <div className="mt-4 grid gap-2 sm:grid-cols-2">
+          <LinkCard icon="grid" title="Open Workspace"
+            detail="Where your projects live and where you work in them, across the seven divisions."
+            action="Go to Workspace" onClick={() => onNavigate("workspace")} />
+        </div>
+      </Section>
+    </div>
+  );
+}
+
+/* ---------------- Team and Access ---------------- */
+
+function TeamSection({ user, isOwner, onNavigate }: {
+  user: AppUser | null; isOwner: boolean; onNavigate: (t: string) => void;
+}) {
+  return (
+    <div className="space-y-3">
+      <Section title="Team and Access" icon="connect"
+        sub="Who works with you, and what each person may do. Team members, invitations and roles live where the work is — in Connect inside each project — so this category points there rather than repeating those controls.">
+        <div className="grid gap-2 sm:grid-cols-2">
+          <LinkCard icon="connect" title="Project team & roles"
+            detail="Add the architect, engineers, QS and contractor to a project, with a role for each: viewer (read), contributor (edit records), approver (approve BOQ proposals and sign-offs), admin (manage the team)."
+            action="Open Connect" onClick={() => onNavigate("division:connect")} />
+          <LinkCard icon="building" title="Directory — firms & professionals"
+            detail="The firms, professionals and suppliers your projects quote and build from; pull them straight onto a project team."
+            action="Open directory" onClick={() => onNavigate("connect")} />
+        </div>
+        <ul className="mt-4 space-y-2 text-sm leading-relaxed text-[var(--dim)]">
+          <li><strong className="text-[var(--text)]">Invitations & shared access</strong> — a person joins a project team in Connect and becomes an assignee on tasks in every division; shared projects show their access level in Projects.</li>
+          <li><strong className="text-[var(--text)]">Workspace separation</strong> — every account's projects, directory and conversations are separated on the server, not just hidden in the interface.</li>
+        </ul>
+      </Section>
+
+      {isOwner ? (
+        <Section title="Administration" icon="admin"
+          sub="Authorised users only. The account register, roles, audit and export for the whole platform.">
+          <div className="grid gap-2 sm:grid-cols-2">
+            <LinkCard icon="admin" title="Administration — accounts & access"
+              detail="Accounts, access, billing records, the security register and workspace export."
+              action="Open Administration" onClick={() => onNavigate("admin")} />
+          </div>
+        </Section>
+      ) : (
+        <Section title="Your access" icon="shield"
+          sub={user
+            ? "You have full access to your own workspace. Sensitive administrative settings for the platform are accessible only to authorised users."
+            : "Sign in to see your access. Sensitive administrative settings are accessible only to authorised users."}>
+          {user && (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <LinkCard icon="user" title="Your account"
+                detail="Your profile, password and session, in one place."
+                action="Open your account" onClick={() => onNavigate("account")} />
+            </div>
+          )}
+        </Section>
+      )}
     </div>
   );
 }
@@ -456,7 +728,7 @@ function NotificationsSection({ prefs, user, onChange }: {
   const dashboard = useQuery({ queryKey: ["dashboard"], queryFn: () => api.getDashboard({}) });
   const counts = dashboard.data?.attention ?? [];
   return (
-    <Section title="Notifications"
+    <Section title="Notifications" icon="bell"
       sub={`Notifications are derived from your real records — dated work, approvals, decisions and invoices. Each toggle removes exactly its own kind from the bell and the Command Centre${user ? ", enforced on the server for your account" : " on this device"}. Nothing is invented to fill the list.`}>
       <ul className="divide-y divide-[var(--border)]">
         {NOTIF_ROWS.map((row) => {
@@ -506,7 +778,7 @@ function LanguageSection({ prefs, onChange }: {
 }) {
   const today = new Date().toISOString().slice(0, 10);
   return (
-    <Section title="Language, region, currency & units"
+    <Section title="Language, region, currency & units" icon="globe"
       sub="These change how the app displays dates, numbers and measurements right away, and seed every new project. Recorded amounts always stay in their project's currency — ARCHSPHERE never converts a record silently.">
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="block">
@@ -586,79 +858,122 @@ function LanguageSection({ prefs, onChange }: {
   );
 }
 
-/* ---------------- Privacy & security ---------------- */
+/* ---------------- Security ---------------- */
 
-function SecuritySection({ user, isOwner, onNavigate }: {
-  user: AppUser | null; isOwner: boolean; onNavigate: (t: string) => void;
+function SecuritySection({ user, isOwner }: {
+  user: AppUser | null; isOwner: boolean;
 }) {
-  const [exportNote, setExportNote] = useState("");
-  const exportWs = useMutation({
-    mutationFn: () => api.exportWorkspace({}),
-    onSuccess: (r) => {
-      const blob = new Blob([r.json], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url; a.download = r.filename; a.click();
-      URL.revokeObjectURL(url);
-      setExportNote(`Export downloaded — ${r.filename}. Your data is never locked in.`);
+  const [passwords, setPasswords] = useState({ current: "", next: "" });
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState("");
+  const changePassword = useMutation({
+    mutationFn: () => api.changePassword({
+      currentPassword: passwords.current, newPassword: passwords.next,
+    }),
+    onSuccess: () => {
+      setError(""); setSaved("Password changed. Your other sessions were signed out.");
+      setPasswords({ current: "", next: "" });
     },
-    onError: (e) => setExportNote(errMsg(e, "Couldn't export the workspace.")),
+    onError: (e) => { setSaved(""); setError(errMsg(e, "Couldn't change your password.")); },
   });
 
   if (!user) {
     return (
-      <div className="space-y-3">
-        <Section title="Privacy & security"
-          sub={isOwner
-            ? "The founder workspace is verified by the platform, not a password, so there is no authenticator to set up here. Signed-up accounts get two-factor authentication, email verification and session controls in this section."
-            : "Sign in to manage two-factor authentication, email verification and your session."}>
-          <ul className="space-y-2 text-sm leading-relaxed text-[var(--dim)]">
-            <li><strong className="text-[var(--text)]">Workspace separation</strong> — every account's projects, directory and conversations are separated on the server, not just hidden in the interface.</li>
-            <li><strong className="text-[var(--text)]">Your data</strong> — export the whole founder workspace as JSON below; uploaded files stay downloadable from Documents.</li>
-            <li><strong className="text-[var(--text)]">Account deletion</strong> — on the roadmap as a self-serve control; today it is handled personally through Contact in About & support, and deleting a project deletes everything recorded under it.</li>
-          </ul>
-          {isOwner && (
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button type="button" disabled={exportWs.isPending} onClick={() => exportWs.mutate()}
-                className="min-h-11 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)] disabled:opacity-60">
-                {exportWs.isPending ? "Preparing export…" : "Export workspace (JSON)"}
-              </button>
-              <button type="button" onClick={() => onNavigate("admin")}
-                className="min-h-11 rounded-md border border-[var(--border)] px-5 text-sm font-bold">
-                Administration — access & security register
-              </button>
-            </div>
-          )}
-          {exportNote && <p role="status" className="mt-3 text-sm font-semibold text-[var(--success)]">{exportNote}</p>}
-        </Section>
-      </div>
+      <Section title="Security" icon="shield"
+        sub={isOwner
+          ? "The founder workspace is verified by the platform, not a password, so there is no password or authenticator to manage here. Signed-up accounts get password controls, two-factor authentication, email verification and session controls in this category."
+          : "Sign in to manage your password, two-factor authentication, email verification and your session."}>
+        <ul className="space-y-2 text-sm leading-relaxed text-[var(--dim)]">
+          <li><strong className="text-[var(--text)]">Sessions</strong> — signed-up accounts stay signed in for 30 days, rotating while in use; changing a password or email signs out other sessions.</li>
+          <li><strong className="text-[var(--text)]">Account deletion</strong> — on the roadmap as a self-serve control; today it is handled personally through Contact support under Preferences.</li>
+        </ul>
+      </Section>
     );
   }
 
   return (
     <div className="space-y-3">
-      <Section title="Two-factor authentication"
+      <Section title="Password" icon="lock"
+        sub="Sessions last 30 days and rotate while in use. Changing your password signs out your other sessions.">
+        <form className="grid gap-4 sm:grid-cols-2" onSubmit={(e) => {
+          e.preventDefault();
+          if (!passwords.current) { setError("Enter your current password."); return; }
+          if (passwords.next.length < 8) { setError("Use at least 8 characters for your new password."); return; }
+          setError(""); changePassword.mutate();
+        }}>
+          <label className="block">
+            <span className={labelCls}>Current password</span>
+            <input aria-label="Current password" type="password" autoComplete="current-password"
+              value={passwords.current}
+              onChange={(e) => setPasswords({ ...passwords, current: e.target.value })}
+              className={`${inputCls} mt-1.5`} {...FIELDS.changePassword.currentPassword} />
+          </label>
+          <label className="block">
+            <span className={labelCls}>New password</span>
+            <input aria-label="New password" type="password" autoComplete="new-password"
+              value={passwords.next} placeholder="At least 8 characters"
+              onChange={(e) => setPasswords({ ...passwords, next: e.target.value })}
+              className={`${inputCls} mt-1.5`} {...FIELDS.changePassword.newPassword} />
+          </label>
+          <div>
+            <button type="submit" disabled={changePassword.isPending}
+              className="min-h-11 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)] disabled:opacity-60">
+              {changePassword.isPending ? "Changing…" : "Change password"}
+            </button>
+          </div>
+        </form>
+        <ErrorLine error={error} />
+        {saved && <p role="status" className="mt-3 text-sm font-semibold leading-relaxed text-[var(--success)]">{saved}</p>}
+      </Section>
+
+      <Section title="Two-factor authentication" icon="shield"
         sub="A 6-digit code from your authenticator app (or a backup code) after your password. Set it up here — it takes three steps.">
         <MfaAccountPanel user={user} />
       </Section>
-      <Section title="Email verification, providers & session"
+
+      <Section title="Email verification & session" icon="record"
         sub="Verification is recorded and shown honestly; no workspace feature is blocked by it today. Sessions rotate while in use, and changing your password or email signs out your other sessions.">
         <EmailVerificationPanel />
-        <div className="mt-5 border-t border-[var(--border)] pt-4">
+      </Section>
+    </div>
+  );
+}
+
+/* ---------------- Integrations ---------------- */
+
+function IntegrationsSection({ user, isOwner, onNavigate }: {
+  user: AppUser | null; isOwner: boolean; onNavigate: (t: string) => void;
+}) {
+  return (
+    <div className="space-y-3">
+      <Section title="Sign-in providers" icon="lock"
+        sub="Link Google or Apple to sign in with it as well as your email and password. A provider is only offered when it is actually configured — never as a pretend button.">
+        {user ? (
           <ProviderLinksPanel />
-        </div>
-        <div className="mt-5 border-t border-[var(--border)] pt-4">
-          <p className="font-bold">Your data</p>
-          <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-            Deleting a project deletes everything recorded under it. Self-serve
-            account export and deletion are on the roadmap — today, ask through
-            Contact in About & support and it is handled personally. Nothing of
-            yours is used to price another practice's work or train public models.
+        ) : (
+          <p className="text-sm leading-relaxed text-[var(--dim)]">
+            {isOwner
+              ? "The founder workspace is verified by the platform. Google and Apple sign-in links belong to signed-up accounts; whether each provider is configured is shown honestly on the sign-in page and in Administration."
+              : "Sign in to link Google or Apple to your account."}
           </p>
-          <button type="button" onClick={() => onNavigate("account")}
-            className="mt-3 min-h-11 rounded-md border border-[var(--border)] px-5 text-sm font-bold">
-            Open your account page
-          </button>
+        )}
+      </Section>
+
+      <Section title="Connected tools" icon="layers"
+        sub="The integrations register carries the proven status of each connection — Working, Partially working, Roadmap or Not connected — so nothing is claimed before it is real.">
+        <div className="grid gap-2 sm:grid-cols-2">
+          <LinkCard icon="layers" title="Integrations register"
+            detail="IFC/BCF, Revit, Procore, Trimble, Esri and the rest — each with its honest status and what it would take to connect."
+            action="Open Integrations" onClick={() => onNavigate("integrations")} />
+          <LinkCard icon="twin" title="Connected ecosystem"
+            detail="Impact engine, timeline, decisions, risks and standards inside the open project."
+            action="Open Connected" onClick={() => onNavigate("connected")} />
+          <LinkCard icon="record" title="Global Standards Library"
+            detail="Regulations by jurisdiction — recorded with a source, or honestly unknown."
+            action="Open Standards" onClick={() => onNavigate("standards")} />
+          <LinkCard icon="inspector" title="Market intelligence"
+            detail="Material prices and economic indicators, sourced and dated — never an AI guess dressed as a quote."
+            action="Open Market" onClick={() => onNavigate("market")} />
         </div>
       </Section>
     </div>
@@ -674,7 +989,7 @@ function BillingSection({ isOwner, onNavigate }: {
   const b = billing.data;
   const openInvoices = b?.invoices.filter((i) => i.status === "sent") ?? [];
   return (
-    <Section title="Billing & plan"
+    <Section title="Billing & plan" icon="money"
       sub="Your real plan, usage and invoices — the same record the Billing centre manages. No plan data is invented here.">
       {billing.isPending ? (
         <p className="text-sm text-[var(--dim)]">Reading your billing record…</p>
@@ -762,7 +1077,7 @@ function AboutSection({ user, onNavigate }: {
 
   return (
     <div className="space-y-3">
-      <Section title="About ARCHSPHERE"
+      <Section title="About ARCHSPHERE" icon="info"
         sub="The whole life of a building — land, site, design, engineering, cost, procurement, construction and operations — in one connected platform, for any country and any project type.">
         <dl className="grid gap-px overflow-hidden rounded-md border border-[var(--border)] bg-[var(--surface-3)] sm:grid-cols-3">
           {([
@@ -802,7 +1117,7 @@ function AboutSection({ user, onNavigate }: {
         {legal && <LegalText which={legal} />}
       </Section>
 
-      <Section title="Contact support"
+      <Section title="Contact support" icon="help"
         sub="Send a message and a person replies. This records a real contact request — the same route as the launch page form.">
         <form onSubmit={(e) => {
           e.preventDefault();

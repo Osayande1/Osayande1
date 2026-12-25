@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Component, Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, setSessionToken } from "./api";
 import type { AppUser, InitialMfaStep } from "./Auth";
@@ -6,7 +6,8 @@ import { oauthCallbackParams } from "./Auth";
 import { Shell } from "./Shell";
 import { DIVISIONS, STAGES, divisionById } from "./data";
 import { AppIcon, BrandMark, divisionIcon } from "./AppIcons";
-import { DIVISION_ENV } from "./DivisionHeader";
+import { DIVISION_ART, DIVISION_ENV } from "./DivisionHeader";
+import { DivisionSignature, divisionGuide } from "./Guidance";
 import {
   filterAttention, loadDevicePrefs, saveDevicePrefs, type UserPrefs,
 } from "./prefs";
@@ -22,6 +23,7 @@ const OAuthCallbackHandler = lazy(() => import("./Auth").then((m) => ({ default:
 const IntelligenceChat = lazy(() => import("./IntelligenceChat").then((m) => ({ default: m.IntelligenceChat })));
 const FieldMode = lazy(() => import("./FieldMode").then((m) => ({ default: m.FieldMode })));
 const Workspace = lazy(() => import("./Workspace").then((m) => ({ default: m.Workspace })));
+const WorkspaceHub = lazy(() => import("./WorkspaceHub").then((m) => ({ default: m.WorkspaceHub })));
 const Dashboard = lazy(() => import("./Dashboard").then((m) => ({ default: m.Dashboard })));
 const ConnectPage = lazy(() => import("./Connect").then((m) => ({ default: m.ConnectPage })));
 const AdminPage = lazy(() => import("./Admin").then((m) => ({ default: m.AdminPage })));
@@ -49,6 +51,44 @@ function ViewLoading({ label = "Loading" }: { label?: string }) {
   );
 }
 
+/**
+ * A blank white page must be impossible. Any screen that throws while
+ * rendering (or whose code chunk fails to load) lands here instead:
+ * a named screen, what happened in plain words, Retry, and two working
+ * ways out. Keyed by route in App, so navigating away always recovers.
+ */
+class ScreenBoundary extends Component<
+  { label: string; onHome: () => void; onProjects: () => void; children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="mx-auto max-w-3xl px-3 pb-8 pt-3 sm:px-4">
+        <section className="app-panel px-5 py-7 sm:px-7" role="alert" aria-label={`${this.props.label} could not open`}>
+          <p className="text-xs font-semibold text-[var(--accent-soft)]">ARCHSPHERE · {this.props.label}</p>
+          <h1 className="page-title mt-1.5">This screen couldn't open</h1>
+          <p className="mt-2 max-w-xl text-[15px] leading-relaxed text-[var(--dim)]">
+            Something interrupted {this.props.label} while it was loading. Your projects
+            and records are unchanged. Retry the screen, or step back to Home or
+            Projects — every route leads to a real screen, never a blank page.
+          </p>
+          <div className="mt-5 flex flex-wrap gap-2">
+            <button type="button" onClick={() => this.setState({ failed: false })}
+              className="min-h-11 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)]">
+              Retry {this.props.label}
+            </button>
+            <button type="button" onClick={this.props.onHome} className="app-tool min-h-11">Go to Home</button>
+            <button type="button" onClick={this.props.onProjects} className="app-tool min-h-11">Go to Projects</button>
+          </div>
+        </section>
+      </div>
+    );
+  }
+}
+
 type View =
   | { kind: "boot" }
   | { kind: "landing" }
@@ -67,6 +107,7 @@ type View =
   | { kind: "integrations" }
   | { kind: "settings" }
   | { kind: "create" }
+  | { kind: "workspace" }
   | { kind: "needsProject"; division: string }
   | { kind: "project"; id: number; tab: string };
 
@@ -131,6 +172,7 @@ export function hashForView(view: View): string {
     case "integrations": return "#/integrations";
     case "settings": return "#/settings";
     case "create": return "#/projects/new";
+    case "workspace": return "#/workspace";
     case "needsProject": return `#/division/${view.division}`;
     case "project": return `#/project/${view.id}/${view.tab}`;
   }
@@ -161,6 +203,7 @@ export function viewFromHash(hash: string): View | null {
     case "standards": return { kind: "standards" };
     case "integrations": return { kind: "integrations" };
     case "settings": return { kind: "settings" };
+    case "workspace": return { kind: "workspace" };
     case "division":
       return a && DIVISIONS.some((d) => d.id === a) ? { kind: "needsProject", division: a } : null;
     case "project": {
@@ -176,6 +219,16 @@ const isPublicView = (v: View) => v.kind === "landing" || v.kind === "auth";
 
 export function App() {
   const [view, setView] = useState<View>({ kind: "boot" });
+  /* The opening splash: the ARCHSPHERE logo first, briefly, before the
+     landing / sign-up page or the workspace — every open, then it gets
+     out of the way on its own (or on a tap). Data loads behind it. */
+  const [splashDone, setSplashDone] = useState(false);
+  useEffect(() => {
+    let reduced = false;
+    try { reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch { /* keep the brief splash */ }
+    const t = window.setTimeout(() => setSplashDone(true), reduced ? 500 : 1700);
+    return () => window.clearTimeout(t);
+  }, []);
   const [oauthCallback, setOauthCallback] = useState(() => oauthCallbackParams() !== null);
   const [authInitialError, setAuthInitialError] = useState("");
   const [authInitialMfa, setAuthInitialMfa] = useState<InitialMfaStep | null>(null);
@@ -209,7 +262,7 @@ export function App() {
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", theme === "dark" ? "#17191d" : "#faf8f4");
+    if (meta) meta.setAttribute("content", theme === "dark" ? "#102A56" : "#F7FAFF");
     const scheme = document.querySelector('meta[name="color-scheme"]');
     if (scheme) scheme.setAttribute("content", theme);
   }, [theme]);
@@ -364,7 +417,14 @@ export function App() {
     const onHash = () => {
       if (viewRef.current.kind === "boot") return;
       const target = viewFromHash(window.location.hash);
-      if (!target) return;
+      if (!target) {
+        // An unknown or mistyped link still lands on a real screen.
+        if (window.location.hash.startsWith("#/")) {
+          setView({ kind: "dashboard", focus: "home" });
+          window.history.replaceState(null, "", "#/home");
+        }
+        return;
+      }
       if (hashForView(viewRef.current) === hashForView(target)) return;
       if (target.kind === "project") setCurrentProjectId(target.id);
       setView(target);
@@ -499,6 +559,36 @@ export function App() {
     setInitialProjectType(projectType);
     go({ kind: "dashboard", focus: "projects" });
   };
+  /* Founder test project: ensure the one-time seed has run, then open
+     Complete Test House immediately on first sign-in/open — once per
+     identity on this device, only from Home, never over a deep link,
+     and never again after he deletes it (the server tombstones it). */
+  const founderTestRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isOwner && !user) return;
+    if (view.kind === "boot" || view.kind === "landing" || view.kind === "auth") return;
+    const identityKey = isOwner ? "owner" : `user:${user!.id}`;
+    if (founderTestRef.current === identityKey) return;
+    founderTestRef.current = identityKey;
+    let cancelled = false;
+    api.ensureFounderTestProject({})
+      .then(async (r) => {
+        if (cancelled) return;
+        await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+        if (r.projectId == null) return;
+        const flagKey = `archsphere-founder-test-opened-${identityKey}`;
+        let opened = false;
+        try { opened = localStorage.getItem(flagKey) === "1"; } catch { /* private mode */ }
+        if (opened || viewRef.current.kind !== "dashboard") return;
+        try { localStorage.setItem(flagKey, "1"); } catch { /* private mode */ }
+        setCurrentProjectId(r.projectId);
+        go({ kind: "project", id: r.projectId, tab: "overview" });
+      })
+      .catch(() => { /* the workspace still opens; the seed retries next sign-in */ });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOwner, user?.id, view.kind]);
+
   const onAuthDone = (signedInUser: AppUser) => {
     appliedAccountPrefsRef.current = signedInUser.id;
     setPrefs(signedInUser.prefs);
@@ -537,6 +627,8 @@ export function App() {
       : view.kind === "project" ? `${DIVISIONS.some((d) => d.id === view.tab) ? divisionById(view.tab).name : view.tab[0]!.toUpperCase() + view.tab.slice(1)} · ARCHSPHERE`
       : `${view.kind[0]!.toUpperCase()}${view.kind.slice(1)} · ARCHSPHERE`;
   }, [view]);
+
+  if (!splashDone) return <SplashScreen onSkip={() => setSplashDone(true)} />;
 
   if (oauthCallback) {
     return (
@@ -632,6 +724,7 @@ export function App() {
     : view.kind === "integrations" ? "Integrations"
     : view.kind === "settings" ? "Settings"
     : view.kind === "create" ? "New project"
+    : view.kind === "workspace" ? "Workspace"
     : view.kind === "connect" ? "Connect"
     : view.kind === "admin" ? (isOwner ? "Administration" : "Your account")
     : "Roadmap";
@@ -665,13 +758,22 @@ export function App() {
   const navigate = (target: string) => {
     if (target === "dashboard") return go({ kind: "dashboard", focus: "home" });
     if (target === "projects") return go({ kind: "dashboard", focus: "projects" });
+    /* Workspace is a real screen of its own — the hub — never a redirect
+       to Projects or to the current project's Structure. With no project
+       it shows the no-project state and the seven divisions' previews;
+       with one it shows that project and its divisions. */
+    if (target === "workspace") {
+      return go({ kind: "workspace" });
+    }
     if (target === "admin") return go(isOwner ? { kind: "admin" } : { kind: "account" });
     if (target === "account") return go({ kind: "account" });
     if (target === "chat" || target === "intelligence") return go({ kind: "chat" });
     if (target === "field") return go({ kind: "field" });
-    if (target === "system" || target === "connected") {
+    if (target === "system" || target === "connected" || target === "record" || target === "documents" || target === "overview") {
       if (currentProjectId != null) return go({ kind: "project", id: currentProjectId, tab: target });
-      return go({ kind: "dashboard", focus: "projects" });
+      // No project open: Workspace is the real screen that picks one —
+      // a tab is never a dead tap or a silent redirect to Projects.
+      return go({ kind: "workspace" });
     }
     if (target === "roadmap") return go({ kind: "roadmap" });
     if (target === "billing") return go({ kind: "billing" });
@@ -680,12 +782,17 @@ export function App() {
     if (target === "standards") return go({ kind: "standards" });
     if (target === "integrations") return go({ kind: "integrations" });
     if (target === "settings") return go({ kind: "settings" });
-    // Connect is both a division and the platform-wide directory; inside a
-    // project it opens that project's team and suppliers.
-    if (DIVISIONS.some((d) => d.id === target)) {
-      if (currentProjectId != null) return go({ kind: "project", id: currentProjectId, tab: target });
-      if (target === "connect") return go({ kind: "connect" });
-      return go({ kind: "needsProject", division: target });
+    // Division targets ("division:site" from the rail, the More drawer
+    // and the project tree) open that division inside the current
+    // project — including Intelligence, whose plain "intelligence"
+    // target is the AI chat (bottom tab, Ask Intelligence). Connect is
+    // both a division and the platform-wide directory; inside a project
+    // it opens that project's team and suppliers.
+    const division = target.startsWith("division:") ? target.slice("division:".length) : target;
+    if (DIVISIONS.some((d) => d.id === division)) {
+      if (currentProjectId != null) return go({ kind: "project", id: currentProjectId, tab: division });
+      if (division === "connect") return go({ kind: "connect" });
+      return go({ kind: "needsProject", division });
     }
   };
 
@@ -709,20 +816,24 @@ export function App() {
       onAuth={(mode) => go({ kind: "auth", mode })}
       onSignOut={onSignOut}
       onOpenProjectTab={openProjectTab}
+      inWorkspace={view.kind === "project" || view.kind === "workspace"}
     >
+      <ScreenBoundary key={hashForView(view)} label={viewLabel}
+        onHome={() => go({ kind: "dashboard", focus: "home" })}
+        onProjects={() => go({ kind: "dashboard", focus: "projects" })}>
       <Suspense fallback={<ViewLoading label={viewLabel} />}>
       {view.kind === "create" && (
         <div className="mx-auto grid max-w-6xl gap-3 px-3 pb-8 pt-3 sm:px-4 lg:grid-cols-[minmax(0,1fr)_300px]">
           <section className="app-panel">
             <div className="app-panel-head px-4 py-4 sm:px-5">
-              <p className="text-xs font-semibold text-[var(--bronze-bright)]">New project · any country · any project type</p>
-              <h1 className="mt-1 page-title">Put any project, anywhere, into the ecosystem</h1>
+              <p className="text-xs font-semibold text-[var(--accent-soft)]">New project · Stage One · essentials only</p>
+              <h1 className="mt-1 page-title">Create a project in under a minute</h1>
               <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
                 A house, skyscraper, bridge, road, hospital, school, hotel, industrial plant or
-                infrastructure scheme — in any country. Creating the project — name,
-                country, place, type — is the only step you do: its structure is then
-                created automatically and opens straight away. You do not build the
-                structure yourself.
+                infrastructure scheme — in any country. Just the name, the type and the
+                location, with a short description if you want one. The project opens
+                straight into its Workspace, with the 3D structure ready. Everything
+                else is added inside the project, when you need it.
               </p>
               {pendingDivision && (
                 <p className="mt-3 max-w-2xl rounded-md border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] px-3.5 py-2.5 text-sm leading-relaxed">
@@ -730,17 +841,18 @@ export function App() {
                   the project and it opens straight into {divisionById(pendingDivision).name},
                   on the same shared record every division uses.
                   {pendingDivision === "site" && (
-                    <> Pick the real place below: its coordinates are what the weather
-                    and live map inside Site run on.</>
+                    <> Finding the exact place below records the coordinates the weather
+                    and live map inside Site run on — or add it inside the project later.</>
                   )}
                 </p>
               )}
               <details className="explain">
-                <summary>What travels with the project</summary>
+                <summary>What comes after — Stage Two, inside the project</summary>
                 <p className="max-w-2xl pb-1 text-sm leading-relaxed text-[var(--dim)]">
-                  Jurisdiction, currency, units, coordinates, weather and climate, regulations
-                  context and the professional approval route — recorded for this place, instead
-                  of borrowing another place's assumptions.
+                  Client information, plot dimensions, land area, building specifications,
+                  budget, number of floors, project team, timeline, documents and drawings,
+                  and technical requirements — each added when it is needed, none of it
+                  blocking creation. Nothing is removed; it simply waits inside the project.
                 </p>
               </details>
             </div>
@@ -770,11 +882,11 @@ export function App() {
           <aside className="app-panel h-fit">
             <div className="app-panel-head px-4 py-3">
               <p className="text-xs font-semibold text-[var(--accent-soft)]">Created automatically for you</p>
-              <h2 className="mt-0.5 font-bold tracking-tight">Your structure opens straight away</h2>
+              <h2 className="mt-0.5 font-bold tracking-tight">Your Workspace opens straight away</h2>
               <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
-                The moment the project is created, its workspace opens into this
-                structure — all from the project's real record. Nothing here is
-                yours to build by hand.
+                The moment the project is created, its Workspace opens into this
+                structure — 3D model first — all from the project's real record.
+                Stage Two details are added from there, whenever you are ready.
               </p>
             </div>
             <ul className="divide-y divide-[var(--border)]">
@@ -829,6 +941,8 @@ export function App() {
           onGoProjects={goProjects}
           pendingType={initialProjectType}
           onClearPendingType={() => setInitialProjectType(undefined)}
+          workspaceName={user?.organisation?.trim() || (isOwner ? "Founder workspace" : undefined)}
+          onOpenDivision={(division) => navigate(`division:${division}`)}
         />
       )}
 
@@ -863,7 +977,7 @@ export function App() {
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
               <button type="button" onClick={() => go({ kind: "billing" })}
-                className="min-h-11 rounded-md bg-[var(--bronze)] px-5 text-sm font-bold text-[var(--on-bronze)]">
+                className="min-h-11 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)]">
                 Founder billing & commercial model
               </button>
               <button type="button" onClick={() => go({ kind: "auth", mode: "signup" })}
@@ -918,11 +1032,30 @@ export function App() {
         />
       )}
 
+      {view.kind === "workspace" && (
+        <WorkspaceHub
+          projects={projects}
+          currentProjectId={currentProjectId}
+          loading={dashboard.isPending}
+          error={dashboard.isError}
+          errorMessage={dashboard.error instanceof Error ? dashboard.error.message : undefined}
+          onRetry={() => void dashboard.refetch()}
+          onOpenTab={openProjectTab}
+          onSelectProject={setCurrentProjectId}
+          onOpenDivision={(division) => go({ kind: "needsProject", division })}
+          onCreate={() => startProject()}
+          onGoProjects={goProjects}
+          onGoHome={() => go({ kind: "dashboard", focus: "home" })}
+        />
+      )}
+
       {view.kind === "needsProject" && (
         <NeedsProject
           division={view.division}
           projects={projects}
           loading={dashboard.isPending}
+          error={dashboard.isError}
+          onRetry={() => void dashboard.refetch()}
           onPick={(id) => openProjectTab(id, view.division)}
           onCreate={() => startProject(undefined, view.division)}
         />
@@ -939,12 +1072,14 @@ export function App() {
         />
       )}
       </Suspense>
+      </ScreenBoundary>
       {tourOpen && (
         <Suspense fallback={null}>
           <GuidedTour
             hasProject={projects.length > 0}
             onShowView={tourShowView}
             onCreateProject={() => startProject()}
+            onExploreDivisions={() => go({ kind: "workspace" })}
             onDone={finishTour}
           />
         </Suspense>
@@ -1012,33 +1147,42 @@ const DIVISION_PREVIEW: Record<string, { title: string; detail: string }[]> = {
  * division previews its own contents, and creating from here lands
  * directly on that division's tab.
  */
-function NeedsProject({ division, projects, loading, onPick, onCreate }: {
+function NeedsProject({ division, projects, loading, error, onRetry, onPick, onCreate }: {
   division: string;
   projects: { id: number; name: string; type: string; location: string; country: string }[];
   loading: boolean;
+  error?: boolean;
+  onRetry?: () => void;
   onPick: (id: number) => void;
   onCreate: () => void;
 }) {
   const d = divisionById(division);
+  const art = DIVISION_ART[d.id];
   return (
     <div className="mx-auto max-w-4xl px-3 pb-8 pt-3 sm:px-4">
       <section className="app-panel">
-        <div className="app-panel-head flex items-start gap-4 px-4 py-5 sm:px-5">
-          <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] text-[var(--accent-soft)]">
+        <div className="on-dark relative flex items-start gap-4 overflow-hidden bg-[var(--ink)] px-4 py-5 sm:px-5">
+          {art && <img decoding="async" src={art.src} srcSet={art.srcSet} sizes="(max-width: 640px) 100vw, 62vw" alt="" aria-hidden className="pointer-events-none absolute inset-y-0 right-0 h-full w-full object-cover opacity-45 sm:w-[62%]" />}
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#102A56] via-[#102A56]/90 to-[#102A56]/25" aria-hidden />
+          <span className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-[color-mix(in_srgb,var(--accent)_55%,transparent)] bg-black/35 text-[var(--accent-soft)]">
             <AppIcon name={divisionIcon(d.id)} className="h-7 w-7" />
           </span>
-          <div className="min-w-0">
-            <p className="section-label"><span className="code-label text-[var(--bronze-bright)]">{d.code} / 07</span> · {DIVISION_ENV[d.id]?.environment}</p>
-            <h1 className="mt-1 page-title">{d.name} works on a project</h1>
+          <div className="relative min-w-0">
+            <p className="section-label"><span className="code-label text-[var(--accent-soft)]">{d.code} / 07</span> · {DIVISION_ENV[d.id]?.environment}</p>
+            <h1 className="mt-1 page-title text-[var(--text)]">{d.name} works on a project</h1>
             <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
-              {d.blurb} Pick the project it should open inside — after that, every division stays
+              {divisionGuide(d.id).plain}
+            </p>
+            <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
+              Pick the project it should open inside — after that, every division stays
               with that project until you switch.
             </p>
+            <DivisionSignature divisionId={d.id} />
             <p className="mt-2 flex flex-wrap items-center gap-1" aria-label={`Lifecycle stages ${d.name} serves`}>
               <span className="text-xs font-semibold text-[var(--dim)]">Serves</span>
               {d.stages.map((s) => (
-                <span key={s} className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-xs font-semibold text-[var(--dim)]">
-                  <span className="code-label">{String(s + 1).padStart(2, "0")}</span> {STAGES[s]?.name}
+                <span key={s} className="rounded border border-[var(--border)] bg-black/30 px-2 py-0.5 text-xs font-semibold text-[var(--dim)]">
+                  <span className="code-label text-[var(--accent-soft)]">{String(s + 1).padStart(2, "0")}</span> {STAGES[s]?.name}
                 </span>
               ))}
             </p>
@@ -1080,8 +1224,28 @@ function NeedsProject({ division, projects, loading, onPick, onCreate }: {
             </div>
           )}
         </section>
-      {loading ? (
-        <p className="mt-8 text-[var(--dim)]">Reading your projects…</p>
+      {error ? (
+        <div className="mt-6 rounded-xl border border-[color-mix(in_srgb,var(--danger)_40%,transparent)] bg-[var(--surface)] px-6 py-8" role="alert">
+          <p className="font-bold">Couldn't load your projects for {d.name}.</p>
+          <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+            The connection or server didn't answer. Your projects are unchanged —
+            retry, or create a project and {d.name} opens on it straight away.
+          </p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {onRetry && (
+              <button type="button" onClick={onRetry}
+                className="min-h-11 rounded-lg bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)]">Retry</button>
+            )}
+            <button type="button" onClick={onCreate} className="app-tool min-h-11">Create a project</button>
+          </div>
+        </div>
+      ) : loading ? (
+        <div className="mt-8" role="status" aria-label={`Loading projects for ${d.name}`}>
+          <p className="font-semibold">Reading your projects…</p>
+          <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-[var(--surface-3)]" aria-hidden>
+            <div className="h-full w-1/3 animate-pulse rounded-full bg-[var(--accent)]" />
+          </div>
+        </div>
       ) : projects.length === 0 ? (
         <div className="mt-6 rounded-xl border border-dashed border-[var(--border)] px-6 py-8">
           <p className="font-bold">There's no project yet</p>
@@ -1091,7 +1255,7 @@ function NeedsProject({ division, projects, loading, onPick, onCreate }: {
             model prices the BOQ, and the agents cite what's actually recorded.
           </p>
           <button type="button" onClick={onCreate}
-            className="mt-4 min-h-11 rounded-lg bg-[var(--bronze)] px-5 text-sm font-bold text-[var(--on-bronze)]">
+            className="mt-4 min-h-11 rounded-lg bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)]">
             Create the first project — then open {d.name}
           </button>
         </div>
@@ -1102,7 +1266,7 @@ function NeedsProject({ division, projects, loading, onPick, onCreate }: {
           {projects.map((p) => (
             <li key={p.id}>
               <button type="button" onClick={() => onPick(p.id)}
-                className="flex w-full flex-wrap items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5 py-4 text-left hover:border-[var(--bronze)]">
+                className="flex w-full flex-wrap items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-5 py-4 text-left hover:border-[var(--accent)]">
                 <span className="min-w-0 flex-1">
                   <span className="block font-bold tracking-tight">{p.name}</span>
                   <span className="block text-sm text-[var(--dim)]">
@@ -1115,7 +1279,7 @@ function NeedsProject({ division, projects, loading, onPick, onCreate }: {
           ))}
         </ul>
         <button type="button" onClick={onCreate}
-          className="mt-4 min-h-11 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-5 text-sm font-bold hover:border-[var(--bronze)]">
+          className="mt-4 min-h-11 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-5 text-sm font-bold hover:border-[var(--accent)]">
           Create a new project — then open {d.name}
         </button>
         </>
@@ -1127,20 +1291,44 @@ function NeedsProject({ division, projects, loading, onPick, onCreate }: {
 }
 
 
-/** First paint is the app itself, never a website: brand, modules, status. */
-function BootSplash({ theme }: { theme: ThemePref }) {
+/**
+ * Opening splash: the official ARCHSPHERE logo first, large and whole on
+ * Deep Architectural Blue — the first thing a partner or a new user sees —
+ * then the landing / sign-up page or the workspace, exactly as normal.
+ * Brief, skippable, never a gate.
+ */
+function SplashScreen({ onSkip }: { onSkip: () => void }) {
   return (
-    <div className="archsphere-app flex h-[100dvh] flex-col items-center justify-center px-6 text-center text-[var(--text)]" data-theme={theme} role="status" aria-label="Opening ARCHSPHERE">
-      <div className="app-splash flex flex-col items-center">
-        <BrandMark className="h-20 w-20" />
-        <p className="mt-5 text-2xl font-extrabold tracking-[0.28em]">ARCHSPHERE</p>
-        <p className="mt-1.5 font-mono text-[11px] tracking-[0.3em] text-[var(--accent-soft)]">ARCHITECTURE · ENGINEERING · CONSTRUCTION</p>
+    <button type="button" onClick={onSkip} aria-label="ARCHSPHERE — opening. Tap to continue"
+      className="relative flex h-[100dvh] w-full flex-col items-center justify-center overflow-hidden bg-[linear-gradient(160deg,#102A56_0%,#0A1F42_55%,#061633_100%)] px-4 text-center text-[#F7FAFF] sm:px-6">
+      <span className="app-splash relative flex w-full flex-col items-center">
+        <BrandMark decorative className="w-[min(94vw,860px)]" />
+        <span className="mt-6 block text-sm font-semibold tracking-wide text-[#F7FAFF]/85 sm:text-base">
+          Design. Engineer. Build. Operate. All in one platform.
+        </span>
+        <span className="mt-7 block h-1 w-44 overflow-hidden rounded-full bg-white/15" aria-hidden>
+          <span className="app-splash-bar block h-full rounded-full bg-[#2563EB]" />
+        </span>
+        <span className="mt-3 block text-xs font-semibold text-[#F7FAFF]/70">Opening workspace…</span>
+      </span>
+    </button>
+  );
+}
+
+/** First paint is the app itself, never a website: the official logo on
+ *  Deep Architectural Blue, then the workspace. */
+function BootSplash({ theme }: { theme: ThemePref }) {
+  void theme;
+  return (
+    <div className="flex h-[100dvh] flex-col items-center justify-center bg-[linear-gradient(160deg,#102A56_0%,#0A1F42_55%,#061633_100%)] px-4 text-center text-[#F7FAFF] sm:px-6" role="status" aria-label="Opening ARCHSPHERE">
+      <div className="app-splash flex w-full flex-col items-center">
+        <BrandMark className="w-[min(88vw,540px)]" />
         <div className="mt-7 flex gap-1.5" aria-hidden>
           {DIVISIONS.map((d) => (
-            <span key={d.id} className="h-1.5 w-8 rounded-full bg-[color-mix(in_srgb,var(--accent)_70%,transparent)]" title={d.name} />
+            <span key={d.id} className="h-1.5 w-8 rounded-full bg-[#2563EB]/80" title={d.name} />
           ))}
         </div>
-        <p className="mt-4 text-xs font-semibold text-[var(--dim)]">Opening workspace…</p>
+        <p className="mt-4 text-xs font-semibold text-[#F7FAFF]/70">Opening workspace…</p>
       </div>
     </div>
   );

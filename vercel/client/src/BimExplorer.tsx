@@ -8,7 +8,7 @@ import { ErrorLine, FIELDS, errMsg } from "./ui";
 import { buildBcfPackage, parseBcfFile } from "./bcf";
 import { buildIfc4, buildScheduleCsv, parseIfcImport } from "./ifc";
 import {
-  DarkEmpty, DarkField, DarkPanel, Model3D, bronzeBtn, darkBtn, darkInput,
+  DarkEmpty, DarkField, DarkPanel, Model3D, toolPrimaryBtn, darkBtn, darkInput,
   downloadFile, parseCsv, parseIds, slugName, toCsv, useTools, useToolsInvalidate,
   type Element,
 } from "./tools";
@@ -304,8 +304,8 @@ export function BimExplorer({ data, invalidate, goTab }: {
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {(tools.data?.savedViews ?? []).filter((v) => v.surface === "bim").map((v) => (
-          <span key={v.id} className="inline-flex items-center gap-1 rounded-full border border-[color-mix(in_srgb,var(--bronze)_60%,transparent)] pl-3 pr-1">
-            <button type="button" className="min-h-9 text-xs font-bold text-[var(--bronze-bright)]"
+          <span key={v.id} className="inline-flex items-center gap-1 rounded-full border border-[color-mix(in_srgb,var(--accent)_60%,transparent)] pl-3 pr-1">
+            <button type="button" className="min-h-9 text-xs font-bold text-[var(--accent-soft)]"
               onClick={() => { try { setView({ ...view, ...(JSON.parse(v.config) as ViewConfig) }); } catch { setError("That saved view couldn't be read."); } }}>
               ◈ {v.name}
             </button>
@@ -346,7 +346,7 @@ export function BimExplorer({ data, invalidate, goTab }: {
         <button type="button" disabled={!data.rooms.length || derive.isPending} onClick={() => derive.mutate()} className={darkBtn}>
           {derive.isPending ? "Deriving…" : "Derive walls & services"}
         </button>
-        <button type="button" onClick={() => setAdding((a) => !a)} className={bronzeBtn}>
+        <button type="button" onClick={() => setAdding((a) => !a)} className={toolPrimaryBtn}>
           {adding ? "Close" : "+ Element"}
         </button>
       </div>
@@ -371,7 +371,7 @@ export function BimExplorer({ data, invalidate, goTab }: {
           {rows.length === 0 ? (
             <DarkEmpty title="The grid is empty because the model is">
               <p>Draw rooms in Studio and they arrive here as Architecture spaces, measured. Then derive the walls, slabs and services, or add structural and MEP elements by hand.</p>
-              <button type="button" onClick={() => goTab("studio")} className={`${bronzeBtn} mt-3`}>Open Studio</button>
+              <button type="button" onClick={() => goTab("studio")} className={`${toolPrimaryBtn} mt-3`}>Open Studio</button>
             </DarkEmpty>
           ) : visible.length === 0 ? (
             <DarkEmpty title="Nothing matches that query">Loosen a filter — the model holds {rows.length} rows.</DarkEmpty>
@@ -384,7 +384,7 @@ export function BimExplorer({ data, invalidate, goTab }: {
                       <input type="checkbox" aria-label="Select every visible row"
                         checked={visible.length > 0 && visible.every((r) => checked.has(r.ref))}
                         onChange={(e) => setChecked(e.target.checked ? new Set(visible.map((r) => r.ref)) : new Set())}
-                        className="h-4 w-4 accent-[var(--bronze)]" />
+                        className="h-4 w-4 accent-[var(--accent)]" />
                     </th>
                     <th className="px-2 py-2">Element</th><th className="px-2 py-2">Discipline</th>
                     <th className="px-2 py-2">Level</th><th className="px-2 py-2">Material</th>
@@ -396,19 +396,19 @@ export function BimExplorer({ data, invalidate, goTab }: {
                     <Fragment key={group}>
                       {view.groupBy !== "none" && (
                         <tr key={`g-${group}`} className="bg-[var(--surface-3)]">
-                          <td colSpan={7} className="px-3 py-1.5 text-xs font-semibold text-[var(--bronze-bright)]">
+                          <td colSpan={7} className="px-3 py-1.5 text-xs font-semibold text-[var(--accent-soft)]">
                             {group.toUpperCase()} · {list.length}
                           </td>
                         </tr>
                       )}
                       {list.map((r) => (
                         <tr key={r.ref}
-                          className={`cursor-pointer border-t border-[var(--border)] ${selectedRef === r.ref ? "bg-[color-mix(in_srgb,var(--bronze)_15%,transparent)]" : "hover:bg-[var(--surface-3)]"}`}
+                          className={`cursor-pointer border-t border-[var(--border)] ${selectedRef === r.ref ? "bg-[color-mix(in_srgb,var(--accent)_15%,transparent)]" : "hover:bg-[var(--surface-3)]"}`}
                           onClick={() => setSelectedRef(selectedRef === r.ref ? null : r.ref)}>
                           <td className="px-2 py-1.5" onClick={(e) => e.stopPropagation()}>
                             <input type="checkbox" aria-label={`Select ${r.name}`} checked={checked.has(r.ref)}
                               onChange={(e) => setChecked((s) => { const n = new Set(s); if (e.target.checked) n.add(r.ref); else n.delete(r.ref); return n; })}
-                              className="h-4 w-4 accent-[var(--bronze)]" />
+                              className="h-4 w-4 accent-[var(--accent)]" />
                           </td>
                           <td className="px-2 py-1.5">
                             <span className="font-semibold leading-tight">
@@ -426,7 +426,7 @@ export function BimExplorer({ data, invalidate, goTab }: {
                             <span className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${
                               r.status === "built" ? "bg-[color-mix(in_srgb,var(--success)_20%,transparent)] text-[var(--success)]"
                               : r.status === "issued" ? "bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] text-[var(--accent-soft)]"
-                              : r.status === "coordinated" ? "bg-[color-mix(in_srgb,var(--bronze)_20%,transparent)] text-[var(--bronze-bright)]"
+                              : r.status === "coordinated" ? "bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] text-[var(--accent-soft)]"
                               : "bg-[var(--surface-3)] text-[var(--dim)]"}`}>
                               {r.status.toUpperCase()}
                             </span>
@@ -441,8 +441,8 @@ export function BimExplorer({ data, invalidate, goTab }: {
           )}
 
           {checked.size > 0 && (
-            <div className="mt-3 flex flex-wrap items-end gap-2 rounded-lg border border-[color-mix(in_srgb,var(--bronze)_50%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_8%,transparent)] px-4 py-3">
-              <p className="w-full text-xs font-semibold text-[var(--bronze-bright)]">
+            <div className="mt-3 flex flex-wrap items-end gap-2 rounded-lg border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] px-4 py-3">
+              <p className="w-full text-xs font-semibold text-[var(--accent-soft)]">
                 BULK EDIT · {checked.size} ROWS SELECTED
               </p>
               <select aria-label="Property to change" value={bulkField}
@@ -471,7 +471,7 @@ export function BimExplorer({ data, invalidate, goTab }: {
                   placeholder="225 mm sandcrete block" className={`${darkInput} min-w-52 flex-1`} />
               )}
               <button type="button" disabled={bulk.isPending || (bulkField !== "material" && bulkValue === "")}
-                onClick={() => bulk.mutate()} className={bronzeBtn}>Apply to {checked.size}</button>
+                onClick={() => bulk.mutate()} className={toolPrimaryBtn}>Apply to {checked.size}</button>
               <button type="button" onClick={() => setChecked(new Set())} className={darkBtn}>Clear</button>
             </div>
           )}
@@ -489,7 +489,7 @@ export function BimExplorer({ data, invalidate, goTab }: {
             onSelect={(room) => setSelectedRef(`room-${room.id}`)} />
           {selected ? (
             <div className="mt-3 rounded-lg border border-[var(--border)] bg-[var(--surface-3)] px-4 py-3">
-              <p className="text-xs font-semibold text-[var(--bronze-bright)]">
+              <p className="text-xs font-semibold text-[var(--accent-soft)]">
                 ISOLATED · {selected.ref.toUpperCase()}
               </p>
               <p className="mt-0.5 font-bold">{selected.name}</p>
@@ -668,7 +668,7 @@ function ElementForm({ data, existing, onDone, compact }: {
       </div>
       <ErrorLine error={error} />
       <div className="mt-3 flex flex-wrap gap-2">
-        <button type="submit" disabled={save.isPending} className={bronzeBtn}>
+        <button type="submit" disabled={save.isPending} className={toolPrimaryBtn}>
           {existing ? "Save element" : "Add to the grid"}
         </button>
         {existing && (
@@ -705,9 +705,9 @@ export function FederatedModels({ data, invalidate }: { data: Detail; invalidate
     <DarkPanel kicker="Federation · reference, don't copy"
       title="Discipline models"
       sub="Architecture, Structure and MEP keep their own models and their own authors. ARCHSPHERE federates them by reference — one active version per discipline, the source file named, nothing silently copied or converted. IFC4 exchange now writes solids for walls and placed elements and imports that subset back; full federated-file reading is still the interoperability milestone."
-      action={<button type="button" onClick={() => setAdding((a) => !a)} className={bronzeBtn}>{adding ? "Close" : "+ Model version"}</button>}>
-      <div className="rounded-lg border border-[color-mix(in_srgb,var(--bronze)_40%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_8%,transparent)] px-4 py-3">
-        <p className="text-xs font-semibold text-[var(--bronze-bright)]">ARCHSPHERE studio · always live</p>
+      action={<button type="button" onClick={() => setAdding((a) => !a)} className={toolPrimaryBtn}>{adding ? "Close" : "+ Model version"}</button>}>
+      <div className="rounded-lg border border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] px-4 py-3">
+        <p className="text-xs font-semibold text-[var(--accent-soft)]">ARCHSPHERE studio · always live</p>
         <p className="mt-0.5 font-bold">The room model — {data.rooms.length} spaces, {data.rooms.reduce((s, r) => s + r.width * r.length, 0).toFixed(0)} m²</p>
         <p className="text-sm text-[var(--dim)]">
           This one isn't a reference. It's the model the grid, the materials, the clash run and the
@@ -750,7 +750,7 @@ export function FederatedModels({ data, invalidate }: { data: Detail; invalidate
           </DarkField>
           <div className="sm:col-span-3">
             <ErrorLine error={error} />
-            <button type="submit" disabled={save.isPending} className={`${bronzeBtn} mt-1`}>
+            <button type="submit" disabled={save.isPending} className={`${toolPrimaryBtn} mt-1`}>
               Register and make active
             </button>
           </div>
@@ -775,7 +775,7 @@ export function FederatedModels({ data, invalidate }: { data: Detail; invalidate
                     <li key={m.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2.5">
                       <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${m.active ? "bg-[var(--success)]" : "bg-[var(--dim)]"}`} aria-hidden />
                       <span className="min-w-40 flex-1">
-                        <span className="font-semibold">{m.name} <span className="font-mono text-xs text-[var(--bronze-bright)]">{m.version}</span></span>
+                        <span className="font-semibold">{m.name} <span className="font-mono text-xs text-[var(--accent-soft)]">{m.version}</span></span>
                         <span className="block font-mono text-[11px] text-[var(--dim)]">
                           {[m.sourceFile || doc?.name || "SOURCE FILE NOT NAMED", m.author, m.createdAt.slice(0, 10)].filter(Boolean).join(" · ").toUpperCase()}
                         </span>
@@ -946,7 +946,7 @@ export function CoordinationTopics({ data, invalidate, goTab }: {
       sub="A topic isn't a line in a spreadsheet. It carries the viewpoint it was found from, the rooms it touches, markup, an owner, a status and the conversation. The clash run below checks model flags and placed-element footprints — and the solid clash panel checks real 3D volumes: walls and elements as solids with heights, so a duct through a beam is caught in three dimensions, not just on the plan."
       action={(
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={run.isPending} onClick={() => run.mutate()} className={bronzeBtn}>
+          <button type="button" disabled={run.isPending} onClick={() => run.mutate()} className={toolPrimaryBtn}>
             {run.isPending ? "Running…" : `Run clashes → topics (${flags.length + geometryClashes.length})`}
           </button>
           <button type="button" disabled={!topics.length} onClick={exportBcf} className={darkBtn}>Export BCF 3.0 (.bcf)</button>
@@ -965,7 +965,7 @@ export function CoordinationTopics({ data, invalidate, goTab }: {
       <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Topic filter">
         {(["open", "all"] as const).map((f) => (
           <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}
-            className={`min-h-9 rounded-full px-3.5 text-xs font-bold ${filter === f ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+            className={`min-h-9 rounded-full px-3.5 text-xs font-bold ${filter === f ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
             {f === "open" ? `Needs attention ${topics.filter((t) => t.status === "open" || t.status === "in_review").length}` : `All topics ${topics.length}`}
           </button>
         ))}
@@ -1045,7 +1045,7 @@ function SolidClashPanel({ data, invalidate }: { data: Detail; invalidate: () =>
     <div className="mt-5 rounded-xl border border-[var(--border)] bg-[var(--surface-3)] px-4 py-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold text-[var(--bronze-bright)]">3D solid clash · real volumes</p>
+          <p className="text-xs font-semibold text-[var(--accent-soft)]">3D solid clash · real volumes</p>
           <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">
             Walls and placed elements are checked as solids — oriented footprint × height — with
             exact overlap in m³. A duct through a beam, a column inside a wall, a door in a
@@ -1054,7 +1054,7 @@ function SolidClashPanel({ data, invalidate }: { data: Detail; invalidate: () =>
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={run.isPending} onClick={() => run.mutate()} className={bronzeBtn}>
+          <button type="button" disabled={run.isPending} onClick={() => run.mutate()} className={toolPrimaryBtn}>
             {run.isPending ? "Checking solids…" : "Run 3D solid clash"}
           </button>
           <button type="button" disabled={!findings.length || raise.isPending} onClick={() => raise.mutate()} className={darkBtn}>
@@ -1165,7 +1165,7 @@ function TopicRow({ data, topic: t, thread, open, onToggle, refresh, goTab }: {
               {(["open", "in_review", "resolved", "closed"] as const).map((s) => (
                 <button key={s} type="button" aria-pressed={t.status === s} disabled={update.isPending}
                   onClick={() => update.mutate({ status: s })}
-                  className={`min-h-9 rounded-full px-3 text-xs font-bold ${t.status === s ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+                  className={`min-h-9 rounded-full px-3 text-xs font-bold ${t.status === s ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
                   {s.replace("_", " ")}
                 </button>
               ))}
@@ -1205,7 +1205,7 @@ function TopicRow({ data, topic: t, thread, open, onToggle, refresh, goTab }: {
                 placeholder="Name (defaults to workspace owner)" className={darkInput} />
               <textarea {...FIELDS.addIssueComment.body} aria-label={`Comment on ${t.title}`} value={comment} onChange={(e) => setComment(e.target.value)}
                 rows={3} placeholder="What was agreed, and what happens next…" className={darkInput} />
-              <button type="submit" disabled={!comment.trim() || post.isPending} className={bronzeBtn}>Post comment</button>
+              <button type="submit" disabled={!comment.trim() || post.isPending} className={toolPrimaryBtn}>Post comment</button>
             </form>
           </div>
         </div>
@@ -1264,7 +1264,7 @@ function TopicForm({ data, onDone }: { data: Detail; onDone: () => void }) {
       </DarkField>
       <div className="sm:col-span-3">
         <ErrorLine error={error} />
-        <button type="submit" disabled={save.isPending} className={`${bronzeBtn} mt-1`}>Raise topic</button>
+        <button type="submit" disabled={save.isPending} className={`${toolPrimaryBtn} mt-1`}>Raise topic</button>
       </div>
     </form>
   );

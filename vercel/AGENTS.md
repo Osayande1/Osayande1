@@ -51,6 +51,22 @@ and never wipes live data on redeploys. The server
 founder-email owner rule; it runs on Vercel through `api/actions.ts`.
 The same import adaptation applies to `server/src/payments.ts` and
 `server/src/weather.ts` (`./vercel-shim.js` for the `Ctx` type).
+`client/src/logo-images.ts` (official logo as base64 data URIs, ~440 KB)
+and `client/src/division-images.ts` (skyscraper + office for DivisionHeader,
+~291 KB) are generated the same way and are fetched at Vercel build time
+like the other large files (see `scripts/sync-from-github.mjs`) — both are
+over the connector's ~128 KB per-argument upload cap, so they can never be
+uploaded through the connector. `client/src/AppIcons.tsx` renders the
+official logo from `./logo-images` (full + compact variants, same props as
+the Space); `client/src/DivisionHeader.tsx` takes five arts from
+`./cover-images` and the two example arts from `./division-images` (never
+a static import of `./example-images` there — App.tsx imports the header,
+so that would inline ~2 MB into the main bundle). `client/src/Structures.tsx`
+keeps the Space content but loads `./example-images` with a dynamic import
+(exactly as `covers.tsx` does). `client/src/divisions/Build.tsx` takes the
+construction cover straight from `./cover-images` because the port's
+`covers.tsx` cannot export the sync `COVERS` map. `client/src/covers.tsx`
+and `client/src/Landing.tsx` keep their base64 adaptations (see above).
 `server/src/intelligence.ts` (Phase 2) has no imports and is copied
 as-is. `client/src/covers.tsx` and `client/src/Landing.tsx` differ
 from the Space on purpose: they use the five covers as base64 data

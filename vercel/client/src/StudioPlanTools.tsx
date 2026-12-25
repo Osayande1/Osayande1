@@ -36,10 +36,10 @@ export const ELEMENT_PRESETS: ElementPreset[] = [
 ];
 
 export const elementFill = (e: Element): string => {
-  if (e.elementType === "Door") return "var(--bronze-bright)";
+  if (e.elementType === "Door") return "var(--accent)";
   if (e.elementType === "Window") return "var(--accent-soft)";
   switch (e.discipline) {
-    case "Structure": return "var(--bronze)";
+    case "Structure": return "var(--accent)";
     case "Electrical": return "var(--warning-text)";
     case "Mechanical": return "var(--success)";
     case "Plumbing": return "var(--accent)";
@@ -384,7 +384,7 @@ export function PlanSnapshotsPanel({ data, invalidate }: { data: Detail; invalid
                   <>
                     <span className="text-xs font-semibold text-[var(--danger)]">Replace the current plan?</span>
                     <button type="button" disabled={restore.isPending} onClick={() => restore.mutate(s.id)}
-                      className="min-h-10 rounded-lg bg-red-600 px-3.5 text-xs font-bold text-white disabled:opacity-50">
+                      className="min-h-10 rounded-lg bg-[var(--danger)] px-3.5 text-xs font-bold text-white disabled:opacity-50">
                       {restore.isPending ? "Restoring…" : "Yes, restore"}
                     </button>
                     <button type="button" onClick={() => setConfirmId(null)} className={ghostBtn}>Keep current</button>

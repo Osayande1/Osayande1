@@ -107,8 +107,7 @@ export const STRUCTURE_TYPES: StructureType[] = [
  * One concept visual per example type, generated for ARCHSPHERE in the
  * dusk / warm-window-light / blueprint-wireframe style (see
  * DATA-PLAN.md). Every image depicts the type it is keyed to, and no
- * image serves two types. VERCEL PORT ONLY: built from the lazily loaded
- * ./example-images module (see the note at the top of this file).
+ * image serves two types.
  */
 type ExampleImagesModule = typeof import("./example-images");
 let exampleImagesLoad: Promise<ExampleImagesModule> | null = null;
@@ -133,9 +132,9 @@ const EXAMPLE_TYPE_ALTS: Record<StructureKind, string> = {
   industrial: "Concept visual — an industrial warehouse and factory at dusk, sawtooth roof, loading docks with trucks, silos behind",
 };
 
+
 /** The picture for one example type. Decorative beside its label; the
- * alt text still names what the picture shows. VERCEL PORT ONLY: the
- * image module loads lazily (see the note at the top of this file). */
+ * alt text still names what the picture shows. */
 export function ExampleTypeImage({ kind, className = "h-44 sm:h-48" }: {
   kind: StructureKind; className?: string;
 }) {
@@ -146,12 +145,12 @@ export function ExampleTypeImage({ kind, className = "h-44 sm:h-48" }: {
     return () => { live = false; };
   }, []);
   if (!mod) {
-    return <span className={`relative block overflow-hidden bg-[#17191d] ${className}`} aria-hidden />;
+    return <span className={`relative block overflow-hidden bg-[#102A56] ${className}`} aria-hidden />;
   }
   const image = exampleTypeImage(kind, mod);
   return (
-    <span className={`relative block overflow-hidden bg-[#17191d] ${className}`}>
-      <img src={image.src} srcSet={image.srcSet}
+    <span className={`relative block overflow-hidden bg-[#102A56] ${className}`}>
+      <img decoding="async" src={image.src} srcSet={image.srcSet}
         sizes="(max-width: 640px) 100vw, (max-width: 1280px) 50vw, 430px"
         alt={image.alt} loading="lazy"
         className="absolute inset-0 h-full w-full object-cover" />
@@ -275,8 +274,8 @@ function tree(shapes: Shape[], x: number, y: number, s = 1) {
   );
 }
 
-const GLASS = "#7fc4d8";
-const pal = (base: string, glass = GLASS, accent = "#b08d57"): Palette => ({
+const GLASS = "#8FB6FF";
+const pal = (base: string, glass = GLASS, accent = "#2563EB"): Palette => ({
   top: shade(base, 1.14), left: shade(base, 0.82), right: base, glass, accent,
 });
 
@@ -284,56 +283,56 @@ function buildShapes(kind: StructureKind): Shape[] {
   const s: Shape[] = [];
   switch (kind) {
     case "house": {
-      const wall = pal("#e8dcc4");
+      const wall = pal("#F7FAFF");
       box(s, 0, 0, 7, 5.4, 3.1, wall, { windows: { cols: 4, rows: 1, lit: 0.3 } });
-      box(s, 0.4, 0.4, 6.2, 4.6, 2.9, pal("#dfcfae"), { z: 3.1, windows: { cols: 4, rows: 1 } });
-      prismRoof(s, -0.3, -0.3, 7.6, 6, 6.0, 2.1, "#8a5a3b", "#e8dcc4");
-      box(s, 7.2, 1.2, 3.4, 4.2, 2.7, pal("#d9c9a8"), { windows: { cols: 2, rows: 1 } });
-      prismRoof(s, 7.0, 1.0, 3.8, 4.6, 2.7, 1.2, "#7c4f33", "#d9c9a8");
+      box(s, 0.4, 0.4, 6.2, 4.6, 2.9, pal("#E8F1FF"), { z: 3.1, windows: { cols: 4, rows: 1 } });
+      prismRoof(s, -0.3, -0.3, 7.6, 6, 6.0, 2.1, "#102A56", "#F7FAFF");
+      box(s, 7.2, 1.2, 3.4, 4.2, 2.7, pal("#DCE6F2"), { windows: { cols: 2, rows: 1 } });
+      prismRoof(s, 7.0, 1.0, 3.8, 4.6, 2.7, 1.2, "#172B4D", "#DCE6F2");
       // Door + path
       const door: Pt[] = [[3.1, 5.41, 0], [4.1, 5.41, 0], [4.1, 5.41, 2.2], [3.1, 5.41, 2.2]];
-      s.push({ kind: "poly", pts: door, fill: "#14606e", depth: depthOf(door) + 0.02 });
+      s.push({ kind: "poly", pts: door, fill: "#2563EB", depth: depthOf(door) + 0.02 });
       tree(s, -1.8, 4.6, 1.15); tree(s, 9.6, 6.4, 0.95); tree(s, 11.4, 2.2, 1.25);
       break;
     }
     case "apartment": {
-      const body = pal("#cfd6d4");
+      const body = pal("#E8F1FF");
       box(s, 0, 0, 9, 5.6, 11.5, body, { windows: { cols: 6, rows: 5, lit: 0.22 }, parapet: true });
       // Balcony slabs on the front face
       for (let f = 0; f < 5; f++) {
         for (let c = 0; c < 3; c++) {
-          box(s, 0.7 + c * 3, 5.6, 2.2, 0.9, 0.22, pal("#b08d57"), { z: 1.15 + f * 2.25 });
+          box(s, 0.7 + c * 3, 5.6, 2.2, 0.9, 0.22, pal("#526985"), { z: 1.15 + f * 2.25 });
         }
       }
-      box(s, 9.6, 0.8, 4.6, 4.6, 7.6, pal("#bcc7c4"), { windows: { cols: 3, rows: 3, lit: 0.18 }, parapet: true });
+      box(s, 9.6, 0.8, 4.6, 4.6, 7.6, pal("#DCE6F2"), { windows: { cols: 3, rows: 3, lit: 0.18 }, parapet: true });
       tree(s, -1.6, 6.8, 1.1); tree(s, 6.2, 7.6, 0.9); tree(s, 14.6, 6.2, 1.2);
       break;
     }
     case "office": {
-      const glassPal: Palette = { top: "#9db8c0", left: "#2a6b7a", right: "#3590a3", glass: "#bfe6f2", accent: "#b08d57" };
+      const glassPal: Palette = { top: "#B9CBE4", left: "#102A56", right: "#3B82F6", glass: "#E8F1FF", accent: "#2563EB" };
       box(s, 0, 0, 10, 6.4, 9.5, glassPal, { windows: { cols: 8, rows: 6, lit: 0.15 }, parapet: true });
-      box(s, 2.2, 6.4, 5.6, 1.6, 3.4, pal("#e3ddd2"), { windows: { cols: 5, rows: 2 } });
+      box(s, 2.2, 6.4, 5.6, 1.6, 3.4, pal("#DCE6F2"), { windows: { cols: 5, rows: 2 } });
       box(s, 10.7, 1.4, 4.2, 4.6, 5.8, pal("#8fa3b5"), { windows: { cols: 3, rows: 3 } });
       tree(s, -1.7, 5.4, 1); tree(s, 8.6, 8.8, 0.9); tree(s, 15.6, 6.8, 1.15);
       break;
     }
     case "skyscraper": {
-      const tower: Palette = { top: "#a8c4cc", left: "#1d5a6b", right: "#2a7d8c", glass: "#cdeef7", accent: "#b08d57" };
+      const tower: Palette = { top: "#B9CBE4", left: "#102A56", right: "#3B82F6", glass: "#E8F1FF", accent: "#2563EB" };
       box(s, 0, 0, 6.4, 6.4, 15, tower, { windows: { cols: 5, rows: 10, lit: 0.2 } });
       box(s, 0.7, 0.7, 5, 5, 6.5, tower, { z: 15, windows: { cols: 4, rows: 4, lit: 0.2 } });
-      box(s, 1.5, 1.5, 3.4, 3.4, 4.2, { ...tower, right: "#3590a3" }, { z: 21.5, windows: { cols: 3, rows: 3, lit: 0.25 } });
-      s.push({ kind: "line", a: [3.2, 3.2, 25.7], b: [3.2, 3.2, 28.6], stroke: "#b08d57", width: 2.4, depth: 7 });
+      box(s, 1.5, 1.5, 3.4, 3.4, 4.2, { ...tower, right: "#3B82F6" }, { z: 21.5, windows: { cols: 3, rows: 3, lit: 0.25 } });
+      s.push({ kind: "line", a: [3.2, 3.2, 25.7], b: [3.2, 3.2, 28.6], stroke: "#2563EB", width: 2.4, depth: 7 });
       s.push({ kind: "dot", at: [3.2, 3.2, 28.7], r: 0.22, fill: "#d64545", depth: 7.1 });
-      box(s, -3.4, 1.2, 2.8, 4.4, 5.4, pal("#9db3ba"), { windows: { cols: 2, rows: 3, lit: 0.15 } });
-      box(s, 7.2, 0.6, 3.2, 5, 7.8, pal("#87a3ad"), { windows: { cols: 2, rows: 4, lit: 0.15 } });
+      box(s, -3.4, 1.2, 2.8, 4.4, 5.4, pal("#B9CBE4"), { windows: { cols: 2, rows: 3, lit: 0.15 } });
+      box(s, 7.2, 0.6, 3.2, 5, 7.8, pal("#7C90AB"), { windows: { cols: 2, rows: 4, lit: 0.15 } });
       tree(s, -2.2, 7.4, 0.9); tree(s, 8.8, 7.2, 1);
       break;
     }
     case "bridge": {
       const water: Pt[] = [[-6, -3.4, -0.55], [22, -3.4, -0.55], [22, 9.4, -0.55], [-6, 9.4, -0.55]];
-      s.push({ kind: "poly", pts: water, fill: "#4d94ad", opacity: 0.55, depth: -20 });
+      s.push({ kind: "poly", pts: water, fill: "#3B82F6", opacity: 0.55, depth: -20 });
       const deck = pal("#9aa3a8");
-      box(s, -4.5, 1.6, 25, 3.4, 0.55, deck, { z: 4.6, roof: "#5b6066" });
+      box(s, -4.5, 1.6, 25, 3.4, 0.55, deck, { z: 4.6, roof: "#526985" });
       // Lane line on the deck
       s.push({ kind: "line", a: [-4.5, 3.3, 5.17], b: [20.5, 3.3, 5.17], stroke: "#f2c879", width: 2, depth: 30 });
       for (const px of [1.5, 8, 14.5]) {
@@ -341,11 +340,11 @@ function buildShapes(kind: StructureKind): Shape[] {
       }
       // Cable-stayed pylons + stays
       for (const px of [4.8, 11.4]) {
-        box(s, px, 2.95, 0.55, 0.7, 8.6, pal("#e3ddd2"), { z: 5.15 });
+        box(s, px, 2.95, 0.55, 0.7, 8.6, pal("#DCE6F2"), { z: 5.15 });
         for (let i = 1; i <= 4; i++) {
           const top: Pt = [px + 0.27, 3.3, 13.4 - i * 0.9];
-          s.push({ kind: "line", a: top, b: [px - i * 1.55, 3.3, 5.2], stroke: "#14606e", width: 1.3, opacity: 0.85, depth: 26 });
-          s.push({ kind: "line", a: top, b: [px + 0.55 + i * 1.55, 3.3, 5.2], stroke: "#14606e", width: 1.3, opacity: 0.85, depth: 26 });
+          s.push({ kind: "line", a: top, b: [px - i * 1.55, 3.3, 5.2], stroke: "#2563EB", width: 1.3, opacity: 0.85, depth: 26 });
+          s.push({ kind: "line", a: top, b: [px + 0.55 + i * 1.55, 3.3, 5.2], stroke: "#2563EB", width: 1.3, opacity: 0.85, depth: 26 });
         }
       }
       tree(s, -5.4, 6.6, 1); tree(s, 20.8, 6.8, 1.1);
@@ -356,7 +355,7 @@ function buildShapes(kind: StructureKind): Shape[] {
       s.push({ kind: "poly", pts: carriage, fill: "#4a4f55", stroke: "rgba(23,25,29,0.4)", depth: -10 });
       for (const ly of [2.45, 4.35]) {
         for (let x = -4.4; x < 18.4; x += 2.1) {
-          s.push({ kind: "line", a: [x, ly, 0.05], b: [x + 1.1, ly, 0.05], stroke: "#f5f1e6", width: 2.4, depth: x + ly });
+          s.push({ kind: "line", a: [x, ly, 0.05], b: [x + 1.1, ly, 0.05], stroke: "#E8F1FF", width: 2.4, depth: x + ly });
         }
       }
       s.push({ kind: "line", a: [-5, 3.4, 0.05], b: [19, 3.4, 0.05], stroke: "#f2c879", width: 2.6, depth: 14 });
@@ -364,63 +363,63 @@ function buildShapes(kind: StructureKind): Shape[] {
       for (const by of [0.35, 6.45]) {
         s.push({ kind: "line", a: [-5, by, 0.75], b: [19, by, 0.75], stroke: "#b8c7d9", width: 2.6, depth: by + 8 });
         for (let x = -4; x <= 18; x += 3.2) {
-          s.push({ kind: "line", a: [x, by, 0], b: [x, by, 0.75], stroke: "#8a8f94", width: 1.8, depth: x + by });
+          s.push({ kind: "line", a: [x, by, 0], b: [x, by, 0.75], stroke: "#7C90AB", width: 1.8, depth: x + by });
         }
       }
       for (let x = -2.5; x <= 17; x += 6.5) {
-        s.push({ kind: "line", a: [x, 6.7, 0], b: [x, 6.7, 3.6], stroke: "#5b6066", width: 2.2, depth: x + 6.7 });
-        s.push({ kind: "line", a: [x, 6.7, 3.6], b: [x, 5.4, 3.85], stroke: "#5b6066", width: 2, depth: x + 6.7 });
+        s.push({ kind: "line", a: [x, 6.7, 0], b: [x, 6.7, 3.6], stroke: "#526985", width: 2.2, depth: x + 6.7 });
+        s.push({ kind: "line", a: [x, 6.7, 3.6], b: [x, 5.4, 3.85], stroke: "#526985", width: 2, depth: x + 6.7 });
         s.push({ kind: "dot", at: [x, 5.35, 3.8], r: 0.2, fill: "#f2c879", depth: x + 6.8 });
       }
-      box(s, 6.4, 0.1, 0.4, 0.4, 4.6, pal("#8a8f94"));
-      box(s, 6.4, 6.3, 0.4, 0.4, 4.6, pal("#8a8f94"));
+      box(s, 6.4, 0.1, 0.4, 0.4, 4.6, pal("#7C90AB"));
+      box(s, 6.4, 6.3, 0.4, 0.4, 4.6, pal("#7C90AB"));
       const sign: Pt[] = [[6.55, 1.6, 3.5], [6.55, 5.2, 3.5], [6.55, 5.2, 4.7], [6.55, 1.6, 4.7]];
-      s.push({ kind: "poly", pts: sign, fill: "#14606e", stroke: "#f5f1e6", depth: 13 });
+      s.push({ kind: "poly", pts: sign, fill: "#2563EB", stroke: "#E8F1FF", depth: 13 });
       tree(s, -3.6, 8.4, 1.1); tree(s, 3.4, 8.8, 0.95); tree(s, 12.6, 8.6, 1.15); tree(s, 17.8, 8.2, 0.9);
       break;
     }
     case "hospital": {
-      const body = pal("#eef0ee");
+      const body = pal("#F7FAFF");
       box(s, 0, 0, 11, 5.6, 8.6, body, { windows: { cols: 8, rows: 4, lit: 0.3 }, parapet: true });
-      box(s, 11.7, 0.8, 4.8, 4.6, 5.6, pal("#dfe7e4"), { windows: { cols: 3, rows: 3, lit: 0.25 }, parapet: true });
+      box(s, 11.7, 0.8, 4.8, 4.6, 5.6, pal("#E8F1FF"), { windows: { cols: 3, rows: 3, lit: 0.25 }, parapet: true });
       // Teal cross on the front face
       const cx = 5.5, cy = 5.62, cz = 6.4;
       const vBar: Pt[] = [[cx - 0.45, cy, cz - 1.35], [cx + 0.45, cy, cz - 1.35], [cx + 0.45, cy, cz + 1.35], [cx - 0.45, cy, cz + 1.35]];
       const hBar: Pt[] = [[cx - 1.35, cy, cz - 0.45], [cx + 1.35, cy, cz - 0.45], [cx + 1.35, cy, cz + 0.45], [cx - 1.35, cy, cz + 0.45]];
       s.push(
-        { kind: "poly", pts: vBar, fill: "#0f7d6c", depth: depthOf(vBar) + 0.05 },
-        { kind: "poly", pts: hBar, fill: "#0f7d6c", depth: depthOf(hBar) + 0.06 },
+        { kind: "poly", pts: vBar, fill: "#2563EB", depth: depthOf(vBar) + 0.05 },
+        { kind: "poly", pts: hBar, fill: "#2563EB", depth: depthOf(hBar) + 0.06 },
       );
       // Entrance canopy + helipad disc on the annex roof
-      box(s, 4.2, 5.6, 2.6, 1.5, 0.25, pal("#14606e"), { z: 2.6 });
-      s.push({ kind: "dot", at: [14.1, 3.1, 5.72], r: 1.5, fill: "#5b6066", depth: 17.4 });
-      s.push({ kind: "dot", at: [14.1, 3.1, 5.74], r: 0.5, fill: "#f5f1e6", depth: 17.5 });
+      box(s, 4.2, 5.6, 2.6, 1.5, 0.25, pal("#2563EB"), { z: 2.6 });
+      s.push({ kind: "dot", at: [14.1, 3.1, 5.72], r: 1.5, fill: "#526985", depth: 17.4 });
+      s.push({ kind: "dot", at: [14.1, 3.1, 5.74], r: 0.5, fill: "#E8F1FF", depth: 17.5 });
       tree(s, -1.8, 6.6, 1); tree(s, 9.4, 7.8, 0.9); tree(s, 17.4, 6.4, 1.1);
       break;
     }
     case "school": {
-      const brick = pal("#c08a68");
+      const brick = pal("#E8F1FF");
       box(s, 0, 0, 10, 5.2, 6.2, brick, { windows: { cols: 7, rows: 3, lit: 0.2 } });
-      prismRoof(s, -0.3, -0.3, 10.6, 5.8, 6.2, 1.9, "#6e4a35", "#c08a68");
-      box(s, 10.7, 0.9, 5.4, 4.4, 4.2, pal("#b57e5c"), { windows: { cols: 4, rows: 2, lit: 0.2 } });
-      prismRoof(s, 10.5, 0.7, 5.8, 4.8, 4.2, 1.4, "#63422f", "#b57e5c");
+      prismRoof(s, -0.3, -0.3, 10.6, 5.8, 6.2, 1.9, "#102A56", "#E8F1FF");
+      box(s, 10.7, 0.9, 5.4, 4.4, 4.2, pal("#DCE6F2"), { windows: { cols: 4, rows: 2, lit: 0.2 } });
+      prismRoof(s, 10.5, 0.7, 5.8, 4.8, 4.2, 1.4, "#172B4D", "#DCE6F2");
       // Clock tower
-      box(s, 4.3, 4.6, 1.7, 1.7, 9.4, pal("#a8765a"), { windows: { cols: 1, rows: 3 } });
-      prismRoof(s, 4.15, 4.45, 2, 2, 9.4, 1.5, "#4a3b2c", "#a8765a");
-      s.push({ kind: "dot", at: [5.15, 6.32, 8.3], r: 0.52, fill: "#f5f1e6", depth: 11.6 });
-      s.push({ kind: "dot", at: [5.15, 6.34, 8.3], r: 0.14, fill: "#33373d", depth: 11.7 });
+      box(s, 4.3, 4.6, 1.7, 1.7, 9.4, pal("#B9CBE4"), { windows: { cols: 1, rows: 3 } });
+      prismRoof(s, 4.15, 4.45, 2, 2, 9.4, 1.5, "#102A56", "#B9CBE4");
+      s.push({ kind: "dot", at: [5.15, 6.32, 8.3], r: 0.52, fill: "#E8F1FF", depth: 11.6 });
+      s.push({ kind: "dot", at: [5.15, 6.34, 8.3], r: 0.14, fill: "#27497A", depth: 11.7 });
       tree(s, -2, 6.2, 1.15); tree(s, 8.8, 7.4, 0.95); tree(s, 16.8, 6.2, 1.2);
       break;
     }
     case "hotel": {
-      const body = pal("#e6d3ae");
+      const body = pal("#F7FAFF");
       box(s, 0, 0, 7.6, 5.6, 12.4, body, { windows: { cols: 5, rows: 6, lit: 0.45 }, parapet: true });
-      box(s, 8.3, 0.9, 4.6, 4.4, 7.8, pal("#dcc49c"), { windows: { cols: 3, rows: 4, lit: 0.4 }, parapet: true });
+      box(s, 8.3, 0.9, 4.6, 4.4, 7.8, pal("#E8F1FF"), { windows: { cols: 3, rows: 4, lit: 0.4 }, parapet: true });
       // Porte-cochère canopy + pool
-      box(s, 2.2, 5.6, 3.4, 2, 0.3, pal("#b08d57"), { z: 2.9 });
-      for (const px of [2.5, 5.3]) box(s, px, 7.2, 0.3, 0.3, 2.9, pal("#8a6d3f"));
+      box(s, 2.2, 5.6, 3.4, 2, 0.3, pal("#526985"), { z: 2.9 });
+      for (const px of [2.5, 5.3]) box(s, px, 7.2, 0.3, 0.3, 2.9, pal("#526985"));
       const pool: Pt[] = [[8.6, 6.2, 0.06], [13.4, 6.2, 0.06], [13.4, 9.2, 0.06], [8.6, 9.2, 0.06]];
-      s.push({ kind: "poly", pts: pool, fill: "#4db3cc", opacity: 0.9, depth: depthOf(pool) });
+      s.push({ kind: "poly", pts: pool, fill: "#3B82F6", opacity: 0.9, depth: depthOf(pool) });
       tree(s, -1.9, 6.4, 1.2); tree(s, 6.8, 8.6, 1); tree(s, 14.2, 5.6, 1.1);
       break;
     }
@@ -434,20 +433,20 @@ function buildShapes(kind: StructureKind): Shape[] {
         const glassFace: Pt[] = [[x0, 7.4, 6.1], [x0 + 3.25, 7.4, 6.1], [x0 + 3.25, 7.4, 4.6], [x0, 7.4, 4.6]];
         s.push(
           { kind: "poly", pts: slope, fill: "#8fa3b5", stroke: "rgba(23,25,29,0.3)", depth: depthOf(slope) },
-          { kind: "poly", pts: glassFace, fill: "#7fc4d8", opacity: 0.9, stroke: "rgba(23,25,29,0.3)", depth: depthOf(glassFace) },
+          { kind: "poly", pts: glassFace, fill: "#8FB6FF", opacity: 0.9, stroke: "rgba(23,25,29,0.3)", depth: depthOf(glassFace) },
         );
       }
       // Dock doors on the front face
       for (let i = 0; i < 4; i++) {
         const dx = 1 + i * 3.1;
         const door: Pt[] = [[dx, 7.42, 0], [dx + 2.1, 7.42, 0], [dx + 2.1, 7.42, 2.9], [dx, 7.42, 2.9]];
-        s.push({ kind: "poly", pts: door, fill: "#5b6066", stroke: "rgba(23,25,29,0.4)", depth: depthOf(door) + 0.02 });
+        s.push({ kind: "poly", pts: door, fill: "#526985", stroke: "rgba(23,25,29,0.4)", depth: depthOf(door) + 0.02 });
         for (let r = 1; r < 4; r++) {
           s.push({ kind: "line", a: [dx, 7.44, r * 0.72], b: [dx + 2.1, 7.44, r * 0.72], stroke: "#9aa3a8", width: 1.2, depth: depthOf(door) + 0.03 });
         }
       }
       box(s, 13.8, 1.6, 3.6, 4.4, 6.8, pal("#a7b2b8"), { windows: { cols: 2, rows: 3 } });
-      s.push({ kind: "line", a: [15.6, 3.8, 6.8], b: [15.6, 3.8, 9.6], stroke: "#8a8f94", width: 3, depth: 19.5 });
+      s.push({ kind: "line", a: [15.6, 3.8, 6.8], b: [15.6, 3.8, 9.6], stroke: "#7C90AB", width: 3, depth: 19.5 });
       tree(s, -2, 8.4, 1); tree(s, 11.8, 9.4, 0.9);
       break;
     }
@@ -504,7 +503,7 @@ export function StructureModel({ kind, label, className = "h-48" }: {
         </defs>
         <rect x={vx} y={vy} width={vw} height={vh} fill={`url(#sky-${uid})`} />
         <circle cx={vx + vw * 0.86} cy={vy + vh * 0.16} r={Math.min(vw, vh) * 0.055}
-          fill="color-mix(in srgb, var(--bronze-bright) 65%, transparent)" />
+          fill="color-mix(in srgb, var(--accent) 65%, transparent)" />
         {ordered.map((sh, i) => {
           if (sh.kind === "poly") {
             return (
