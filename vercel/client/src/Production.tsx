@@ -56,7 +56,7 @@ export function PaymentStatusPanel() {
   return (
     <Panel
       title="Payment status — provider, mode, verification"
-      sub="Paystack is primary for NGN; Flutterwave is the alternative. A provider is NOT CONNECTED until the founder saves a real publishable key, and a paid plan is only payable online (live) after a test checkout has been verified server-to-server. Until then billing is invoice-first: an invoice is issued, payment is confirmed, then the plan activates. No payment is ever simulated."
+      sub="Paystack is primary for NGN; Flutterwave is the alternative. A provider is NOT CONNECTED until the founder saves a real publishable key. With a live key saved and checkout enabled, invoices are payable online; billing stays invoice-first — an invoice is issued, the provider confirms payment server-to-server, then the plan activates. No payment is ever simulated."
     >
       {status.isPending && <p className="mt-3 text-sm text-[var(--dim)]" role="status">Reading payment status…</p>}
       {status.isError && (
@@ -70,11 +70,11 @@ export function PaymentStatusPanel() {
           <p role="status" className={`mt-3 rounded-md border px-4 py-3 text-sm leading-relaxed ${
             d.anyPayableOnline
               ? "border-[color-mix(in_srgb,var(--success)_40%,transparent)] bg-[color-mix(in_srgb,var(--success)_10%,transparent)] text-[var(--success)]"
-              : "border-[color-mix(in_srgb,var(--bronze)_60%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_10%,transparent)] text-[var(--bronze-bright)]"}`}>
+              : "border-[color-mix(in_srgb,var(--accent)_60%,transparent)] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] text-[var(--accent-soft)]"}`}>
             {d.anyPayableOnline
-              ? <><strong>Payable online.</strong> A provider passed the test-checkout checklist and is in live mode; checkout still activates a plan only after server-to-server verification of amount, currency and reference.</>
+              ? <><strong>Payable online.</strong> A provider is connected in live mode with checkout on; a plan still activates only after server-to-server verification of amount, currency and reference.</>
               : d.anyConnected
-                ? <><strong>Key saved — not yet payable online.</strong> Checkout is enabled in the mode shown below, but live payment stays gated until the test-checkout checklist passes. Invoices remain the fallback.</>
+                ? <><strong>Key saved — test mode.</strong> Checkout is enabled in test mode below and takes no real money; save the live publishable key to take real payments.</>
                 : <><strong>NOT CONNECTED — invoice-first.</strong> No payment provider is connected, so choosing a paid plan issues an invoice showing the exact amount; the plan activates when payment is confirmed. ARCHSPHERE never pretends a card was charged.</>}
           </p>
           <div className="mt-3 grid gap-3 lg:grid-cols-2">
@@ -218,8 +218,8 @@ export function SupplierWorkflow() {
           </button>
         : undefined}
     >
-      <p role="status" className="mt-3 rounded-md border border-[color-mix(in_srgb,var(--bronze)_45%,transparent)] bg-[var(--bronze)]/[0.07] px-4 py-2.5 text-sm text-[var(--dim)]">
-        <span className="text-xs font-semibold text-[var(--bronze-bright)]">Live supplier feed: not connected ·</span>
+      <p role="status" className="mt-3 rounded-md border border-[color-mix(in_srgb,var(--accent)_45%,transparent)] bg-[var(--accent)]/[0.07] px-4 py-2.5 text-sm text-[var(--dim)]">
+        <span className="text-xs font-semibold text-[var(--accent-soft)]">Live supplier feed: not connected ·</span>
         {pending.length} submission{pending.length === 1 ? "" : "s"} awaiting verification ·{" "}
         {rows.filter((r) => r.status === "verified").length} verified
         {queue.data?.isFounder ? " · you see the platform queue as founder" : ""}
@@ -235,6 +235,7 @@ export function SupplierWorkflow() {
             if (f.kind === "price" && !f.material.trim()) { setError("A price submission needs the material it prices."); return; }
             if (f.kind === "product" && !f.productName.trim()) { setError("A product submission needs the product name."); return; }
             if (!f.price.trim() || Number.isNaN(Number(f.price)) || Number(f.price) < 0) { setError("Enter the submitted price."); return; }
+            if (!f.country.trim()) { setError("Select the country this price applies to — prices are location-specific."); return; }
             if (!f.source.trim() || !f.sourceDate) { setError("Name the source and its date — an unsourced submission cannot be verified."); return; }
             setError(""); submit.mutate();
           }}>
@@ -287,7 +288,7 @@ export function SupplierWorkflow() {
               <input {...FIELDS.submitSupplierSubmission.unit} value={f.unit}
                 onChange={(e) => setF({ ...f, unit: e.target.value })} className={inputCls} placeholder="bag, m³, tonne…" />
             </Field>
-            <Field label="Country">
+            <Field label="Country (required)">
               <select aria-label="Submission country" value={f.countryCode}
                 onChange={(e) => {
                   const c = COUNTRIES.find((x) => x.code === e.target.value);
@@ -692,7 +693,7 @@ export function StandardsPage() {
               <p className="mt-4 text-sm text-[var(--dim)]">Nothing recorded matches “{query}”.</p>
             ) : grouped.map(([place, rows]) => (
               <section key={place} aria-label={`Standards for ${place}`} className="mt-4">
-                <h4 className="text-xs font-semibold text-[var(--bronze-bright)]">
+                <h4 className="text-xs font-semibold text-[var(--accent-soft)]">
                   {place.toUpperCase()} · {rows.length}
                 </h4>
                 <ul className="mt-1 divide-y divide-[var(--border)]">
@@ -802,7 +803,7 @@ export function IntegrationsPage() {
                 <div className="space-y-2.5 px-4 py-3 text-sm leading-relaxed">
                   <p><span className="font-bold text-[var(--success)]">Supported today:</span>{" "}
                     <span className="text-[var(--dim)]">{i.supportedToday}</span></p>
-                  <p><span className="font-bold text-[var(--bronze-bright)]">Proposed:</span>{" "}
+                  <p><span className="font-bold text-[var(--accent-soft)]">Proposed:</span>{" "}
                     <span className="text-[var(--dim)]">{i.proposed}</span></p>
                   {i.evidence && (
                     <p className="rounded-md bg-[var(--surface-3)] px-3 py-2 text-[13px] text-[var(--dim)]">

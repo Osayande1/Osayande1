@@ -36,7 +36,7 @@ export function useOpsInvalidate(projectId: number, invalidate: () => void) {
 export function OpsHeading({ code, title, sub }: { code: string; title: string; sub: string }) {
   return (
     <div className="mt-12 border-t border-[var(--border)] pt-8">
-      <p className="text-xs font-semibold text-[var(--bronze)]">{code}</p>
+      <p className="text-xs font-semibold text-[var(--accent-soft)]">{code}</p>
       <h3 className="mt-1.5 text-2xl font-bold tracking-tight">{title}</h3>
       <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">{sub}</p>
     </div>
@@ -76,7 +76,7 @@ export function Bars({ rows, format }: {
             <span className="h-3 flex-1 overflow-hidden rounded bg-[var(--border)]" aria-hidden>
               <span className="block h-full rounded" style={{
                 width: `${Math.min(100, (Math.abs(r.value) / max) * 100)}%`,
-                background: r.color ?? "var(--bronze)",
+                background: r.color ?? "var(--accent)",
               }} />
             </span>
             <span className="w-28 shrink-0 text-right font-mono text-xs font-semibold">{format(r.value)}</span>

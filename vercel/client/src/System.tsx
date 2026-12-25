@@ -160,7 +160,7 @@ function NextSteps({ data, goTab }: { data: ProjectSystem; goTab: (t: string) =>
               </span>
               <span className="min-w-0">
                 <span className="flex items-center gap-1.5 text-sm font-bold leading-tight">
-                  <AppIcon name={divisionIcon(step.division)} className="h-4 w-4 shrink-0 text-[var(--bronze-bright)]" />
+                  <AppIcon name={divisionIcon(step.division)} className="h-4 w-4 shrink-0 text-[var(--accent-soft)]" />
                   {step.title}
                 </span>
                 <span className="mt-1 block text-[13px] leading-relaxed text-[var(--dim)]">{step.detail}</span>
@@ -530,7 +530,7 @@ function Graph({ data, projectId, invalidate, goTab }: {
                 return (
                   <g key={i}>
                     <line x1={a.x + NODE_W} y1={a.y + NODE_H / 2} x2={b.x} y2={b.y + NODE_H / 2}
-                      stroke={active ? "var(--bronze-bright)" : "color-mix(in srgb, var(--accent) 35%, transparent)"}
+                      stroke={active ? "var(--accent)" : "color-mix(in srgb, var(--accent) 35%, transparent)"}
                       strokeWidth={active ? 1.8 : 1} />
                     <title>{`${labelOf(edge.from)} — ${edge.label} — ${labelOf(edge.to)}`}</title>
                   </g>
@@ -547,8 +547,8 @@ function Graph({ data, projectId, invalidate, goTab }: {
                     onClick={() => setSelectedId(node.id)} role="button"
                     aria-label={`${node.kind}: ${node.label}`}>
                     <rect width={NODE_W} height={NODE_H} rx={7}
-                      fill={active ? "color-mix(in srgb, var(--bronze) 22%, transparent)" : "var(--surface-2)"}
-                      stroke={active ? "var(--bronze-bright)" : node.kind === "Issue" ? "color-mix(in srgb, var(--danger) 70%, transparent)" : "color-mix(in srgb, var(--accent) 55%, transparent)"}
+                      fill={active ? "color-mix(in srgb, var(--accent) 22%, transparent)" : "var(--surface-2)"}
+                      stroke={active ? "var(--accent)" : node.kind === "Issue" ? "color-mix(in srgb, var(--danger) 70%, transparent)" : "color-mix(in srgb, var(--accent) 55%, transparent)"}
                       strokeWidth={active ? 1.8 : 1.1} />
                     <text x={10} y={16} fill="var(--accent-soft)" fontSize={8.5} fontFamily="IBM Plex Mono, monospace" letterSpacing={1.2}>
                       {node.kind.toUpperCase()}
@@ -563,10 +563,10 @@ function Graph({ data, projectId, invalidate, goTab }: {
             </svg>
           </div>
           {selected && (
-            <div className="mt-3 rounded-md border border-[color-mix(in_srgb,var(--bronze)_45%,transparent)] bg-[var(--bronze)]/[0.07] px-4 py-3.5">
+            <div className="mt-3 rounded-md border border-[color-mix(in_srgb,var(--accent)_45%,transparent)] bg-[var(--accent)]/[0.07] px-4 py-3.5">
               <div className="flex flex-wrap items-start gap-3">
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-[var(--bronze-bright)]">
+                  <p className="text-xs font-semibold text-[var(--accent-soft)]">
                     {selected.kind.toUpperCase()} · {divisionName(selected.division).toUpperCase()}
                   </p>
                   <p className="mt-0.5 text-lg font-bold leading-tight">{selected.label}</p>
@@ -606,7 +606,7 @@ function Graph({ data, projectId, invalidate, goTab }: {
                       return (
                         <li key={i}>
                           <button type="button" onClick={() => setSelectedId(otherId)}
-                            className="min-h-9 rounded-full border border-[var(--border)] px-3 text-xs font-semibold text-[var(--text)] hover:border-[var(--bronze-bright)]">
+                            className="min-h-9 rounded-full border border-[var(--border)] px-3 text-xs font-semibold text-[var(--text)] hover:border-[var(--accent)]">
                             {edge.from === selected.id ? `${edge.label} → ${labelOf(otherId)}` : `${labelOf(otherId)} → ${edge.label}`}
                           </button>
                         </li>
@@ -691,7 +691,7 @@ function LifecycleEvidence({ data, goTab }: { data: ProjectSystem; goTab: (t: st
                 : "border-[var(--border)] bg-[var(--surface-3)] hover:border-[color-mix(in_srgb,var(--accent)_55%,transparent)]"}`}>
               <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-bold ${
                 stage.status === "done" ? "bg-[var(--success)] text-[var(--on-accent)]"
-                : stage.status === "in_progress" ? "bg-[var(--amber)] text-[var(--on-bronze)]"
+                : stage.status === "in_progress" ? "bg-[var(--amber)] text-[var(--on-accent)]"
                 : "border border-[var(--border)] text-[var(--dim)]"}`}>
                 {stage.status === "done" ? "✓" : String(stage.stage + 1).padStart(2, "0")}
               </span>

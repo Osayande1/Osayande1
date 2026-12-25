@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { DIVISIONS, compactMoney, fmtDate } from "./data";
 import type { Detail } from "./analysis";
-import { DarkEmpty, DarkField, DarkPanel, bronzeBtn, darkBtn, darkInput, useTools } from "./tools";
+import { DarkEmpty, DarkField, DarkPanel, toolPrimaryBtn, darkBtn, darkInput, useTools } from "./tools";
 import { ErrorLine, FIELDS, ProgressBar, errMsg } from "./ui";
 import { ProjectCover } from "./covers";
 import { AppIcon } from "./AppIcons";
@@ -53,7 +53,7 @@ export function ConnectedTab({ data, invalidate, goTab }: {
         <div className="relative">
           <ProjectCover project={{ ...p, currentStage: undefined }} className="h-44 sm:h-56" />
           <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/45 to-transparent px-4 pb-3 pt-10 sm:px-5">
-            <p className="text-xs font-semibold text-[var(--bronze-bright)]">Connected ecosystem · one record · seven divisions</p>
+            <p className="text-xs font-semibold text-[var(--accent-soft)]">Connected ecosystem · one record · seven divisions</p>
             <h2 className="mt-1 max-w-2xl text-2xl font-extrabold leading-tight tracking-tight text-white sm:text-3xl">
               Every feature understands every other feature
             </h2>
@@ -88,7 +88,7 @@ function PerformanceCentre({ c, currency, goTab }: {
   const bars: { label: string; pct: number | null; note: string; tab: string; color: string }[] = [
     { label: "Design", pct: perf.designPct, note: "Model, finishes, issued revisions", tab: "studio", color: "var(--accent)" },
     { label: "Engineering", pct: perf.engineeringPct, note: "Checks passed of applicable", tab: "engineering", color: "var(--success)" },
-    { label: "Budget used", pct: perf.budgetPct, note: perf.budgetPct == null ? "Needs a budget and a BOQ" : "BOQ against budget", tab: "build", color: perf.budgetPct != null && perf.budgetPct > 100 ? "var(--danger)" : "var(--bronze-bright)" },
+    { label: "Budget used", pct: perf.budgetPct, note: perf.budgetPct == null ? "Needs a budget and a BOQ" : "BOQ against budget", tab: "build", color: perf.budgetPct != null && perf.budgetPct > 100 ? "var(--danger)" : "var(--accent)" },
     { label: "Programme", pct: perf.programmePct, note: perf.programmePct == null ? "No programme yet" : "Average phase progress", tab: "build", color: "var(--amber)" },
     { label: "Record completeness", pct: perf.recordPct, note: "Site, model, BOQ, docs, team, revisions, decisions, risks", tab: "record", color: "var(--dim)" },
   ];
@@ -165,8 +165,8 @@ function DivisionFlow({ c, goTab }: { c: Connected; goTab: (t: string) => void }
       </ol>
       {intelligence && (
         <button type="button" onClick={() => goTab("intelligence")}
-          className="mt-2 flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-[color-mix(in_srgb,var(--bronze)_40%,transparent)] bg-[var(--bronze)]/[0.07] px-3.5 py-2.5 text-left hover:border-[var(--bronze-bright)]">
-          <span className="text-xs font-semibold text-[var(--bronze-bright)]">Intelligence · across all divisions</span>
+          className="mt-2 flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-[var(--accent)]/[0.07] px-3.5 py-2.5 text-left hover:border-[var(--accent)]">
+          <span className="text-xs font-semibold text-[var(--accent-soft)]">Intelligence · across all divisions</span>
           <span className="text-sm text-[var(--dim)]">
             {intelligence.records} change, decision, risk and proposal records
             {intelligence.pending > 0
@@ -416,7 +416,7 @@ function ChangeImpact({ data, c, refresh, goTab }: {
           </DarkField>
         </div>
         <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-3">
-          <button type="submit" disabled={simulate.isPending || !target} className={`${bronzeBtn} min-h-11 flex-1 text-sm`}>
+          <button type="submit" disabled={simulate.isPending || !target} className={`${toolPrimaryBtn} min-h-11 flex-1 text-sm`}>
             {simulate.isPending ? "Tracing consequences…" : "Run impact report"}
           </button>
           <button type="button" className={`${darkBtn} min-h-11`} onClick={() => goTab("system")}>
@@ -439,10 +439,10 @@ function ChangeImpact({ data, c, refresh, goTab }: {
 
       {report && (
         <div className="mt-4">
-          <div className="flex flex-wrap items-center gap-3 rounded-md border border-[color-mix(in_srgb,var(--bronze-bright)_40%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_10%,transparent)] px-4 py-3">
-            <AppIcon name="inspector" className="h-6 w-6 text-[var(--bronze-bright)]" />
+          <div className="flex flex-wrap items-center gap-3 rounded-md border border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] px-4 py-3">
+            <AppIcon name="inspector" className="h-6 w-6 text-[var(--accent-soft)]" />
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold text-[var(--bronze-bright)]">Impact report</p>
+              <p className="text-xs font-semibold text-[var(--accent-soft)]">Impact report</p>
               <p className="text-lg font-bold leading-tight">{report.title}</p>
               <p className="text-xs text-[var(--dim)]">
                 {report.costImpact != null
@@ -500,7 +500,7 @@ function ChangeImpact({ data, c, refresh, goTab }: {
                   onChange={(e) => setDaysImpact(e.target.value)} placeholder="—" className={darkInput} />
               </DarkField>
               <button type="button" disabled={propose.isPending}
-                onClick={() => propose.mutate()} className={`${bronzeBtn} min-h-11 text-sm`}>
+                onClick={() => propose.mutate()} className={`${toolPrimaryBtn} min-h-11 text-sm`}>
                 {propose.isPending ? "Raising…" : "Propose change — change nothing yet"}
               </button>
             </div>
@@ -526,7 +526,7 @@ function ProposalRegister({ c, currency, refresh }: {
     );
   return (
     <div className="mt-5 border-t border-[var(--border)] pt-4">
-      <p className="text-xs font-semibold text-[var(--bronze-bright)]">
+      <p className="text-xs font-semibold text-[var(--accent-soft)]">
         CHANGE PROPOSAL REGISTER · {proposals.filter((x) => x.status === "pending").length} PENDING
       </p>
       <ul className="mt-3 space-y-2.5">
@@ -629,7 +629,7 @@ function ProposalRow({ proposal, currency, refresh }: {
           <div className="flex flex-wrap items-end gap-2">
             {proposal.status === "pending" ? (
               <>
-                <button type="submit" disabled={decide.isPending} className={`${bronzeBtn} min-h-11 text-sm`}>
+                <button type="submit" disabled={decide.isPending} className={`${toolPrimaryBtn} min-h-11 text-sm`}>
                   Approve
                 </button>
                 <button type="button" disabled={decide.isPending} onClick={() => submit("applied")}
@@ -642,7 +642,7 @@ function ProposalRow({ proposal, currency, refresh }: {
                 </button>
               </>
             ) : (
-              <button type="submit" disabled={decide.isPending} className={`${bronzeBtn} min-h-11 text-sm`}>
+              <button type="submit" disabled={decide.isPending} className={`${toolPrimaryBtn} min-h-11 text-sm`}>
                 Apply to the model
               </button>
             )}
@@ -723,7 +723,7 @@ function Decisions({ c, projectId, refresh }: { c: Connected; projectId: number;
   return (
     <RegisterShell kicker="Decision register" title="Why choices were made, preserved"
       sub="Thousands of decisions shape a building. Each one keeps its context, reasoning and named approver — agents respect approved decisions and flag conflicts."
-      action={<button type="button" className={bronzeBtn} onClick={() => start(null)}>Record decision</button>}>
+      action={<button type="button" className={toolPrimaryBtn} onClick={() => start(null)}>Record decision</button>}>
       {open && (
         <form className="mb-4 grid gap-3 rounded-md border border-[var(--border)] bg-[var(--surface-3)] p-3.5"
           onSubmit={(e) => { e.preventDefault(); if (!form.title.trim()) { setError("Give the decision a title."); return; } save.mutate(); }}>
@@ -770,7 +770,7 @@ function Decisions({ c, projectId, refresh }: { c: Connected; projectId: number;
           </DarkField>
           <ErrorLine error={error} />
           <div className="flex gap-2">
-            <button type="submit" disabled={save.isPending} className={bronzeBtn}>{save.isPending ? "Saving…" : "Save decision"}</button>
+            <button type="submit" disabled={save.isPending} className={toolPrimaryBtn}>{save.isPending ? "Saving…" : "Save decision"}</button>
             <button type="button" className={darkBtn} onClick={() => setOpen(false)}>Cancel</button>
           </div>
         </form>
@@ -836,11 +836,11 @@ function Risks({ c, projectId, refresh }: { c: Connected; projectId: number; ref
     setOpen(true);
   };
   const scoreTone = (score: number) =>
-    score >= 15 ? "bg-red-500 text-white" : score >= 8 ? "bg-[var(--amber)] text-[var(--on-bronze)]" : "bg-[color-mix(in_srgb,var(--success)_20%,transparent)] text-[var(--success)]";
+    score >= 15 ? "bg-[var(--danger)] text-white" : score >= 8 ? "bg-[var(--amber)] text-[var(--on-accent)]" : "bg-[color-mix(in_srgb,var(--success)_20%,transparent)] text-[var(--success)]";
   return (
     <RegisterShell kicker="Project risk intelligence" title="Budget, schedule, design, procurement, material, site, quality and compliance risk — owned"
       sub="Likelihood × impact, a named owner, an explanation and a recommended action. The score is a recorded judgement aid, not a prediction. High open risks surface in the Command Centre, validation and every agent automatically."
-      action={<button type="button" className={bronzeBtn} onClick={() => start(null)}>Record risk</button>}>
+      action={<button type="button" className={toolPrimaryBtn} onClick={() => start(null)}>Record risk</button>}>
       {/* 5×5 exposure grid */}
       <div className="mb-4 grid grid-cols-[auto_repeat(5,1fr)] items-center gap-1" role="img"
         aria-label={`Risk exposure grid. ${c.risks.filter((r) => r.status === "open").length} open risks.`}>
@@ -907,7 +907,7 @@ function Risks({ c, projectId, refresh }: { c: Connected; projectId: number; ref
           </p>
           <ErrorLine error={error} />
           <div className="flex gap-2">
-            <button type="submit" disabled={save.isPending} className={bronzeBtn}>{save.isPending ? "Saving…" : "Save risk"}</button>
+            <button type="submit" disabled={save.isPending} className={toolPrimaryBtn}>{save.isPending ? "Saving…" : "Save risk"}</button>
             <button type="button" className={darkBtn} onClick={() => setOpen(false)}>Cancel</button>
           </div>
         </form>
@@ -999,11 +999,11 @@ function JurisdictionAndStandards({ data, c, refresh }: {
     <DarkPanel kicker="Global built environment intelligence"
       title={`${p.jurisdiction ? `${p.jurisdiction}, ` : ""}${p.country || "Country not recorded"} — ${p.currency} · ${p.unitSystem}`}
       sub="Each project reasons with its own country/jurisdiction context — for example Lagos with Nigerian context or Berlin with German, never borrowed blindly. Standards enter the library only from a named, dated source you record — ARCHSPHERE shows which version was used and where uncertainty remains, and never claims compliance because an agent said so."
-      action={<button type="button" className={bronzeBtn} onClick={() => start(null)}>Record a standard</button>}>
+      action={<button type="button" className={toolPrimaryBtn} onClick={() => start(null)}>Record a standard</button>}>
       <dl className="mb-4 grid grid-cols-2 gap-px overflow-hidden rounded-md border border-[var(--border)] bg-[var(--surface-3)] lg:grid-cols-4">
         {([
           ["Country", p.country || "Not recorded"],
-          ["Jurisdiction", p.jurisdiction || "Not recorded — add in Edit details"],
+          ["Jurisdiction", p.jurisdiction || "Not recorded — add in Project details"],
           ["Currency & units", `${p.currency} · ${p.unitSystem}`],
           ["Standards for this country", `${matching.length} on file · ${matching.filter((s) => s.status === "verified").length} verified`],
         ] as [string, string][]).map(([k, v]) => (
@@ -1054,7 +1054,7 @@ function JurisdictionAndStandards({ data, c, refresh }: {
           </DarkField>
           <ErrorLine error={error} />
           <div className="flex gap-2">
-            <button type="submit" disabled={save.isPending} className={bronzeBtn}>{save.isPending ? "Saving…" : "Save to library"}</button>
+            <button type="submit" disabled={save.isPending} className={toolPrimaryBtn}>{save.isPending ? "Saving…" : "Save to library"}</button>
             <button type="button" className={darkBtn} onClick={() => setOpen(false)}>Cancel</button>
           </div>
         </form>
@@ -1137,7 +1137,7 @@ function Submittals({ c, projectId, refresh }: { c: Connected; projectId: number
   return (
     <DarkPanel kicker="Central document & submittal control" title="Submittals — materials and shop drawings"
       sub="Nothing is ordered or built from an unapproved submittal. Awaiting reviews appear in Upcoming Actions with their reviewer and due date."
-      action={<button type="button" className={bronzeBtn} onClick={() => start(null)}>New submittal</button>}>
+      action={<button type="button" className={toolPrimaryBtn} onClick={() => start(null)}>New submittal</button>}>
       {open && (
         <form className="mb-4 grid gap-3 rounded-md border border-[var(--border)] bg-[var(--surface-3)] p-3.5"
           onSubmit={(e) => { e.preventDefault(); if (!form.title.trim()) { setError("Name the submittal."); return; } save.mutate(); }}>
@@ -1170,7 +1170,7 @@ function Submittals({ c, projectId, refresh }: { c: Connected; projectId: number
           </DarkField>
           <ErrorLine error={error} />
           <div className="flex gap-2">
-            <button type="submit" disabled={save.isPending} className={bronzeBtn}>{save.isPending ? "Saving…" : "Save submittal"}</button>
+            <button type="submit" disabled={save.isPending} className={toolPrimaryBtn}>{save.isPending ? "Saving…" : "Save submittal"}</button>
             <button type="button" className={darkBtn} onClick={() => setOpen(false)}>Cancel</button>
           </div>
         </form>
@@ -1264,7 +1264,7 @@ function Timeline({ c, goTab }: { c: Connected; goTab: (t: string) => void }) {
           {visible.map((t, i) => (
             <li key={`${t.date}-${t.kind}-${i}`} className="relative flex gap-3.5 pb-4 last:pb-0">
               <span className="relative flex w-5 shrink-0 justify-center" aria-hidden>
-                <span className="mt-1.5 h-2.5 w-2.5 rotate-45 bg-[var(--bronze-bright)]" />
+                <span className="mt-1.5 h-2.5 w-2.5 rotate-45 bg-[var(--accent)]" />
                 {i < visible.length - 1 && <span className="absolute bottom-[-4px] top-5 w-px bg-[var(--surface-3)]" />}
               </span>
               <div className="min-w-0 flex-1">

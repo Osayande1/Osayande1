@@ -1,12 +1,12 @@
 /**
  * Live map from OpenStreetMap raster tiles — no mapping library, just the
- * slippy-map tile maths (Web Mercator) and <img> tiles from
+ * slippy-map tile maths (Web Mercator) and <img decoding="async"> tiles from
  * tile.openstreetmap.org, with attribution. The tiles are the live map:
  * if they cannot load (no connection), the panel says so instead of
  * drawing a fake map. Drag to pan, buttons to zoom; nearby features from
  * the GIS snapshot are plotted as dots at their real offsets.
  */
-import { useCallback, useRef, useState, type PointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 
 export type GisMapFeature = { kind: string; name: string; distanceM: number; lat: number; lon: number };
 
@@ -43,9 +43,28 @@ export function GisMap({ lat, lon, features }: {
   const [loaded, setLoaded] = useState(false);
   const drag = useRef<{ x: number; y: number; lat: number; lon: number } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
+  /* The coordinate space is the box's real pixel size, so the project
+     marker stays centred on a phone as well as on desktop. */
+  const [box, setBox] = useState({ w: 640, h: 380 });
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0) setBox({ w: Math.round(r.width), h: Math.round(r.height) || 380 });
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const [hiddenKinds, setHiddenKinds] = useState<Set<string>>(new Set());
+  const kinds = [...new Set((features ?? []).map((f) => f.kind))];
+  const toggleKind = (k: string) =>
+    setHiddenKinds((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
 
-  const W = 640;
-  const H = 380;
+  const W = box.w;
+  const H = box.h;
   const cx = lonToX(centre.lon, zoom);
   const cy = latToY(centre.lat, zoom);
   const scale = TILE; // pixels per tile
@@ -76,10 +95,8 @@ export function GisMap({ lat, lon, features }: {
   const onMove = (e: PointerEvent) => {
     const d = drag.current;
     if (!d || !boxRef.current) return;
-    const rect = boxRef.current.getBoundingClientRect();
-    const scaleX = W / rect.width;
-    const dxTiles = ((e.clientX - d.x) * scaleX) / TILE;
-    const dyTiles = ((e.clientY - d.y) * scaleX) / TILE;
+    const dxTiles = (e.clientX - d.x) / TILE;
+    const dyTiles = (e.clientY - d.y) / TILE;
     const baseX = lonToX(d.lon, zoom) - dxTiles;
     const baseY = latToY(d.lat, zoom) - dyTiles;
     setCentre({
@@ -101,12 +118,25 @@ export function GisMap({ lat, lon, features }: {
 
   return (
     <div>
+      {kinds.length > 0 && (
+        <div className="mb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Map feature layers">
+          <span className="text-xs font-semibold text-[var(--dim)]">Map layers</span>
+          {kinds.map((k) => (
+            <button key={k} type="button" aria-pressed={!hiddenKinds.has(k)}
+              aria-label={`${hiddenKinds.has(k) ? "Show" : "Hide"} ${k} features on the map`}
+              onClick={() => toggleKind(k)}
+              className={`min-h-9 rounded-full px-3 text-xs font-bold ${!hiddenKinds.has(k) ? "bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-[var(--accent-soft)]" : "border border-[var(--border-strong)] text-[var(--dim)]"}`}>
+              {hiddenKinds.has(k) ? "○" : "◉"} {k[0]!.toUpperCase() + k.slice(1)}
+            </button>
+          ))}
+        </div>
+      )}
       <div ref={boxRef}
         className="relative h-[380px] w-full touch-none overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-2)] select-none"
-        role="img" aria-label={`Live OpenStreetMap map centred on ${lat.toFixed(4)}, ${lon.toFixed(4)}`}
+        role="group" aria-label={`Live OpenStreetMap map centred on ${lat.toFixed(4)}, ${lon.toFixed(4)}`}
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
         {tiles.map((t) => (
-          <img key={`${t.x}/${t.y}/${zoom}`} draggable={false}
+          <img decoding="async" key={`${t.x}/${t.y}/${zoom}`} draggable={false}
             src={`https://tile.openstreetmap.org/${zoom}/${t.x}/${t.y}.png`}
             alt="" width={TILE} height={TILE}
             className="absolute max-w-none"
@@ -115,11 +145,11 @@ export function GisMap({ lat, lon, features }: {
             onError={() => setFailed(true)} />
         ))}
         {/* nearby features */}
-        {(features ?? []).map((f, i) => {
+        {(features ?? []).filter((f) => !hiddenKinds.has(f.kind)).map((f, i) => {
           const p = toPx(f.lat, f.lon);
           if (p.x < -10 || p.x > W + 10 || p.y < -10 || p.y > H + 10) return null;
           const color = f.kind === "road" ? "var(--amber)" : f.kind === "water" ? "var(--accent)"
-            : f.kind === "building" ? "var(--bronze)" : f.kind === "rail" ? "var(--danger)" : "var(--success)";
+            : f.kind === "building" ? "var(--accent)" : f.kind === "rail" ? "var(--danger)" : "var(--success)";
           return (
             <span key={i} className="absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/80"
               style={{ left: p.x, top: p.y, background: color }} title={`${f.name} · ${f.distanceM} m`} />
@@ -133,17 +163,17 @@ export function GisMap({ lat, lon, features }: {
         <div className="absolute left-3 top-3 flex flex-col gap-1.5">
           <button type="button" aria-label="Zoom in" disabled={zoom >= MAX_ZOOM}
             onClick={() => setZoom((z) => Math.min(MAX_ZOOM, z + 1))}
-            className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/95 text-lg font-bold text-slate-800 shadow disabled:opacity-40">+</button>
+            className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/95 text-lg font-bold text-[#172B4D] shadow disabled:opacity-40">+</button>
           <button type="button" aria-label="Zoom out" disabled={zoom <= MIN_ZOOM}
             onClick={() => setZoom((z) => Math.max(MIN_ZOOM, z - 1))}
-            className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/95 text-lg font-bold text-slate-800 shadow disabled:opacity-40">−</button>
+            className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/95 text-lg font-bold text-[#172B4D] shadow disabled:opacity-40">−</button>
           <button type="button" aria-label="Re-centre on the project site" onClick={recenter}
-            className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/95 text-base font-bold text-slate-800 shadow">◎</button>
+            className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/95 text-base font-bold text-[#172B4D] shadow">◎</button>
         </div>
-        <div className="absolute bottom-3 left-3 rounded bg-white/90 px-2 py-1 font-mono text-[11px] text-slate-800 shadow">
-          <span className="inline-block h-[3px] bg-slate-800 align-middle" style={{ width: barPx }} /> {barLabel}
+        <div className="absolute bottom-3 left-3 rounded bg-white/90 px-2 py-1 font-mono text-[11px] text-[#172B4D] shadow">
+          <span className="inline-block h-[3px] bg-[#172B4D] align-middle" style={{ width: barPx }} /> {barLabel}
         </div>
-        <div className="absolute bottom-3 right-3 rounded bg-white/90 px-2 py-1 text-[11px] text-slate-700 shadow">
+        <div className="absolute bottom-3 right-3 rounded bg-white/90 px-2 py-1 text-[11px] text-[#526985] shadow">
           © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">OpenStreetMap</a> contributors
         </div>
         {failed && !loaded && (

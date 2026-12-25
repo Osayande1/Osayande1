@@ -273,7 +273,7 @@ export function Documents({ data, invalidate }: { data: Detail; invalidate: () =
               <PdfViewer src={preview.url} ariaLabel={`${preview.name} preview`}
                 className="max-h-[70vh] w-full overflow-auto" />
             ) : preview.mimeType.startsWith("image/") ? (
-              <img src={preview.url} alt={preview.name} className="max-h-[70vh] w-full rounded-md object-contain" />
+              <img decoding="async" src={preview.url} alt={preview.name} className="max-h-[70vh] w-full rounded-md object-contain" />
             ) : (
               <p className="text-sm text-[var(--dim)]">
                 This file type doesn't preview in the app.{" "}
@@ -414,7 +414,7 @@ function DocumentRow({ doc, reviews, previewing, onPreview, onNewVersion, refres
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-[11px] font-bold tracking-wide text-[var(--bronze-bright)]">{doc.docNumber}</span>
+            <span className="font-mono text-[11px] font-bold tracking-wide text-[var(--accent-soft)]">{doc.docNumber}</span>
             <span className="font-bold leading-snug">{doc.name}</span>
             <span className="rounded bg-[var(--surface-3)] px-1.5 py-0.5 font-mono text-[11px] font-bold tracking-wide text-[var(--dim)]">
               V{doc.version}
@@ -470,7 +470,7 @@ function DocumentRow({ doc, reviews, previewing, onPreview, onNewVersion, refres
             <input type="file" className="sr-only" id={`doc-version-${doc.id}`}
               onChange={(e) => { onNewVersion(e.target.files, doc.id); e.target.value = ""; }} />
             <label htmlFor={`doc-version-${doc.id}`}
-              className="inline-flex min-h-9 cursor-pointer items-center rounded-md border border-[color-mix(in_srgb,var(--bronze)_50%,transparent)] px-3 text-xs font-bold text-[var(--bronze-bright)] hover:border-[var(--bronze-bright)]">
+              className="inline-flex min-h-9 cursor-pointer items-center rounded-md border border-[color-mix(in_srgb,var(--accent)_50%,transparent)] px-3 text-xs font-bold text-[var(--accent-soft)] hover:border-[var(--accent)]">
               Upload new version
             </label>
           </>

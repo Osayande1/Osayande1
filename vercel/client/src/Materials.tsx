@@ -6,7 +6,7 @@ import { coordinationFlags, footprintOf, gfaOf, type Detail } from "./analysis";
 import { ErrorLine, errMsg } from "./ui";
 import {
   Bars, CHART_COLORS, DarkEmpty, DarkField, DarkPanel, Donut, LineChart, MeterBar, Model3D,
-  bronzeBtn, darkBtn, darkInput, useToolsInvalidate,
+  toolPrimaryBtn, darkBtn, darkInput, useToolsInvalidate,
 } from "./tools";
 
 /**
@@ -140,7 +140,7 @@ export function MaterialQuantity({ data, invalidate, goTab }: {
     const orders = data.procurement.filter((o) => m.match.test(o.item));
     if (orders.some((o) => o.status === "installed" || o.status === "delivered")) return ["On site", "bg-[color-mix(in_srgb,var(--success)_20%,transparent)] text-[var(--success)]"] as const;
     if (orders.some((o) => o.status === "ordered" || o.status === "in_transit")) return ["Ordered", "bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] text-[var(--accent-soft)]"] as const;
-    if (orders.length) return ["Quoted", "bg-[color-mix(in_srgb,var(--bronze)_20%,transparent)] text-[var(--bronze-bright)]"] as const;
+    if (orders.length) return ["Quoted", "bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] text-[var(--accent-soft)]"] as const;
     if (data.boq.some((b) => b.source === "Material model" && b.description.toLowerCase().startsWith(m.name.toLowerCase())))
       return ["In the BOQ", "bg-[var(--surface-3)] text-[var(--text)]"] as const;
     return ["Not priced", "bg-[var(--surface-3)] text-[var(--dim)]"] as const;
@@ -185,7 +185,7 @@ export function MaterialQuantity({ data, invalidate, goTab }: {
           <button type="button" onClick={() => setShowAssumptions((s) => !s)} aria-expanded={showAssumptions} className={darkBtn}>
             {showAssumptions ? "Hide assumptions" : "Assumptions"}
           </button>
-          <button type="button" disabled={!priced.length || sync.isPending} onClick={() => sync.mutate()} className={bronzeBtn}>
+          <button type="button" disabled={!priced.length || sync.isPending} onClick={() => sync.mutate()} className={toolPrimaryBtn}>
             {sync.isPending ? "Syncing…" : `Sync ${priced.length || ""} priced lines to the BOQ`}
           </button>
         </div>
@@ -218,7 +218,7 @@ export function MaterialQuantity({ data, invalidate, goTab }: {
             A dashboard that shows concrete and rebar for a building nobody has drawn is decoration.
             Draw the rooms in Studio and this panel measures the real thing, with its working shown.
           </p>
-          <button type="button" onClick={() => goTab("studio")} className={`${bronzeBtn} mt-3`}>Draw the model</button>
+          <button type="button" onClick={() => goTab("studio")} className={`${toolPrimaryBtn} mt-3`}>Draw the model</button>
         </DarkEmpty>
       ) : (
         <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)_minmax(0,4fr)]">
@@ -236,7 +236,7 @@ export function MaterialQuantity({ data, invalidate, goTab }: {
                   const active = picked === m.key;
                   return (
                     <tr key={m.key} onClick={() => setPicked(active ? null : m.key)}
-                      className={`cursor-pointer border-t border-[var(--border)] ${active ? "bg-[color-mix(in_srgb,var(--bronze)_12%,transparent)]" : "hover:bg-[var(--surface-3)]"}`}>
+                      className={`cursor-pointer border-t border-[var(--border)] ${active ? "bg-[color-mix(in_srgb,var(--accent)_12%,transparent)]" : "hover:bg-[var(--surface-3)]"}`}>
                       <td className="py-2.5 pr-2">
                         <span className="flex items-center gap-2 font-semibold">
                           <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: m.color }} aria-hidden />
@@ -283,7 +283,7 @@ export function MaterialQuantity({ data, invalidate, goTab }: {
                       placeholder="From a real quotation" className={darkInput} />
                   </DarkField>
                   {rateOf(selected) > 0 && (
-                    <p className="pb-2.5 font-mono text-sm font-bold text-[var(--bronze-bright)]">
+                    <p className="pb-2.5 font-mono text-sm font-bold text-[var(--accent-soft)]">
                       = {money(p.currency, selected.quantity * rateOf(selected))}
                     </p>
                   )}
@@ -322,7 +322,7 @@ export function MaterialQuantity({ data, invalidate, goTab }: {
                     : "Average material confidence, with a clean coordination run behind it."} />
               </div>
               <div className="rounded-lg border border-[var(--border)] px-4 py-3">
-                <MeterBar label="Project progress" pct={progress} color="var(--bronze)"
+                <MeterBar label="Project progress" pct={progress} color="var(--accent)"
                   note={data.schedule.length
                     ? `Mean of ${data.schedule.length} programme phases. The 4D view in Build shows which rooms each phase is building.`
                     : "No programme yet — phases in Build will drive this."} />

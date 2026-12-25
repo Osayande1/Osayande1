@@ -73,7 +73,7 @@ export function AiTestSuite({ projectId, onOpenConversation }: {
         <div className="px-4 py-4">
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" disabled={runAll.isPending} onClick={() => runAll.mutate()}
-              className="min-h-11 rounded-md bg-[var(--bronze)] px-5 text-sm font-bold text-[var(--on-bronze)] hover:bg-[var(--bronze-bright)] disabled:opacity-60">
+              className="min-h-11 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)] hover:bg-[var(--accent-strong)] disabled:opacity-60">
               {runAll.isPending ? "Running…" : "Run all checks (no credit)"}
             </button>
             {summary && (
@@ -109,7 +109,7 @@ export function AiTestSuite({ projectId, onOpenConversation }: {
 
           {categories.map((category) => (
             <div key={category} className="mt-5">
-              <h3 className="text-xs font-semibold text-[var(--bronze-bright)]">
+              <h3 className="text-xs font-semibold text-[var(--accent-soft)]">
                 {category.toUpperCase()}
               </h3>
               <ul className="mt-2 space-y-2">

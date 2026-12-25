@@ -6,7 +6,7 @@ import { coordinationFlags, type Detail } from "../analysis";
 import { ApprovalsPanel, useProjectRecord, useRecordInvalidate } from "../ProjectRecord";
 import { BimExplorer, CoordinationTopics, FederatedModels } from "../BimExplorer";
 import { DeleteBtn, Empty, ErrorLine, FIELDS, Panel, ProgressBar, SeverityChip, errMsg, ghostBtn, inputCls, primaryBtn } from "../ui";
-import { InspectorPanel, InspectorRows, KpiStrip, RailPanel, RailSection, TreeButton, Workbench, jumpTo } from "../DivisionChrome";
+import { InspectorPanel, InspectorRows, KpiStrip, RailPanel, RailSection, SummaryStrip, ToolRibbon, TreeButton, Workbench, jumpTo } from "../DivisionChrome";
 
 type Check = Detail["checks"][number];
 const STATUS: { id: Check["status"]; label: string; cls: string }[] = [
@@ -65,17 +65,58 @@ export function EngineeringDivision({ data, invalidate, goTab }: {
   const highFlags = flags.filter((f) => f.severity === "high").length;
 
   const openIssues = (record.data?.issues ?? []).filter((i) => i.status !== "closed" && i.status !== "resolved");
-  const DISCIPLINES: { label: string; system: SystemId }[] = [
+  const DISCIPLINES: { label: string; system: SystemId; jump?: string }[] = [
     { label: "Structural", system: "structural" },
     { label: "Civil", system: "civil" },
     { label: "Electrical", system: "electrical" },
     { label: "Mechanical", system: "mechanical" },
-    { label: "HVAC", system: "mechanical" },
+    { label: "HVAC", system: "mechanical", jump: "engineering-calcs" },
     { label: "Plumbing", system: "plumbing" },
-    { label: "Fire", system: "fire" },
+    { label: "Drainage", system: "drainage" },
+    { label: "Fire protection", system: "fire" },
   ];
+  const [railPick, setRailPick] = useState<string>("All disciplines");
   return (
     <div className="space-y-3">
+      {/* Engineering organised by the work itself: analysis, calculations,
+          validation and coordination — each jump lands on its real panel. */}
+      <ToolRibbon label="Engineering tools" groups={[
+        { label: "Analysis", tools: [
+          { label: "Clash review", onClick: () => jumpTo("engineering-clash") },
+          { label: "BIM Explorer", onClick: () => jumpTo("bim-explorer") },
+        ]},
+        { label: "Calculations", tools: [
+          { label: "Calculation sheets", onClick: () => jumpTo("engineering-calcs") },
+          { label: "Frame analysis", onClick: () => jumpTo("engineering-frame") },
+          { label: "Equipment schedule", onClick: () => jumpTo("engineering-equipment") },
+        ]},
+        { label: "Validation", tools: [
+          { label: "Checks register", onClick: () => jumpTo("engineering-checks") },
+          { label: "Approvals", onClick: () => jumpTo("engineering-approvals") },
+        ]},
+        { label: "Coordination", tools: [
+          { label: "Topics & issues", onClick: () => jumpTo("coordination-topics") },
+          { label: "Fix in Studio", onClick: () => goTab("studio") },
+        ]},
+      ]} />
+      <SummaryStrip label="Engineering verdict"
+        tone={failed || highFlags ? "danger" : applicable.length && passed === applicable.length && !flags.length ? "success" : "warning"}
+        verdict={applicable.length === 0
+          ? "No checks recorded yet — validation has nothing to verify"
+          : failed
+            ? `${failed} failed check${failed === 1 ? "" : "s"} need${failed === 1 ? "s" : ""} a named checker`
+            : highFlags
+              ? `${highFlags} high-severity coordination flag${highFlags === 1 ? "" : "s"} open`
+              : passed === applicable.length
+                ? "Every applicable check passes"
+                : `${passed} of ${applicable.length} checks passed`}
+        detail="Preliminary calculation sheets show method, assumptions and units — never certified design"
+        action={(
+          <button type="button" onClick={() => jumpTo("engineering-checks")}
+            className="min-h-10 shrink-0 rounded-md bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--on-accent)]">
+            Open checks register ↓
+          </button>
+        )} />
       <KpiStrip items={[
         { label: "Coordination flags", value: String(flags.length), note: highFlags ? `${highFlags} high severity` : "Nothing severe", tone: highFlags ? "danger" : undefined },
         { label: "Checks passed", value: applicable.length ? `${passed} / ${applicable.length}` : "—", note: applicable.length ? "In the register below" : "Register empty" },
@@ -83,27 +124,27 @@ export function EngineeringDivision({ data, invalidate, goTab }: {
         { label: "Open issues", value: String(openIssues.length), note: openIssues.length ? "In coordination topics" : "Nothing open", tone: openIssues.length ? "warning" : undefined },
       ]} />
 
-      <Workbench label="Engineering workbench"
+      <Workbench label="Engineering workbench" wideCentre
         left={
           <RailPanel title="Disciplines" sub="Pick a discipline — the register and coordination follow.">
             <RailSection label="Discipline">
-              <TreeButton label="All disciplines" active={system === "all"} badge={String(checks.length)}
-                onClick={() => setSystem("all")} />
+              <TreeButton label="All disciplines" active={railPick === "All disciplines"} badge={String(checks.length)}
+                onClick={() => { setRailPick("All disciplines"); setSystem("all"); }} />
               {DISCIPLINES.map((d) => {
                 const mine = checks.filter((c) => c.system === d.system);
                 const bad = mine.filter((c) => c.status === "fail").length;
                 return (
-                  <TreeButton key={d.label} label={d.label} active={system === d.system}
+                  <TreeButton key={d.label} label={d.label} active={railPick === d.label}
                     meta={bad ? `${bad} FAILED` : mine.length ? `${mine.filter((c) => c.status === "pass").length}/${mine.filter((c) => c.status !== "na").length}` : "NO REGISTER"}
-                    onClick={() => { setSystem(d.system); jumpTo("engineering-checks"); }} />
+                    onClick={() => { setRailPick(d.label); setSystem(d.system); jumpTo(d.jump ?? "engineering-checks"); }} />
                 );
               })}
             </RailSection>
             <RailSection label="Other systems">
               {SYSTEMS.filter((sys) => !DISCIPLINES.some((d) => d.system === sys.id)).map((sys) => (
-                <TreeButton key={sys.id} label={sys.name} active={system === sys.id} dim
+                <TreeButton key={sys.id} label={sys.name} active={railPick === sys.name} dim
                   badge={String(checks.filter((c) => c.system === sys.id).length)}
-                  onClick={() => { setSystem(sys.id); jumpTo("engineering-checks"); }} />
+                  onClick={() => { setRailPick(sys.name); setSystem(sys.id); jumpTo("engineering-checks"); }} />
               ))}
             </RailSection>
             <div className="space-y-1 px-1.5 pb-1">
@@ -120,8 +161,8 @@ export function EngineeringDivision({ data, invalidate, goTab }: {
         }
         centre={<>
       <Panel title="Discipline coordination"
-        sub="Each system against the same architectural model: what's been checked, what files and revisions back it, and what's still an empty promise. Structural and MEP authoring needs specialist engines, so ARCHSPHERE coordinates and records here — it doesn't calculate beams.">
-        <ul className="mt-4 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+        sub="Each system against the same architectural model: what's been checked, what files and revisions back it, and what's still an empty promise. Preliminary calculation sheets and frame analysis run below with method and assumptions shown; certified design stays with the named engineer.">
+        <ul className="mt-4 grid gap-2.5 sm:grid-cols-2 2xl:grid-cols-3">
           {SYSTEMS.map((sys) => {
             const mine = checks.filter((c) => c.system === sys.id);
             const pass = mine.filter((c) => c.status === "pass").length;
@@ -134,8 +175,8 @@ export function EngineeringDivision({ data, invalidate, goTab }: {
             return (
               <li key={sys.id}>
                 <button type="button" onClick={() => setSystem(sys.id)} aria-pressed={system === sys.id}
-                  className={`h-full w-full rounded-xl border px-4 py-3 text-left ${system === sys.id ? "border-[var(--bronze)] bg-[var(--surface-3)] text-[var(--text)]" : "border-[var(--border)] hover:border-[var(--bronze)]"}`}>
-                  <span className={`text-xs font-semibold ${system === sys.id ? "text-[var(--bronze-bright)]" : "text-[var(--accent)]"}`}>
+                  className={`h-full w-full rounded-xl border px-4 py-3 text-left ${system === sys.id ? "border-[var(--accent)] bg-[var(--surface-2)] text-[var(--text)]" : "border-[var(--border)] hover:border-[var(--accent)]"}`}>
+                  <span className="text-xs font-semibold text-[var(--accent-soft)]">
                     {mine.length ? `${pass}/${applicableSys} CHECKS PASSED` : "NO REGISTER YET"}
                     {fail ? ` · ${fail} FAILED` : ""}
                   </span>
@@ -143,6 +184,11 @@ export function EngineeringDivision({ data, invalidate, goTab }: {
                   <span className={`mt-1 block text-[13px] leading-relaxed ${system === sys.id ? "text-[var(--dim)]" : "text-[var(--dim)]"}`}>
                     {sysFlags.length ? `${sysFlags.length} live flag${sysFlags.length === 1 ? "" : "s"} from the model. ` : "No live flags. "}
                     {sysIssues.length ? `${sysIssues.length} open issue${sysIssues.length === 1 ? "" : "s"}.` : "No open issues."}
+                  </span>
+                  <span className="mt-2 block">
+                    <ProgressBar pct={applicableSys ? (pass / applicableSys) * 100 : 0}
+                      color={fail ? "var(--danger)" : "var(--accent)"}
+                      label={`${sys.name} validation: ${applicableSys ? `${pass} of ${applicableSys} checks passed` : "no register yet"}`} />
                   </span>
                 </button>
               </li>
@@ -155,7 +201,7 @@ export function EngineeringDivision({ data, invalidate, goTab }: {
         </p>
       </Panel>
 
-      <Panel title="Clash review — automated coordination run"
+      <Panel id="engineering-clash" title="Clash review — automated coordination run"
         sub="ARCHSPHERE reads the Studio model against Site constraints, type profile, coordinates/weather and recorded limits — clashes, coverage/setback breaches, spans, stacking, vertical transport and missing information. Fix the model and flags clear themselves.">
         {flags.length === 0 ? (
           <div className="mt-4 rounded-xl bg-[color-mix(in_srgb,var(--success)_10%,transparent)] px-5 py-4">
@@ -217,7 +263,7 @@ export function EngineeringDivision({ data, invalidate, goTab }: {
       </Panel>
 
       <Panel id="engineering-checks" title="Engineering checks register"
-        sub="The professional sign-off list — structural, civil, electrical, mechanical, plumbing and fire. Load the standard checks for a system, then work through them with the engineers who own them.">
+        sub="The professional sign-off list — structural, civil, electrical, mechanical, HVAC, plumbing, drainage and fire protection. Load the standard checks for a system, then work through them with the engineers who own them.">
         {applicable.length > 0 && (
           <div className="mt-4">
             <div className="flex justify-between font-mono text-xs text-[var(--dim)]">
@@ -240,7 +286,7 @@ export function EngineeringDivision({ data, invalidate, goTab }: {
                 className={`min-h-10 rounded-full px-4 text-sm font-semibold ${system === s.id ? "bg-[var(--ink)] text-[var(--text)]" : "border border-[var(--border)]"}`}>
                 {s.name}
                 {mine.length > 0 && <span className="ml-1.5 font-mono text-[11px] opacity-70">{mine.filter((c) => c.status === "pass").length}/{mine.filter((c) => c.status !== "na").length}</span>}
-                {bad > 0 && <span className="ml-1.5 rounded-full bg-red-500 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white">{bad}</span>}
+                {bad > 0 && <span className="ml-1.5 rounded-full bg-[var(--danger)] px-1.5 py-0.5 font-mono text-[11px] font-bold text-white">{bad}</span>}
               </button>
             );
           })}

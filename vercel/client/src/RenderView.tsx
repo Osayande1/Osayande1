@@ -449,7 +449,7 @@ export function RenderView({ data, elements }: { data: Detail; elements: Element
             <option value={4096}>4096 px</option>
           </select>
         </label>
-        <button type="button" disabled={exporting} onClick={exportPng} className="min-h-10 rounded-lg bg-[var(--bronze)] px-4 text-sm font-bold text-[var(--on-bronze)] disabled:opacity-50">
+        <button type="button" disabled={exporting} onClick={exportPng} className="min-h-10 rounded-lg bg-[var(--accent)] px-4 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50">
           {exporting ? "Rendering…" : "Export PNG"}
         </button>
         <button type="button" onClick={exportObj} className="min-h-10 rounded-lg border border-[var(--border)] px-4 text-sm font-semibold">

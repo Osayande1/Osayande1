@@ -18,15 +18,21 @@ export function jumpTo(id: string) {
 /** Three-column workbench: left rail, centre work, right inspector.
     Phone stacks rail → centre → inspector; tablet keeps rail + centre
     with the inspector full-width below; desktop shows all three. */
-export function Workbench({ left, centre, right, label }: {
+export function Workbench({ left, centre, right, label, centreFirst = false, wideCentre = false }: {
   left?: ReactNode; centre: ReactNode; right?: ReactNode; label: string;
+  /** Canvas divisions (Site): the centre stays the visual centre at xl —
+      the inspector drops below instead of squeezing the canvas. */
+  /** Canvas-first divisions (Site): on phone the centre work — the map —
+      comes before the layer rail and inspector; desktop keeps three zones. */
+  centreFirst?: boolean;
+  wideCentre?: boolean;
 }) {
   return (
     <div aria-label={label}
-      className="grid items-start gap-3 lg:grid-cols-[228px_minmax(0,1fr)] xl:grid-cols-[240px_minmax(0,1fr)_304px]">
-      {left && <div className="min-w-0 lg:sticky lg:top-16">{left}</div>}
-      <div className="min-w-0 space-y-3">{centre}</div>
-      {right && <div className="min-w-0 lg:col-span-2 xl:col-span-1 xl:sticky xl:top-16">{right}</div>}
+      className={`grid items-start gap-3 lg:grid-cols-[228px_minmax(0,1fr)] ${wideCentre ? "2xl:grid-cols-[240px_minmax(0,1fr)_304px]" : "xl:grid-cols-[240px_minmax(0,1fr)_304px]"}`}>
+      {left && <div className={`min-w-0 lg:sticky lg:top-16 ${centreFirst ? "order-2 lg:order-1" : ""}`}>{left}</div>}
+      <div className={`min-w-0 space-y-3 ${centreFirst ? "order-1 lg:order-2" : ""}`}>{centre}</div>
+      {right && <div className={`min-w-0 lg:col-span-2 ${wideCentre ? "2xl:col-span-1 2xl:sticky 2xl:top-16" : "xl:col-span-1 xl:sticky xl:top-16"} ${centreFirst ? "order-3" : ""}`}>{right}</div>}
     </div>
   );
 }
@@ -297,7 +303,7 @@ export function SegmentedTabs({ tabs, active, onPick, label }: {
     <div className="app-ribbon flex flex-wrap gap-1 p-1" role="tablist" aria-label={label}>
       {tabs.map((t) => (
         <button key={t.id} type="button" role="tab" aria-selected={active === t.id} onClick={() => onPick(t.id)}
-          className={`min-h-10 flex-1 whitespace-nowrap rounded-md px-3 text-[13px] font-bold transition-colors sm:flex-none ${
+          className={`min-h-11 min-w-0 flex-1 break-words rounded-md px-3 text-[13px] font-bold leading-tight transition-colors sm:flex-none ${
             active === t.id
               ? "bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-[var(--text)] shadow-[inset_0_-2px_0_var(--accent)]"
               : "text-[var(--dim)] hover:bg-[var(--surface-3)] hover:text-[var(--text)]"}`}>

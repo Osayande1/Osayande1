@@ -80,10 +80,10 @@ export function ProviderStatusBanner({ providers, isOwner }: { providers: Provid
     );
   }
   return (
-    <p role="status" className="rounded-md border border-[color-mix(in_srgb,var(--bronze)_60%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_10%,transparent)] px-4 py-3 text-sm leading-relaxed text-[var(--bronze-bright)]">
+    <p role="status" className="rounded-md border border-[color-mix(in_srgb,var(--accent)_60%,transparent)] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] px-4 py-3 text-sm leading-relaxed text-[var(--accent-soft)]">
       <strong>NOT CONNECTED — no payment provider is connected yet.</strong> Paystack is not
-      connected until you paste your own pk_test_… or pk_live_… publishable key below and save
-      it; the Connect button does nothing without that key. Choosing a paid plan issues an invoice
+      connected until the founder saves a pk_test_… or pk_live_… publishable key
+      {isOwner ? " below" : ""}. Choosing a paid plan issues an invoice
       showing the exact amount first, and the plan activates when payment is confirmed — ARCHSPHERE
       never pretends a card was charged.{" "}
       {isOwner
@@ -136,7 +136,7 @@ export function ConnectProviderPanel() {
         {(providers.data?.providers ?? []).map((p) => (
           <button key={p.provider} type="button" aria-pressed={provider === p.provider}
             onClick={() => { setProvider(p.provider as "paystack" | "flutterwave"); setCurrencies(p.currencies.join(", ") || "NGN"); setBusinessName(p.businessName || "ARCHSPHERE"); setEnabled(p.publicKeyMasked ? p.enabled : true); setConfirmDisconnect(false); setError(""); }}
-            className={`rounded-md border px-3.5 py-3 text-left ${provider === p.provider ? "border-[var(--bronze-bright)] bg-[color-mix(in_srgb,var(--bronze)_10%,transparent)]" : "border-[var(--border)] bg-[var(--surface-3)]"}`}>
+            className={`rounded-md border px-3.5 py-3 text-left ${provider === p.provider ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)]" : "border-[var(--border)] bg-[var(--surface-3)]"}`}>
             <span className="flex items-center justify-between gap-2">
               <span className="font-bold">{p.name}</span>
               <span className={`rounded-full border px-2.5 py-1 font-mono text-[11px] font-extrabold tracking-wide ${p.connected ? "border-[color-mix(in_srgb,var(--success)_50%,transparent)] text-[var(--success)]" : "border-[color-mix(in_srgb,var(--warning-text)_60%,transparent)] bg-[color-mix(in_srgb,var(--warning-text)_10%,transparent)] text-[var(--warning-text)]"}`}>
@@ -222,7 +222,7 @@ export function ConnectProviderPanel() {
         <ol className="mt-1.5 list-decimal space-y-1 pl-5 text-sm leading-relaxed text-[var(--dim)]">
           <li><strong className="text-[var(--text)]">Your own Paystack account</strong> (primary for NGN) or Flutterwave account, created and business-verified by you in the provider's own dashboard. ARCHSPHERE cannot create it for you and has no provider account of its own.</li>
           <li><strong className="text-[var(--text)]">Your publishable key only</strong> — Paystack pk_test_… to test, pk_live_… for real money; Flutterwave FLWPUBK_TEST-… / FLWPUBK-…. Paste it in the box above. That is the only key ARCHSPHERE ever stores.</li>
-          <li><strong className="text-[var(--text)]">A test payment first.</strong> In test mode, pay a test invoice with the provider's published test card (Paystack: 4084084084084081, CVV 408, any future expiry). The plan activates only after the provider confirms the exact amount, currency and reference server-to-server. Only then switch to the live publishable key.</li>
+          <li><strong className="text-[var(--text)]">A test payment is recommended first.</strong> In test mode, pay a test invoice with the provider's published test card (Paystack: 4084084084084081, CVV 408, any future expiry), then switch to the live publishable key. A live key saved directly also opens live checkout — either way, the plan activates only after the provider confirms the exact amount, currency and reference server-to-server.</li>
           <li><strong className="text-[var(--text)]">Your secret key, once, for verification only.</strong> When a customer pays, the founder pastes the secret key (sk_… / FLWSECK…) into the verify box for that one payment. It is used once, server-to-server, and never stored, logged or shown.</li>
         </ol>
         <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">
@@ -243,28 +243,12 @@ export function PayInvoiceButtons({ invoiceId, amount, currency, providers, onDo
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const paymentStatus = useQuery({
-    queryKey: ["payment-status"],
-    queryFn: () => api.getPaymentStatus({}),
-  });
-  const readiness = new Map((paymentStatus.data?.providers ?? []).map((p) => [p.provider, p]));
-  // Live checkout is only presented after a verified test checkout;
-  // test-mode checkout is how that checklist gets passed.
+  // A saved key with checkout enabled is payable: test mode for test
+  // payments, live mode for real ones. The plan activates only after
+  // the provider verifies the payment server-to-server.
   const usable = providers.filter((p) =>
-    p.connected && p.currencies.includes(currency)
-    && (p.mode === "test" || readiness.get(p.provider)?.payableOnline));
-  const gatedLive = providers.filter((p) =>
-    p.connected && p.mode === "live" && p.currencies.includes(currency)
-    && !readiness.get(p.provider)?.payableOnline);
-  if (!usable.length && !gatedLive.length) return null;
-  if (!usable.length)
-    return (
-      <span role="status" className="text-[13px] leading-relaxed text-[var(--warning-text)]">
-        {gatedLive.map((p) => p.name).join(" / ")} is in live mode but no test checkout has been
-        verified yet, so this invoice is not payable online. It stays invoice-first until the
-        test-checkout checklist in Billing passes.
-      </span>
-    );
+    p.connected && p.currencies.includes(currency));
+  if (!usable.length) return null;
 
   const pay = async (provider: ProviderInfo) => {
     setBusy(provider.provider); setError("");
@@ -383,7 +367,7 @@ export function PaymentAttemptsPanel({ attempts, founder }: { attempts: PaymentA
             <li key={a.id} className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3.5 py-3">
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 <span className="font-bold">{a.providerName} · {a.currency} {a.amount.toLocaleString()}</span>
-                <span className={`font-mono text-[11px] font-bold tracking-wide ${a.status === "verified" ? "text-[var(--success)]" : a.status === "failed" ? "text-[var(--danger-soft)]" : "text-[var(--bronze-bright)]"}`}>
+                <span className={`font-mono text-[11px] font-bold tracking-wide ${a.status === "verified" ? "text-[var(--success)]" : a.status === "failed" ? "text-[var(--danger-soft)]" : "text-[var(--accent-soft)]"}`}>
                   {(ATTEMPT_LABEL[a.status] ?? a.status).toUpperCase()}
                 </span>
                 <span className="ml-auto font-mono text-[11px] text-[var(--dim)]">{fmtDate(a.createdAt.slice(0, 10))}</span>

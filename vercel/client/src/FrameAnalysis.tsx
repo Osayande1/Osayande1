@@ -278,13 +278,13 @@ export function FrameAnalysis({ data, invalidate }: { data: Detail; invalidate: 
           <input value={checkedBy} onChange={(e) => setCheckedBy(e.target.value)} className={inputCls} placeholder="Leave blank for a draft" {...FIELDS.runFrameAnalysis.checkedBy} />
         </Field>
         <label className="flex min-h-11 items-end gap-2 pb-1 text-sm">
-          <input type="checkbox" checked={saveSheet} onChange={(e) => setSaveSheet(e.target.checked)} className="h-5 w-5 accent-[var(--bronze)]" />
+          <input type="checkbox" checked={saveSheet} onChange={(e) => setSaveSheet(e.target.checked)} className="h-5 w-5 accent-[var(--accent)]" />
           Save as a calculation sheet
         </label>
       </div>
       {isBeam && (
         <label className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-          <input type="checkbox" checked={envelopeOn} onChange={(e) => setEnvelopeOn(e.target.checked)} className="h-5 w-5 accent-[var(--bronze)]" />
+          <input type="checkbox" checked={envelopeOn} onChange={(e) => setEnvelopeOn(e.target.checked)} className="h-5 w-5 accent-[var(--accent)]" />
           <span>Run the ULS / SLS envelope — Dead and Live as separate cases: <span className="font-mono">ULS 1.35×Dead + 1.5×Live</span> and <span className="font-mono">SLS 1.0×Dead + 1.0×Live</span>. The main results below are the ULS run; the envelope table shows the worst value per member across both.</span>
         </label>
       )}
@@ -300,7 +300,7 @@ export function FrameAnalysis({ data, invalidate }: { data: Detail; invalidate: 
       {results && (
         <div className="mt-5 space-y-5">
           <div>
-            <p className="text-xs font-semibold text-[var(--bronze-bright)]">
+            <p className="text-xs font-semibold text-[var(--accent-soft)]">
               RESULTS · {resultTitle.toUpperCase()} · PRELIMINARY
             </p>
             <div className="mt-2 grid gap-3 sm:grid-cols-3">
@@ -353,7 +353,7 @@ export function FrameAnalysis({ data, invalidate }: { data: Detail; invalidate: 
           </div>
 
           <div className="overflow-x-auto">
-            <p className="text-xs font-semibold text-[var(--bronze-bright)]">Deflection checks — guidance limits, not a code check</p>
+            <p className="text-xs font-semibold text-[var(--accent-soft)]">Deflection checks — guidance limits, not a code check</p>
             <table className="mt-2 w-full min-w-[560px] border-collapse text-sm">
               <thead>
                 <tr className="text-left text-xs font-semibold text-[var(--dim)]">
@@ -389,7 +389,7 @@ export function FrameAnalysis({ data, invalidate }: { data: Detail; invalidate: 
 
           {envelope && (
             <div className="overflow-x-auto">
-              <p className="text-xs font-semibold text-[var(--bronze-bright)]">
+              <p className="text-xs font-semibold text-[var(--accent-soft)]">
                 LOAD ENVELOPE — WORST VALUE PER MEMBER ACROSS {envelope.combinationNames.join(" · ").toUpperCase()}
               </p>
               <table className="mt-2 w-full min-w-[560px] border-collapse text-sm">
@@ -423,7 +423,7 @@ export function FrameAnalysis({ data, invalidate }: { data: Detail; invalidate: 
           {member && member.samples.length > 1 && (
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <p className="text-xs font-semibold text-[var(--bronze-bright)]">Bending moment diagram</p>
+                <p className="text-xs font-semibold text-[var(--accent-soft)]">Bending moment diagram</p>
                 {results.members.length > 1 && (
                   <select aria-label="Member for the moment diagram" value={member.id} onChange={(e) => setMemberId(e.target.value)} className={`${inputCls} w-auto py-1`}>
                     {results.members.map((m) => <option key={m.id} value={m.id}>{m.id}</option>)}
@@ -465,7 +465,7 @@ export function FrameAnalysis({ data, invalidate }: { data: Detail; invalidate: 
 
       {runs.length > 0 && (
         <div className="mt-6">
-          <p className="text-xs font-semibold text-[var(--bronze-bright)]">PAST FRAME RUNS · {runs.length}</p>
+          <p className="text-xs font-semibold text-[var(--accent-soft)]">PAST FRAME RUNS · {runs.length}</p>
           <ul className="mt-2 divide-y divide-[var(--border)]">
             {runs.map((r) => {
               const summary = parseRunSummary(r.results);

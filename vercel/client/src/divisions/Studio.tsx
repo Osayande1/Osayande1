@@ -396,16 +396,6 @@ export function StudioDivision({ data, invalidate, goTab }: {
 
   return (
     <div className="space-y-3">
-      {/* Phone: the model comes first — stats and strips return at md. */}
-      <div className="hidden md:block"><Stats items={[
-        ["Modelled area", gfa ? `${fmtArea(gfa)}` : `No ${unitWord} yet`, `${rooms.length} ${unitWord} modelled`],
-        ["Footprint", footprint ? `${footprint.toFixed(0)} m²` : "—",
-          metrics.plotArea && footprint ? `${((footprint / metrics.plotArea) * 100).toFixed(0)}% of plot` : undefined],
-        ["Levels modelled", rooms.length ? String(Math.max(...rooms.map((r) => r.floor)) + 1) : "0", p.floors ? `${p.floors} planned` : undefined],
-        ["Clashes", String(clashing.size ? coordinationFlags(data).filter((f) => f.key.startsWith("clash-")).length : 0),
-          clashing.size ? "See Engineering" : "Plan is clean"],
-      ]} /></div>
-
       <ToolRibbon label="Studio tools" groups={[
         { label: "Draw", tools: [
           { label: "Draw wall", active: wallMode, onClick: () => { setWallMode((m) => !m); setWallStart(null); setWallPreview(null); setMeasureMode(false); setMeasurePts([]); jumpTo("studio-plan"); } },
@@ -422,30 +412,16 @@ export function StudioDivision({ data, invalidate, goTab }: {
           { label: "Takeoff", onClick: () => jumpTo("studio-takeoff") },
         ]},
         { label: "View", tools: [
-          { label: "Plan", onClick: () => jumpTo("studio-plan") },
-          { label: "3D", onClick: () => jumpTo("studio-viewport") },
+          { label: "2D plan", onClick: () => jumpTo("studio-plan") },
+          { label: "3D model", onClick: () => jumpTo("studio-viewport") },
+          { label: "Elevations & section", onClick: () => jumpTo("studio-sheets") },
+          { label: "Site plan", onClick: () => jumpTo("studio-sheets") },
           { label: "Render", onClick: () => jumpTo("studio-render") },
-          { label: "Sheets", onClick: () => jumpTo("studio-sheets") },
+          { label: "Drawing register", onClick: () => jumpTo("studio-sheets") },
+          { label: "Revisions", onClick: () => jumpTo("studio-revisions") },
         ]},
       ]} />
-      <div className="hidden md:block"><InfoStrip tool={wallMode ? "Draw wall" : measureMode ? "Measure" : selected ? `Selected · ${selected.name}` : selectedWall ? `Selected · ${selectedWall.name}` : "Select"}>
-        <InfoItem label="Level" value={linear ? `Level ${floor}` : `${floorName(floor)} floor`} />
-        <InfoItem label="Snap" value={snapStep === 0 ? "Off" : `${snapStep * 1000} mm`} />
-        <InfoItem label="Scale" value="1 square = 1 m" />
-        <InfoItem label="Selection" value={selected ? `${selected.width} × ${selected.length} m · ${(selected.width * selected.length).toFixed(1)} m²`
-          : selectedWall ? `${wallLength(selectedWall).toFixed(2)} m · ${selectedWall.thicknessMm} mm · ${selectedWall.role.replace(/_/g, " ")}`
-          : `${floorRooms.length} ${unitWord} · ${floorWalls.length} walls on this level`} />
-        {wallMode && <span className="text-xs text-[var(--dim)]">{wallStart ? "Tap the end point — ends snap to grid, wall ends and room corners." : "Tap the start point on the plan."}</span>}
-        {measureMode && <span className="text-xs text-[var(--dim)]">Tap two points on the plan.</span>}
-      </InfoStrip></div>
-      <div className="hidden md:block"><PipelineStrip steps={[
-        { label: "Model", state: rooms.length ? `${rooms.length} ${unitWord} · ${gfa.toFixed(0)} m²` : "Nothing modelled yet", onClick: () => jumpTo("studio-plan") },
-        { label: "Saved view", state: savedView ? (viewModified ? "Modified — restore below" : "Saved on the project record") : deviceSavedView ? "On this device only — move it below" : "Not saved yet", onClick: () => jumpTo("studio-plan") },
-        { label: "Sheet", state: rooms.length ? "Title block fed from the record" : "Needs a model first", onClick: () => jumpTo("studio-sheets") },
-        { label: "Publish set", state: data.documents.length ? `${data.documents.length} controlled documents` : "Nothing issued yet", onClick: () => goTab("documents") },
-      ]} /></div>
-
-      <div className="grid items-start gap-3 xl:grid-cols-[260px_minmax(0,1fr)_320px]">
+      <div className="grid items-start gap-3 xl:grid-cols-[240px_minmax(0,1fr)] 2xl:grid-cols-[260px_minmax(0,1fr)_320px]">
         <RailPanel className="order-2 xl:order-1" title="Model tree" sub="Double-click a view or sheet to open it. Placed and unplaced stay visible.">
           <RailSection label="Views">
             {Array.from({ length: floorCount + extraFloors }, (_, f) => (
@@ -481,11 +457,18 @@ export function StudioDivision({ data, invalidate, goTab }: {
             <TreeButton label="Quantity takeoff" meta={rooms.length ? "PLACED" : "EMPTY"} onClick={() => jumpTo("studio-takeoff")} onDoubleClick={() => jumpTo("studio-takeoff")} />
             <TreeButton label="Door / window / material schedules" meta={elements.length ? "PLACED" : "EMPTY"} onClick={() => jumpTo("studio-schedules")} onDoubleClick={() => jumpTo("studio-schedules")} />
           </RailSection>
-          <RailSection label="Sheets">
+          <RailSection label="Sheets · drawing management">
+            {Array.from({ length: floorCount + extraFloors }, (_, f) =>
+              `${linear ? `Level ${f}` : `${floorName(f)} floor`} plan · A-10${f + 1}`).map((label) => (
+              <TreeButton key={label} label={label} meta={rooms.length ? "PLACED" : "UNPLACED"}
+                onClick={() => jumpTo("studio-sheets")} onDoubleClick={() => jumpTo("studio-sheets")} />
+            ))}
             {["Front elevation · A-201", "Side elevation · A-202", "Rear elevation · A-203", "Section A–A · A-301", "Site plan · A-001"].map((label) => (
               <TreeButton key={label} label={label} meta={rooms.length ? "PLACED" : "UNPLACED"}
                 onClick={() => jumpTo("studio-sheets")} onDoubleClick={() => jumpTo("studio-sheets")} />
             ))}
+            <TreeButton label="Revision control" meta="REGISTER"
+              onClick={() => jumpTo("studio-revisions")} onDoubleClick={() => jumpTo("studio-revisions")} />
           </RailSection>
           <RailSection label={`Documents · ${data.documents.length}`}>
             {data.documents
@@ -509,13 +492,23 @@ export function StudioDivision({ data, invalidate, goTab }: {
 
         <Panel id="studio-viewport" className="order-1 xl:order-2" title="Model viewport"
           sub="The same spaces/components you drag in the plan, extruded as the asset. Orbit it, tap one, then coordinate or price it without leaving the record.">
+          <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Canvas view">
+            {([["3D model", "studio-viewport", true], ["2D floor plan", "studio-plan", false],
+               ["Elevations & section", "studio-sheets", false], ["Site plan", "studio-sheets", false],
+               ["Shaded render", "studio-render", false]] as [string, string, boolean][]).map(([label, id, active]) => (
+              <button key={label} type="button" aria-pressed={active} onClick={() => jumpTo(id)}
+                className={`min-h-10 rounded-full px-3.5 text-xs font-bold ${active ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border-strong)]"}`}>
+                {label}
+              </button>
+            ))}
+          </div>
           <div className="mt-3">
             <Model3D
               rooms={rooms}
               highlight={selected ? new Set([selected.id]) : clashing.size ? clashing : null}
               interactive
               status={selected ? `SELECTED · ${selected.name.toUpperCase()}` : clashing.size ? `${clashing.size} ROOMS FLAGGED` : "STUDIO MODEL · LIVE"}
-              height="h-[min(52dvh,440px)] sm:h-[500px]"
+              height="h-[min(56dvh,480px)] sm:h-[560px]"
               label={`Interactive 3D model of ${p.name}`}
               onSelect={(room) => { setSelectedId(room.id); setFloor(room.floor); }}
               elements={elements}
@@ -541,7 +534,7 @@ export function StudioDivision({ data, invalidate, goTab }: {
           </div>
         </Panel>
 
-        <Panel className="order-3" title="Inspector"
+        <Panel className="order-3 xl:col-span-2 2xl:col-span-1" title="Properties"
           sub="Type on top, instance values below. Edit Type changes the shared values; the plan editor below changes this one instance.">
           <div className="mt-3">
             {selected ? (
@@ -608,7 +601,8 @@ export function StudioDivision({ data, invalidate, goTab }: {
             True-scale drafting: spaces, drawn walls, doors, windows, stairs and fixtures, measured takeoff and shaded render.
             Full CAD/BIM authoring (alignments, DWG import, photoreal ray-tracing) needs specialist engines — on the roadmap, not faked here.
           </p>
-          <div className="mt-4 flex flex-wrap gap-1.5" role="group" aria-label="Plan display">
+          <p className="mt-4 text-xs font-semibold text-[var(--dim)]">Layers</p>
+          <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label="Layers">
             {([
               ["Metre grid", showGrid, setShowGrid],
               ["Setback envelope", showEnvelope, setShowEnvelope],
@@ -619,7 +613,7 @@ export function StudioDivision({ data, invalidate, goTab }: {
               ["Dimensions", showDims, setShowDims],
             ] as [string, boolean, (f: (v: boolean) => boolean) => void][]).map(([label, on, set]) => (
               <button key={label} type="button" aria-pressed={on} onClick={() => set((v) => !v)}
-                className={`min-h-10 rounded-full px-3.5 text-xs font-semibold ${on ? "bg-[var(--surface-3)] text-[var(--bronze-bright)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+                className={`min-h-10 rounded-full px-3.5 text-xs font-semibold ${on ? "bg-[var(--surface-3)] text-[var(--accent-soft)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
                 {on ? "◉" : "○"} {label}
               </button>
             ))}
@@ -662,15 +656,32 @@ export function StudioDivision({ data, invalidate, goTab }: {
         </Panel>
       </div>
 
-      <Panel id="studio-render" title="Shaded render"
-        sub="The real model — rooms, drawn walls and placed elements — shaded in WebGL with the sun placed from the project's real solar position for the date and time you pick, and geometric ground shadows. This is a shaded preview render, not path-traced photoreal: export the OBJ and render it in Blender Cycles for that.">
-        <div className="mt-4">
-          <RenderView data={data} elements={elements} />
-        </div>
-        {rooms.length === 0 && (
-          <p className="mt-3 text-sm text-[var(--dim)]">Add a space or draw a wall and the render appears here.</p>
-        )}
-      </Panel>
+      <div className="hidden md:block"><InfoStrip tool={wallMode ? "Draw wall" : measureMode ? "Measure" : selected ? `Selected · ${selected.name}` : selectedWall ? `Selected · ${selectedWall.name}` : "Select"}>
+        <InfoItem label="Level" value={linear ? `Level ${floor}` : `${floorName(floor)} floor`} />
+        <InfoItem label="Snap" value={snapStep === 0 ? "Off" : `${snapStep * 1000} mm`} />
+        <InfoItem label="Scale" value="1 square = 1 m" />
+        <InfoItem label="Selection" value={selected ? `${selected.width} × ${selected.length} m · ${(selected.width * selected.length).toFixed(1)} m²`
+          : selectedWall ? `${wallLength(selectedWall).toFixed(2)} m · ${selectedWall.thicknessMm} mm · ${selectedWall.role.replace(/_/g, " ")}`
+          : `${floorRooms.length} ${unitWord} · ${floorWalls.length} walls on this level`} />
+        {wallMode && <span className="text-xs text-[var(--dim)]">{wallStart ? "Tap the end point — ends snap to grid, wall ends and room corners." : "Tap the start point on the plan."}</span>}
+        {measureMode && <span className="text-xs text-[var(--dim)]">Tap two points on the plan.</span>}
+      </InfoStrip></div>
+      <div className="hidden md:block"><PipelineStrip steps={[
+        { label: "Model", state: rooms.length ? `${rooms.length} ${unitWord} · ${gfa.toFixed(0)} m²` : "Nothing modelled yet", onClick: () => jumpTo("studio-plan") },
+        { label: "Saved view", state: savedView ? (viewModified ? "Modified — restore below" : "Saved on the project record") : deviceSavedView ? "On this device only — move it below" : "Not saved yet", onClick: () => jumpTo("studio-plan") },
+        { label: "Sheet", state: rooms.length ? "Title block fed from the record" : "Needs a model first", onClick: () => jumpTo("studio-sheets") },
+        { label: "Publish set", state: data.documents.length ? `${data.documents.length} controlled documents` : "Nothing issued yet", onClick: () => goTab("documents") },
+      ]} /></div>
+
+      {/* Phone: the model comes first — stats and strips return at md. */}
+      <div className="hidden md:block"><Stats items={[
+        ["Modelled area", gfa ? `${fmtArea(gfa)}` : `No ${unitWord} yet`, `${rooms.length} ${unitWord} modelled`],
+        ["Footprint", footprint ? `${footprint.toFixed(0)} m²` : "—",
+          metrics.plotArea && footprint ? `${((footprint / metrics.plotArea) * 100).toFixed(0)}% of plot` : undefined],
+        ["Levels modelled", rooms.length ? String(Math.max(...rooms.map((r) => r.floor)) + 1) : "0", p.floors ? `${p.floors} planned` : undefined],
+        ["Clashes", String(clashing.size ? coordinationFlags(data).filter((f) => f.key.startsWith("clash-")).length : 0),
+          clashing.size ? "See Engineering" : "Plan is clean"],
+      ]} /></div>
 
       <Panel id="studio-plan" title="Floor plan"
         sub={data.site?.plotWidth
@@ -707,18 +718,18 @@ export function StudioDivision({ data, invalidate, goTab }: {
           <span className="text-xs font-semibold text-[var(--dim)]">Snap</span>
           {([[0.25, "250 mm"], [0.1, "100 mm"], [0, "Off"]] as [number, string][]).map(([step, label]) => (
             <button key={label} type="button" aria-pressed={snapStep === step} onClick={() => setSnapStep(step)}
-              className={`min-h-10 rounded-full px-3 text-xs font-semibold ${snapStep === step ? "bg-[var(--surface-3)] text-[var(--bronze-bright)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+              className={`min-h-10 rounded-full px-3 text-xs font-semibold ${snapStep === step ? "bg-[var(--surface-3)] text-[var(--accent-soft)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
               {label}
             </button>
           ))}
           <button type="button" aria-pressed={measureMode}
             onClick={() => { setMeasureMode((m) => !m); setMeasurePts([]); }}
-            className={`min-h-10 rounded-full px-3.5 text-xs font-bold ${measureMode ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "border border-[var(--border)]"}`}>
+            className={`min-h-10 rounded-full px-3.5 text-xs font-bold ${measureMode ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)]"}`}>
             {measureMode ? "Measuring — tap two points" : "Measure"}
           </button>
           <button type="button" aria-pressed={wallMode}
             onClick={() => { setWallMode((m) => !m); setWallStart(null); setWallPreview(null); setMeasureMode(false); setMeasurePts([]); }}
-            className={`min-h-10 rounded-full px-3.5 text-xs font-bold ${wallMode ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "border border-[var(--border)]"}`}>
+            className={`min-h-10 rounded-full px-3.5 text-xs font-bold ${wallMode ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)]"}`}>
             {wallMode ? "Drawing wall — tap the end point" : "Draw wall"}
           </button>
           {wallMode && wallStart && (
@@ -743,7 +754,7 @@ export function StudioDivision({ data, invalidate, goTab }: {
           {historyNote && <span className="text-xs text-[var(--dim)]" role="status">{historyNote}</span>}
         </div>
         {measure && (
-          <p className="mt-2 font-mono text-sm font-bold text-[var(--bronze)]" role="status">
+          <p className="mt-2 font-mono text-sm font-bold text-[var(--accent-soft)]" role="status">
             {measure.dist.toFixed(2)} m · Δx {Math.abs(measure.dx).toFixed(2)} m · Δy {Math.abs(measure.dy).toFixed(2)} m · {measure.angle}° from horizontal
           </p>
         )}
@@ -757,9 +768,11 @@ export function StudioDivision({ data, invalidate, goTab }: {
         )}
         {wallError && <ErrorLine error={wallError} />}
 
-        <svg ref={svgRef} viewBox={`${-pad} ${-pad} ${plotW + pad * 2} ${plotL + pad * 2}`}
+        {/* Extra headroom above the plot so the dimension chain and its
+            label are never clipped by the canvas edge. */}
+        <svg ref={svgRef} viewBox={`${-pad} ${-pad * 1.45} ${plotW + pad * 2} ${plotL + pad * 2.45}`}
           onPointerDown={onPlanTap} onPointerMove={onPlanMove}
-          className={`bg-drafting mx-auto mt-4 h-[68vh] w-full touch-none select-none rounded-xl ${wallMode ? "cursor-crosshair" : ""}`} role="img"
+          className={`bg-drafting mx-auto mt-4 h-[52vh] w-full touch-none select-none rounded-xl sm:h-[68vh] ${wallMode ? "cursor-crosshair" : ""}`} role="img"
           aria-label={`Level ${floor} plan with ${floorRooms.length} spaces/components on a ${plotW} by ${plotL} metre place/corridor`}>
           {showGrid && gridLines}
           <rect x={0} y={0} width={plotW} height={plotL} fill="none" stroke="var(--accent)" strokeWidth={0.1} />
@@ -818,14 +831,14 @@ export function StudioDivision({ data, invalidate, goTab }: {
                 aria-label={`${w.name}, ${len.toFixed(2)} metres, ${w.thicknessMm} mm thick, ${w.role.replace(/_/g, " ")}.`}>
                 <line x1={w.x1M} y1={w.y1M} x2={w.x2M} y2={w.y2M} stroke="transparent" strokeWidth={0.5} />
                 <line x1={w.x1M} y1={w.y1M} x2={w.x2M} y2={w.y2M}
-                  stroke={sel ? "var(--bronze-bright)" : "color-mix(in srgb, var(--bronze) 55%, var(--surface))"}
+                  stroke={sel ? "var(--accent)" : "color-mix(in srgb, var(--accent) 55%, var(--surface))"}
                   strokeWidth={Math.max(0.06, w.thicknessMm / 1000)} strokeLinecap="square" />
                 <line x1={w.x1M} y1={w.y1M} x2={w.x2M} y2={w.y2M}
                   stroke="rgba(23,25,29,0.7)" strokeWidth={0.03} strokeDasharray="0.25 0.18" />
-                <circle cx={w.x1M} cy={w.y1M} r={0.09} fill="var(--bronze-bright)" />
-                <circle cx={w.x2M} cy={w.y2M} r={0.09} fill="var(--bronze-bright)" />
+                <circle cx={w.x1M} cy={w.y1M} r={0.09} fill="var(--accent)" />
+                <circle cx={w.x2M} cy={w.y2M} r={0.09} fill="var(--accent)" />
                 {showDims && len >= 0.6 && (
-                  <text x={midX} y={midY - 0.22} textAnchor="middle" fill="var(--bronze-bright)"
+                  <text x={midX} y={midY - 0.22} textAnchor="middle" fill="var(--accent)"
                     fontSize={labelSize * 0.85} fontFamily="monospace" fontWeight={700} pointerEvents="none">
                     {len.toFixed(2)} m
                   </text>
@@ -837,19 +850,19 @@ export function StudioDivision({ data, invalidate, goTab }: {
           {wallMode && wallStart && wallPreview && (
             <g pointerEvents="none">
               <line x1={wallStart.x} y1={wallStart.y} x2={wallPreview.x} y2={wallPreview.y}
-                stroke="var(--bronze-bright)" strokeWidth={0.12} strokeDasharray="0.3 0.2" />
+                stroke="var(--accent)" strokeWidth={0.12} strokeDasharray="0.3 0.2" />
               <text x={(wallStart.x + wallPreview.x) / 2} y={(wallStart.y + wallPreview.y) / 2 - 0.22}
-                textAnchor="middle" fill="var(--bronze-bright)" fontSize={labelSize * 0.9} fontFamily="monospace" fontWeight={700}>
+                textAnchor="middle" fill="var(--accent)" fontSize={labelSize * 0.9} fontFamily="monospace" fontWeight={700}>
                 {Math.hypot(wallPreview.x - wallStart.x, wallPreview.y - wallStart.y).toFixed(2)} m
               </text>
             </g>
           )}
           {wallMode && wallStart && (
-            <circle cx={wallStart.x} cy={wallStart.y} r={0.12} fill="var(--bronze-bright)" pointerEvents="none" />
+            <circle cx={wallStart.x} cy={wallStart.y} r={0.12} fill="var(--accent)" pointerEvents="none" />
           )}
           {/* alignment guides while dragging */}
-          {guides.x != null && <line x1={guides.x} y1={-pad * 0.5} x2={guides.x} y2={plotL + pad * 0.5} stroke="var(--bronze-bright)" strokeWidth={0.045} strokeDasharray="0.35 0.25" pointerEvents="none" />}
-          {guides.y != null && <line x1={-pad * 0.5} y1={guides.y} x2={plotW + pad * 0.5} y2={guides.y} stroke="var(--bronze-bright)" strokeWidth={0.045} strokeDasharray="0.35 0.25" pointerEvents="none" />}
+          {guides.x != null && <line x1={guides.x} y1={-pad * 0.5} x2={guides.x} y2={plotL + pad * 0.5} stroke="var(--accent)" strokeWidth={0.045} strokeDasharray="0.35 0.25" pointerEvents="none" />}
+          {guides.y != null && <line x1={-pad * 0.5} y1={guides.y} x2={plotW + pad * 0.5} y2={guides.y} stroke="var(--accent)" strokeWidth={0.045} strokeDasharray="0.35 0.25" pointerEvents="none" />}
           {/* placed elements: doors, windows, fixtures */}
           {showElements && floorElements.map((e) => {
             const pos = elPosOf(e);
@@ -870,7 +883,7 @@ export function StudioDivision({ data, invalidate, goTab }: {
                     fill="none" stroke="rgba(23,25,29,0.6)" strokeWidth={0.03} pointerEvents="none" />
                 )}
                 {e.elementType === "Note" && (
-                  <text x={pos.x} y={pos.y - labelSize * 0.25} fill="var(--bronze-bright)"
+                  <text x={pos.x} y={pos.y - labelSize * 0.25} fill="var(--accent)"
                     fontSize={labelSize * 0.9} fontWeight={700} pointerEvents="none">
                     {(e.spec || e.name).slice(0, 42)}
                   </text>
@@ -908,13 +921,13 @@ export function StudioDivision({ data, invalidate, goTab }: {
           })()}
           {/* measurement overlay */}
           {measurePts.map((pt, i) => (
-            <circle key={`m${i}`} cx={pt.x} cy={pt.y} r={Math.max(0.14, pad * 0.09)} fill="var(--bronze-bright)" stroke="var(--ink)" strokeWidth={0.04} pointerEvents="none" />
+            <circle key={`m${i}`} cx={pt.x} cy={pt.y} r={Math.max(0.14, pad * 0.09)} fill="var(--accent)" stroke="var(--ink)" strokeWidth={0.04} pointerEvents="none" />
           ))}
           {measure && (
             <g pointerEvents="none">
-              <line x1={measure.a.x} y1={measure.a.y} x2={measure.b.x} y2={measure.b.y} stroke="var(--bronze-bright)" strokeWidth={0.06} strokeDasharray="0.3 0.18" />
+              <line x1={measure.a.x} y1={measure.a.y} x2={measure.b.x} y2={measure.b.y} stroke="var(--accent)" strokeWidth={0.06} strokeDasharray="0.3 0.18" />
               <text x={(measure.a.x + measure.b.x) / 2} y={(measure.a.y + measure.b.y) / 2 - labelSize * 0.5} textAnchor="middle"
-                fill="var(--bronze-bright)" fontSize={labelSize} fontFamily="monospace" fontWeight={700}>
+                fill="var(--accent)" fontSize={labelSize} fontFamily="monospace" fontWeight={700}>
                 {measure.dist.toFixed(2)} m
               </text>
             </g>
@@ -948,7 +961,7 @@ export function StudioDivision({ data, invalidate, goTab }: {
 
         {selected && selected.floor === floor && (
           <div className="mt-5 rounded-xl bg-[var(--surface-3)] px-5 py-4 text-[var(--text)]">
-            <p className="text-xs font-semibold text-[var(--bronze-bright)]">PROPERTIES INSPECTOR · {selected.name.toUpperCase()}</p>
+            <p className="text-xs font-semibold text-[var(--accent-soft)]">PROPERTIES INSPECTOR · {selected.name.toUpperCase()}</p>
             <dl className="mt-2 grid gap-x-6 sm:grid-cols-3">
               {([
                 ["Type", selected.kind],
@@ -1059,6 +1072,16 @@ export function StudioDivision({ data, invalidate, goTab }: {
         </div>
       </Panel>
 
+      <Panel id="studio-render" title="Shaded render"
+        sub="The real model — rooms, drawn walls and placed elements — shaded in WebGL with the sun placed from the project's real solar position for the date and time you pick, and geometric ground shadows. This is a shaded preview render, not path-traced photoreal: export the OBJ and render it in Blender Cycles for that.">
+        <div className="mt-4">
+          <RenderView data={data} elements={elements} />
+        </div>
+        {rooms.length === 0 && (
+          <p className="mt-3 text-sm text-[var(--dim)]">Add a space or draw a wall and the render appears here.</p>
+        )}
+      </Panel>
+
       <div id="studio-elements" className="scroll-mt-3">
       <PlanElementsPanel data={data} floor={floor} elements={elements}
         selectedId={selectedElementId} onSelect={setSelectedElementId}
@@ -1106,7 +1129,7 @@ export function StudioDivision({ data, invalidate, goTab }: {
       <ProgramSpreadsheet data={data} invalidate={invalidate} />
       <ConceptOptions data={data} invalidate={invalidate} />
       <MassingAndLibrary data={data} invalidate={invalidate} />
-      <RevisionsPanel data={data} invalidate={invalidate} division="studio" title="Revision timeline — drawings & model" />
+      <div id="studio-revisions" className="scroll-mt-3"><RevisionsPanel data={data} invalidate={invalidate} division="studio" title="Revision control — drawings & model" /></div>
     </div>
   );
 }

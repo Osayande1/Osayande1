@@ -9,7 +9,7 @@ import { DarkPanel } from "./tools";
 
 type Verdict = "build" | "integrate" | "borrowed";
 const VERDICT: Record<Verdict, [string, string]> = {
-  build: ["WE BUILD IT", "bg-[color-mix(in_srgb,var(--bronze)_20%,transparent)] text-[var(--bronze-bright)]"],
+  build: ["WE BUILD IT", "bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] text-[var(--accent-soft)]"],
   integrate: ["INTEGRATE · ROADMAP", "bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] text-[var(--accent-soft)]"],
   borrowed: ["PATTERN BORROWED · WORKING", "bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]"],
 };
@@ -81,7 +81,7 @@ export function IntegrationsAndBenchmarks() {
   return (
     <div className="space-y-6">
       <div className="rounded-xl bg-[var(--ink)] px-6 py-7 text-[var(--text)]">
-        <p className="text-xs font-semibold text-[var(--bronze-bright)]">The headline, after studying all of them</p>
+        <p className="text-xs font-semibold text-[var(--accent-soft)]">The headline, after studying all of them</p>
         <p className="mt-2.5 text-2xl font-bold leading-tight tracking-tight sm:text-3xl">
           One connected project record. One model. One bill.
         </p>
@@ -102,7 +102,7 @@ export function IntegrationsAndBenchmarks() {
             ["Never fake", "No invented GIS, prices, customers or connections. Roadmap means roadmap."],
           ] as [string, string][]).map(([k, v]) => (
             <div key={k} className="rounded-lg border border-[var(--border)] px-4 py-3.5">
-              <p className="font-bold text-[var(--bronze-bright)]">{k}</p>
+              <p className="font-bold text-[var(--accent-soft)]">{k}</p>
               <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">{v}</p>
             </div>
           ))}
@@ -134,8 +134,8 @@ export function IntegrationsAndBenchmarks() {
         </ul>
       </DarkPanel>
 
-      <div className="rounded-xl border border-[color-mix(in_srgb,var(--bronze)_60%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_8%,transparent)] px-6 py-5">
-        <p className="text-xs font-semibold text-[var(--bronze)]">Phase-1 interoperability milestone</p>
+      <div className="rounded-xl border border-[color-mix(in_srgb,var(--accent)_60%,transparent)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] px-6 py-5">
+        <p className="text-xs font-semibold text-[var(--accent-soft)]">Phase-1 interoperability milestone</p>
         <p className="mt-1.5 text-xl font-bold tracking-tight">IFC4 + BCF exchange, before any native integration</p>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
           Read and write IFC4 so Revit, Archicad and ALLPLAN models federate as real elements in the

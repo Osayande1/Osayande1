@@ -7,7 +7,7 @@ import { boqSummary, type Detail } from "./analysis";
 import { useProjectRecord } from "./ProjectRecord";
 import { ErrorLine, errMsg, FIELDS } from "./ui";
 import {
-  DarkEmpty, DarkField, DarkPanel, bronzeBtn, darkBtn, darkInput, useTools,
+  DarkEmpty, DarkField, DarkPanel, toolPrimaryBtn, darkBtn, darkInput, useTools,
   useToolsInvalidate, type ChangeEvent, type FieldRecord, type Rfi,
 } from "./tools";
 
@@ -42,7 +42,7 @@ export function RfiChain({ data, invalidate }: { data: Detail; invalidate: () =>
     <DarkPanel id="build-rfi" kicker="RFI → drawing → approval → change → budget"
       title="One chain, no loose ends"
       sub="Every question keeps the drawing it was asked about, the person who answered, the person who approved, what the change costs and whether that cost reached the BOQ. The audit trail underneath is append-only — ARCHSPHERE has no button that edits it."
-      action={<button type="button" onClick={() => setAdding((a) => !a)} className={bronzeBtn}>{adding ? "Close" : "Raise an RFI"}</button>}>
+      action={<button type="button" onClick={() => setAdding((a) => !a)} className={toolPrimaryBtn}>{adding ? "Close" : "Raise an RFI"}</button>}>
       <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface-3)] lg:grid-cols-4">
         {([
           ["Open RFIs", String(rfis.filter((r) => r.status === "open").length),
@@ -99,7 +99,7 @@ export function RfiChain({ data, invalidate }: { data: Detail; invalidate: () =>
       <StandaloneChange data={data} refresh={refresh} />
 
       <div className="mt-6 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-4 py-3.5">
-        <p className="text-xs font-semibold text-[var(--bronze-bright)]">Audit trail · append-only</p>
+        <p className="text-xs font-semibold text-[var(--accent-soft)]">Audit trail · append-only</p>
         <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
           Written by the server as things happen. There's no edit and no delete, here or anywhere
           else in ARCHSPHERE — that's what makes it worth reading in a dispute.
@@ -132,8 +132,8 @@ function ChainStep({ n, label, state, children }: {
   return (
     <li className="relative border-l border-[var(--border)] pb-4 pl-6 last:pb-1">
       <span className={`absolute -left-[11px] top-0 flex h-[22px] w-[22px] items-center justify-center rounded-full font-mono text-[11px] font-bold ${
-        state === "done" ? "bg-[var(--bronze)] text-[var(--on-bronze)]"
-        : state === "blocked" ? "bg-red-500 text-white"
+        state === "done" ? "bg-[var(--accent)] text-[var(--on-accent)]"
+        : state === "blocked" ? "bg-[var(--danger)] text-white"
         : "border border-[var(--border)] bg-[var(--surface-3)] text-[var(--dim)]"}`}>
         {state === "done" ? "✓" : n}
       </span>
@@ -179,7 +179,7 @@ function RfiRow({ data, rfi: r, changes, revisions, open, onToggle, refresh }: {
     <li className={`rounded-lg border ${late ? "border-[color-mix(in_srgb,var(--danger)_50%,transparent)] bg-[color-mix(in_srgb,var(--danger)_4%,transparent)]" : "border-[var(--border)]"}`}>
       <button type="button" onClick={onToggle} aria-expanded={open} className="w-full px-4 py-3 text-left">
         <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-          <span className="font-mono text-sm font-bold text-[var(--bronze-bright)]">{rfiRef(r.number)}</span>
+          <span className="font-mono text-sm font-bold text-[var(--accent-soft)]">{rfiRef(r.number)}</span>
           <span className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${
             r.status === "closed" ? "bg-[var(--surface-3)] text-[var(--dim)]"
             : r.status === "answered" ? "bg-[color-mix(in_srgb,var(--accent)_20%,transparent)] text-[var(--accent-soft)]"
@@ -266,7 +266,7 @@ function RfiRow({ data, rfi: r, changes, revisions, open, onToggle, refresh }: {
                 {(["approved", "rejected", "not_required", "pending"] as const).map((s) => (
                   <button key={s} type="button" aria-pressed={r.approvalStatus === s} disabled={update.isPending}
                     onClick={() => update.mutate({ approvalStatus: s })}
-                    className={`min-h-10 rounded-lg px-3 text-xs font-bold ${r.approvalStatus === s ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+                    className={`min-h-10 rounded-lg px-3 text-xs font-bold ${r.approvalStatus === s ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
                     {s.replace("_", " ")}
                   </button>
                 ))}
@@ -362,7 +362,7 @@ function RfiForm({ data, onDone }: { data: Detail; onDone: (n: number) => void }
         </select>
       </DarkField>
       <div className="self-end">
-        <button type="submit" disabled={save.isPending} className={bronzeBtn}>Raise it</button>
+        <button type="submit" disabled={save.isPending} className={toolPrimaryBtn}>Raise it</button>
       </div>
       <div className="sm:col-span-3"><ErrorLine error={error} /></div>
     </form>
@@ -382,7 +382,7 @@ function ChangeRow({ data, change: c, refresh }: { data: Detail; change: ChangeE
           {c.status.toUpperCase()}
         </span>
         <span className="min-w-0 flex-1 font-semibold">{c.title}</span>
-        <span className="font-mono text-sm font-bold text-[var(--bronze-bright)]">
+        <span className="font-mono text-sm font-bold text-[var(--accent-soft)]">
           {c.costImpact != null ? `${c.costImpact < 0 ? "−" : "+"}${money(p.currency, Math.abs(c.costImpact))}` : "UNPRICED"}
           {c.daysImpact ? ` · ${c.daysImpact > 0 ? "+" : ""}${c.daysImpact}d` : ""}
         </span>
@@ -462,11 +462,11 @@ function ChangeForm({ data, rfi, existing, onDone }: {
       </DarkField>
       <label className="flex items-center gap-2 text-sm text-[var(--dim)] sm:col-span-2">
         <input type="checkbox" checked={f.postToBoq} onChange={(e) => setF({ ...f, postToBoq: e.target.checked })}
-          className="h-4 w-4 accent-[var(--bronze)]" />
+          className="h-4 w-4 accent-[var(--accent)]" />
         Post the impact to the BOQ under Variations{rfi ? `, labelled ${rfiRef(rfi.number)}` : ""}
       </label>
       <div>
-        <button type="submit" disabled={save.isPending} className={bronzeBtn}>Save change</button>
+        <button type="submit" disabled={save.isPending} className={toolPrimaryBtn}>Save change</button>
       </div>
       <div className="sm:col-span-3"><ErrorLine error={error} /></div>
     </form>
@@ -567,7 +567,7 @@ export function FieldLoop({ data, invalidate }: { data: Detail; invalidate: () =
             <span className="font-bold text-[var(--warning-text)]">{queue.length} item{queue.length === 1 ? "" : "s"} waiting on this phone.</span>{" "}
             {queue.map((q) => (q.type === "record" ? q.record.title : `Task: ${q.title}`)).join(" · ")}
           </p>
-          <button type="button" disabled={sync.isPending} onClick={() => sync.mutate()} className={bronzeBtn}>
+          <button type="button" disabled={sync.isPending} onClick={() => sync.mutate()} className={toolPrimaryBtn}>
             {sync.isPending ? "Syncing…" : "Sync now"}
           </button>
           <button type="button" onClick={() => storeQueue([])} className={darkBtn}>Discard</button>
@@ -583,9 +583,9 @@ export function FieldLoop({ data, invalidate }: { data: Detail; invalidate: () =
             r.kind === k.id && ["open", "failed", "under review", "submitted"].includes(r.status)).length;
           return (
             <button key={k.id} type="button" aria-pressed={kind === k.id} onClick={() => setKind(k.id)}
-              className={`min-h-10 rounded-full px-4 text-sm font-bold ${kind === k.id ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+              className={`min-h-10 rounded-full px-4 text-sm font-bold ${kind === k.id ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
               {k.label} {count}
-              {attention > 0 && <span className="ml-1.5 rounded-full bg-red-500 px-1.5 py-0.5 font-mono text-[11px] text-white">{attention}</span>}
+              {attention > 0 && <span className="ml-1.5 rounded-full bg-[var(--danger)] px-1.5 py-0.5 font-mono text-[11px] text-white">{attention}</span>}
             </button>
           );
         })}
@@ -634,7 +634,7 @@ export function FieldLoop({ data, invalidate }: { data: Detail; invalidate: () =
               {photos.slice(0, 9).map((ph) => (
                 <li key={ph.id}>
                   <a href={ph.url} target="_blank" rel="noreferrer">
-                    <img src={ph.url} alt={ph.name} className="aspect-[4/3] w-full rounded-md object-cover" loading="lazy" />
+                    <img decoding="async" src={ph.url} alt={ph.name} className="aspect-[4/3] w-full rounded-md object-cover" loading="lazy" />
                     <span className="mt-1 block break-words font-mono text-[11px] text-[var(--dim)]">{ph.name}</span>
                   </a>
                 </li>
@@ -773,7 +773,7 @@ function FieldForm({ data, kind, photos, online, onSaved, onQueue }: {
           className={darkInput} />
       </DarkField>
       <div className="flex flex-wrap gap-2 sm:col-span-3">
-        <button type="submit" disabled={save.isPending} className={bronzeBtn}>
+        <button type="submit" disabled={save.isPending} className={toolPrimaryBtn}>
           {online ? "File it" : "Queue it offline"}
         </button>
         {online && (
@@ -812,7 +812,7 @@ function FieldRow({ data, record: r, refresh }: { data: Detail; record: FieldRec
     <li className={`flex gap-3 rounded-lg border px-4 py-3 ${bad ? "border-[color-mix(in_srgb,var(--danger)_40%,transparent)] bg-[color-mix(in_srgb,var(--danger)_4%,transparent)]" : "border-[var(--border)]"}`}>
       {photo && (
         <a href={photo.url} target="_blank" rel="noreferrer" className="shrink-0">
-          <img src={photo.url} alt={photo.name} className="h-16 w-20 rounded-md object-cover" loading="lazy" />
+          <img decoding="async" src={photo.url} alt={photo.name} className="h-16 w-20 rounded-md object-cover" loading="lazy" />
         </a>
       )}
       <div className="min-w-0 flex-1">

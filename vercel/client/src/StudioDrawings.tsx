@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { floorName, roomColor } from "./data";
 import { gfaOf, takeoff, type Detail, type Room } from "./analysis";
@@ -23,6 +23,10 @@ export function StudioDrawings({ data, invalidate }: { data: Detail; invalidate:
   const refresh = useOpsInvalidate(p.id, invalidate);
   const tools = useTools(p.id);
   const elements = tools.data?.elements ?? [];
+  const record = useQuery({
+    queryKey: ["project-record", p.id],
+    queryFn: () => api.getProjectRecord({ projectId: p.id }),
+  });
   const floors = [...new Set(data.rooms.map((r) => r.floor))].sort((a, b) => a - b);
   const [sheet, setSheet] = useState("plan-0");
   const [floorHeight, setFloorHeight] = useState("3.2");
@@ -36,6 +40,7 @@ export function StudioDrawings({ data, invalidate }: { data: Detail; invalidate:
   const [angle, setAngle] = useState(35);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [sheetView, setSheetView] = useState<"fit" | "readable">("fit");
 
   const sheets = [
     ...floors.map((f) => ({ id: `plan-${f}`, no: `A-10${f + 1}`, title: `${floorName(f)} floor plan` })),
@@ -56,9 +61,46 @@ export function StudioDrawings({ data, invalidate }: { data: Detail; invalidate:
     };
   }, [data.rooms]);
   const cutY = cut === "" ? (bounds.y0 + bounds.y1) / 2 : Number(cut);
+  // Export authority is derived from the revision register, never from
+  // the selector alone: typing a revision or choosing "Issued" cannot
+  // turn a conceptual pack into an issued/approved document. Only a
+  // matching recorded revision (same revision label, Studio drawing)
+  // carries its status, checker and approver into the export.
+  const recordedRevisions = (record.data?.revisions ?? []).filter(
+    (r) => r.division === "studio" && r.kind === "drawing"
+      && r.revision.trim().toLowerCase() === (revision.trim() || "P01").toLowerCase());
+  const statusRank: Record<string, number> = {
+    approved: 5, issued: 4, for_review: 3, draft: 2, superseded: 1,
+  };
+  const recordedRevision = [...recordedRevisions]
+    .sort((a, b) => (statusRank[b.status] ?? 0) - (statusRank[a.status] ?? 0))[0];
+  const modelChangedSinceRevision = recordedRevision
+    ? (record.data?.activity ?? []).some((a) =>
+        a.createdAt > recordedRevision.createdAt
+        && /studio model|model element|approved change applied|layout|room|space/i.test(`${a.action} ${a.entity}`))
+    : false;
+  const exportStatusLabel = !recordedRevision
+    ? "Preliminary — not recorded"
+    : modelChangedSinceRevision
+      ? "Preliminary — model changed since recorded revision"
+    : recordedRevision.status === "approved"
+      ? "Approved by authorised professional"
+      : recordedRevision.status === "issued"
+        ? "Issued"
+        : recordedRevision.status === "for_review"
+          ? "Under review"
+          : recordedRevision.status === "superseded"
+            ? "Superseded — do not use"
+            : "Preliminary";
+  const exportAuthority = recordedRevision
+    ? `${recordedRevision.reference || "Drawing"} rev ${recordedRevision.revision} · ${exportStatusLabel}` +
+      `${modelChangedSinceRevision ? " · record a new revision before issuing this model" : ""}` +
+      `${recordedRevision.checkedBy ? ` · checked by ${recordedRevision.checkedBy}` : ""}` +
+      `${recordedRevision.approvedBy ? ` · approved by ${recordedRevision.approvedBy}` : ""}`
+    : `Revision ${revision.trim() || "P01"} is not in the register yet — exports stay Preliminary until it is recorded with its checker/approver.`;
 
   const svg = current && data.rooms.length
-    ? sheetSvg(data, current, { fh, rise, roof, cutY, bounds, floors, revision })
+    ? sheetSvg(data, current, { fh, rise, roof, cutY, bounds, floors, revision, statusLabel: exportStatusLabel })
     : "";
   const viz = data.rooms.length
     ? massingSvg(data, { fh, rise, roof, bounds, floors, palette: PALETTES[palette]!, angle })
@@ -71,7 +113,10 @@ export function StudioDrawings({ data, invalidate }: { data: Detail; invalidate:
       status, checkedBy: checkedBy.trim(),
       notes: `Generated from the Studio model on ${data.today} — ${data.rooms.length} rooms, ${gfaOf(data.rooms).toFixed(0)} m², floor height ${fh}m, ${roof} roof. Concept documentation: openings, structure and details come from the architect's CAD/BIM set.`,
     }),
-    onSuccess: () => setMessage(`${current!.no} ${revision} recorded in the revision register as ${status.replace("_", " ")}. Issuing a newer revision will supersede this one visibly.`),
+    onSuccess: () => {
+      setMessage(`${current!.no} ${revision} recorded in the revision register as ${status.replace("_", " ")}. Issuing a newer revision will supersede this one visibly.`);
+      void record.refetch();
+    },
     onError: (e) => setError(errMsg(e, "Couldn't record the sheet.")),
     onSettled: refresh,
   });
@@ -79,19 +124,42 @@ export function StudioDrawings({ data, invalidate }: { data: Detail; invalidate:
   if (!data.rooms.length) {
     return (
       <div id="studio-sheets" className="scroll-mt-3">
-        <OpsHeading code="03 STUDIO · DOCUMENTATION & VISUALISATION"
+        <OpsHeading code="03 STUDIO · DESIGN & DOCUMENTATION"
           title="Sheets and massing, from the same model"
           sub="Draw the plan above and this workspace generates the drawing set and the shaded massing view from it — no redrawing, no second copy to keep in sync." />
-        <Empty title="No model to document yet">Add rooms or apply a concept layout, then come back. The sheets appear immediately.</Empty>
+        <section className="app-panel mt-5" aria-label="Design and documentation">
+          <div className="app-panel-head px-4 py-4 sm:px-5">
+            <p className="text-xs font-bold text-[var(--accent-soft)]">Building description</p>
+            <h3 className="section-title mt-1">{p.name}</h3>
+            <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
+              {p.description || `${p.type}${[p.location, p.country].filter(Boolean).length ? ` in ${[p.location, p.country].filter(Boolean).join(", ")}` : ""}. No description recorded yet — add one in the project details and it appears here.`}
+            </p>
+          </div>
+          <div className="px-4 py-4 sm:px-5">
+            <Empty title="No model to document yet">
+              Add rooms or apply a concept layout, then come back. Conceptual floor plans with
+              room labels and dimensions, elevations, sections, the site layout, basic 3D,
+              material suggestions, printable sheets, PDF exports and revision management
+              all appear here, derived from that model.
+            </Empty>
+          </div>
+        </section>
       </div>
     );
   }
 
   return (
     <div id="studio-sheets" className="scroll-mt-3">
-      <OpsHeading code="03 STUDIO · DOCUMENTATION & VISUALISATION"
+      <OpsHeading code="03 STUDIO · DESIGN & DOCUMENTATION"
         title="Sheets and massing, from the same model"
         sub="Plans with dimensions and areas, front/rear/side elevations, a section cut where you choose, and a site plan showing the envelope — each with a title block, drawing number and revision, each issuable into the revision register. Door, window and material schedules below come from the elements placed on the plan; anything not modelled is not invented." />
+
+      <DocumentationCentre data={data} sheets={sheets} currentSheet={sheet}
+        onSheet={(id) => { setSheet(id); setMessage(""); }}
+        revision={revision} exportStatusLabel={exportStatusLabel}
+        exportAuthority={exportAuthority}
+        recordedRevisions={(record.data?.revisions ?? []).filter((r) => r.division === "studio")}
+        elements={elements} floors={floors} bounds={bounds} fh={fh} rise={rise} roof={roof} />
 
       <div className="mt-5 grid gap-3 sm:grid-cols-4">
         <Field label="Floor to floor (m)"><input type="number" step="0.1" value={floorHeight} onChange={(e) => setFloorHeight(e.target.value)} className={inputCls} /></Field>
@@ -117,9 +185,25 @@ export function StudioDrawings({ data, invalidate }: { data: Detail; invalidate:
         ))}
       </nav>
 
-      <div className="mt-4 overflow-hidden rounded-xl border border-[var(--border)] bg-white"
-        role="img" aria-label={`${current?.title} generated from the Studio model`}
-        dangerouslySetInnerHTML={{ __html: svg }} />
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <span className="text-[13px] font-bold">Sheet view</span>
+        {([["fit", "Fit screen"], ["readable", "Readable — scroll the sheet"]] as const).map(([id, label]) => (
+          <button key={id} type="button" aria-pressed={sheetView === id} onClick={() => setSheetView(id)}
+            className={`min-h-11 rounded-full px-4 text-sm font-semibold ${sheetView === id
+              ? "bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-[var(--text)]"
+              : "border border-[var(--border)] bg-[var(--surface)] text-[var(--dim)]"}`}>
+            {label}
+          </button>
+        ))}
+        <span className="text-[13px] text-[var(--dim)]">
+          On a phone, Readable keeps room labels and dimensions legible — swipe sideways across the sheet.
+        </span>
+      </div>
+      <div className={`mt-3 rounded-xl border border-[var(--border)] bg-white ${sheetView === "readable" ? "overflow-x-auto overscroll-x-contain" : "overflow-hidden"}`}>
+        <div className={sheetView === "readable" ? "min-w-[720px]" : ""}
+          role="img" aria-label={`${current?.title} generated from the Studio model, revision ${revision}, ${exportStatusLabel}`}
+          dangerouslySetInnerHTML={{ __html: svg }} />
+      </div>
 
       <div className="mt-4 grid gap-3 sm:grid-cols-5">
         <Field label="Revision"><input value={revision} {...FIELDS.saveRevision.revision} onChange={(e) => setRevision(e.target.value)} className={inputCls} /></Field>
@@ -127,7 +211,7 @@ export function StudioDrawings({ data, invalidate }: { data: Detail; invalidate:
           <input value={checkedBy} {...FIELDS.saveRevision.checkedBy} onChange={(e) => setCheckedBy(e.target.value)}
             placeholder="Named checker" className={inputCls} />
         </Field>
-        <Field label="Issue status">
+        <Field label="Record as">
           <select value={status} onChange={(e) => setStatus(e.target.value as typeof status)} className={selectCls}>
             <option value="draft">Draft</option><option value="for_review">For review</option><option value="issued">Issued</option>
           </select>
@@ -145,24 +229,28 @@ export function StudioDrawings({ data, invalidate }: { data: Detail; invalidate:
             onClick={() => downloadFile(`${slugName(p.name)}-${current!.no}-${slugName(current!.title)}-${revision}.svg`, svg, "image/svg+xml")}>
             Download SVG sheet
           </button>
-          <button type="button" className={ghostBtn} onClick={() => downloadPdfPack(data, sheets, revision, status, fh, rise, elements)}>
+          <button type="button" className={ghostBtn} onClick={() => downloadPdfPack(data, sheets, revision, exportStatusLabel, exportAuthority, fh, rise, elements)}>
             Download PDF drawing pack
           </button>
           <button type="button" className={ghostBtn} onClick={() => {
             for (const s of sheets)
               downloadFile(`${slugName(p.name)}-${s.no}-${slugName(s.title)}.svg`,
-                sheetSvg(data, s, { fh, rise, roof, cutY, bounds, floors, revision }), "image/svg+xml");
+                sheetSvg(data, s, { fh, rise, roof, cutY, bounds, floors, revision, statusLabel: exportStatusLabel }), "image/svg+xml");
           }}>
             Download the whole set ({sheets.length})
           </button>
         </div>
       </div>
+      <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]" role="status">
+        Export status: <span className="font-semibold text-[var(--text)]">{exportStatusLabel}</span>. {exportAuthority}
+        {" "}Conceptual sheets remain not for construction unless the register records approval by a named authorised professional.
+      </p>
       <ErrorLine error={error} />
       {message && <p className="mt-2 text-sm font-medium text-[var(--success)]" role="status">{message}</p>}
 
       <SchedulesPanel data={data} elements={elements} revision={revision} />
 
-      <Panel className="mt-8" title="Shaded massing & material direction"
+      <Panel id="studio-massing" className="mt-8 scroll-mt-3" title="Shaded massing & material direction"
         sub="The model's real volumes in a material palette, turned to the view you want. It's massing for decisions and client conversations — photoreal rendering stays an integration with Chaos or Twinmotion on the roadmap, not a filter pretending to be one.">
         <div className="mt-4 flex flex-wrap items-center gap-2">
           {PALETTES.map((pal, i) => (
@@ -184,7 +272,7 @@ export function StudioDrawings({ data, invalidate }: { data: Detail; invalidate:
           <label className="min-w-[220px] flex-1">
             <span className="block text-[13px] font-semibold text-[var(--dim)]">Turn the building — {angle}°</span>
             <input type="range" min="10" max="80" value={angle} onChange={(e) => setAngle(Number(e.target.value))}
-              className="mt-2 w-full accent-[var(--bronze)]" aria-label="View angle" />
+              className="mt-2 w-full accent-[var(--accent)]" aria-label="View angle" />
           </label>
           <button type="button" className={ghostBtn}
             onClick={() => downloadFile(`${slugName(p.name)}-massing-${slugName(PALETTES[palette]!.name)}.svg`, viz, "image/svg+xml")}>
@@ -209,6 +297,204 @@ export function StudioDrawings({ data, invalidate }: { data: Detail; invalidate:
         </dl>
       </Panel>
     </div>
+  );
+}
+
+/* ---------------- Section 14: design & documentation centre ----------------
+ * Building description, sheet index, authority ladder, revision register
+ * and material suggestions — every line derived from the actual Studio
+ * model, the recorded site and the revision register at this revision.
+ * Conceptual work is never dressed as authorised construction documents:
+ * the ladder shows exactly where this pack stands, and only a recorded
+ * approval by a named authorised professional moves it. */
+
+type RecordedRevision = {
+  id: number; reference: string; title: string; revision: string;
+  status: string; kind: string; checkedBy: string; approvedBy: string;
+  notes: string; createdAt: string;
+};
+
+function DocumentationCentre({ data, sheets, currentSheet, onSheet, revision,
+  exportStatusLabel, exportAuthority, recordedRevisions, elements, floors, bounds, fh, rise, roof }: {
+  data: Detail;
+  sheets: { id: string; no: string; title: string }[];
+  currentSheet: string; onSheet: (id: string) => void;
+  revision: string; exportStatusLabel: string; exportAuthority: string;
+  recordedRevisions: RecordedRevision[];
+  elements: Element[]; floors: number[];
+  bounds: { x0: number; y0: number; x1: number; y1: number };
+  fh: number; rise: number; roof: string;
+}) {
+  const p = data.project!;
+  const site = data.site;
+  const gfa = gfaOf(data.rooms);
+  const widthM = bounds.x1 - bounds.x0, depthM = bounds.y1 - bounds.y0;
+  const finishes = [...new Set(data.rooms.map((r) => r.finish).filter(Boolean))];
+  const elementMaterials = [...new Set(elements.map((e) => e.material).filter(Boolean))];
+  const approved = exportStatusLabel.startsWith("Approved");
+  const ladder: { label: string; detail: string; current: boolean }[] = [
+    { label: "Conceptual", detail: "Generated from the Studio model for design decisions. Not for construction.",
+      current: exportStatusLabel.startsWith("Preliminary") },
+    { label: "Under review", detail: "Recorded in the register and with a named checker.",
+      current: exportStatusLabel === "Under review" },
+    { label: "Issued", detail: "Recorded as issued, checked by a named person. Still not an approval.",
+      current: exportStatusLabel === "Issued" },
+    { label: "Approved construction document", detail: "Only when the register records approval by a named authorised professional.",
+      current: approved },
+  ];
+  const roomsByFloor = floors.map((f) => ({
+    floor: f,
+    rooms: data.rooms.filter((r) => r.floor === f),
+  }));
+
+  return (
+    <section className="app-panel mt-5" aria-label="Design and documentation centre">
+      <div className="app-panel-head px-4 py-4 sm:px-5">
+        <p className="text-xs font-bold text-[var(--accent-soft)]">
+          Design &amp; documentation · revision {revision.trim() || "P01"} · {exportStatusLabel}
+        </p>
+        <h3 className="section-title mt-1">Building description, sheet index and authority</h3>
+        <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
+          Everything below is read from the model you have actually drawn, the site you have
+          recorded and the revision register — change the model and this description, the
+          sheets and the PDF pack change with it.
+        </p>
+      </div>
+
+      <div className="grid items-start gap-5 px-4 py-4 sm:px-5 lg:grid-cols-2">
+        <div>
+          <h4 className="text-sm font-bold">Building description</h4>
+          <p className="mt-1.5 text-sm leading-relaxed">
+            {p.description
+              ? p.description
+              : `${p.name} is a ${p.type.toLowerCase()}${[p.location, p.country].filter(Boolean).length ? ` in ${[p.location, p.country].filter(Boolean).join(", ")}` : ""}, modelled over ${floors.length} floor${floors.length === 1 ? "" : "s"} with ${data.rooms.length} labelled spaces and ${gfa.toFixed(0)} m² of modelled floor area.`}
+          </p>
+          <dl className="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-md border border-[var(--border)] bg-[var(--border)]">
+            {([
+              ["Footprint", `${widthM.toFixed(1)} × ${depthM.toFixed(1)} m`],
+              ["Height to ridge", `${(floors.length * fh + rise).toFixed(1)} m · ${roof} roof`],
+              ["Floor to floor", `${fh.toFixed(1)} m`],
+              ["Gross floor area", `${gfa.toFixed(0)} m²`],
+              ["Plot", site?.plotWidth && site?.plotLength
+                ? `${site.plotWidth} × ${site.plotLength} m${site.orientation ? ` · frontage ${site.orientation}` : ""}`
+                : "Not recorded in Site yet"],
+              ["Setbacks", site && (site.setbackFront || site.setbackSide || site.setbackRear)
+                ? `Front ${site.setbackFront ?? 0} · side ${site.setbackSide ?? 0} · rear ${site.setbackRear ?? 0} m`
+                : "Not recorded"],
+            ] as [string, string][]).map(([k, v]) => (
+              <div key={k} className="bg-[var(--surface)] px-3 py-2.5">
+                <dt className="text-[11px] font-semibold text-[var(--dim)]">{k}</dt>
+                <dd className="mt-0.5 break-words text-sm font-bold">{v}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="mt-3 space-y-2">
+            {roomsByFloor.map(({ floor, rooms }) => (
+              <p key={floor} className="text-sm leading-relaxed text-[var(--dim)]">
+                <span className="font-bold text-[var(--text)]">{floorName(floor)} floor — </span>
+                {rooms.map((r) => `${r.name} ${r.width.toFixed(1)} × ${r.length.toFixed(1)} m`).join(" · ")}
+                {` (${rooms.reduce((s, r) => s + r.width * r.length, 0).toFixed(1)} m²)`}
+              </p>
+            ))}
+          </div>
+
+          <h4 className="mt-5 text-sm font-bold">Material suggestions</h4>
+          <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+            {finishes.length || elementMaterials.length
+              ? <>Recorded on the model: {[...finishes, ...elementMaterials].join(" · ")}. </>
+              : "No finishes or element materials recorded yet — set them on rooms and elements and they are scheduled below. "}
+            Direction palettes to try on the massing view: {PALETTES.map((pal) => pal.name).join(" · ")}.
+            Suggestions only — specifications, prices and availability come from sourced
+            supplier records, never from this panel.
+          </p>
+          <button type="button"
+            onClick={() => document.getElementById("studio-massing")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+            className="mt-2 min-h-11 rounded-md border border-[var(--border)] px-4 text-sm font-bold text-[var(--accent-soft)] hover:border-[var(--accent)]">
+            Try palettes on the 3D massing ↓
+          </button>
+        </div>
+
+        <div>
+          <h4 className="text-sm font-bold">Conceptual or authorised? Where this pack stands</h4>
+          <ol className="mt-2 space-y-1.5">
+            {ladder.map((step) => (
+              <li key={step.label}
+                className={`rounded-md border px-3.5 py-2.5 ${step.current
+                  ? approved
+                    ? "border-[color-mix(in_srgb,var(--success)_55%,transparent)] bg-[color-mix(in_srgb,var(--success)_8%,transparent)]"
+                    : "border-[color-mix(in_srgb,var(--amber)_55%,transparent)] bg-[color-mix(in_srgb,var(--amber)_8%,transparent)]"
+                  : "border-[var(--border)]"}`}
+                aria-current={step.current ? "step" : undefined}>
+                <p className="text-sm font-bold">
+                  {step.label}{step.current ? " — this pack, now" : ""}
+                </p>
+                <p className="text-[13px] leading-snug text-[var(--dim)]">{step.detail}</p>
+              </li>
+            ))}
+          </ol>
+          <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]" role="status">
+            {exportAuthority}
+          </p>
+
+          <h4 className="mt-5 text-sm font-bold">Sheet index — printable set at revision {revision.trim() || "P01"}</h4>
+          <ul className="mt-2 divide-y divide-[var(--border)]">
+            {sheets.map((s) => {
+              const rec = recordedRevisions.find((r) =>
+                r.reference === s.no
+                && r.revision.trim().toLowerCase() === (revision.trim() || "P01").toLowerCase());
+              return (
+                <li key={s.id}>
+                  <button type="button" onClick={() => onSheet(s.id)} aria-pressed={currentSheet === s.id}
+                    aria-label={`Show sheet ${s.no}, ${s.title}`}
+                    className="flex min-h-11 w-full flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2 text-left hover:bg-[var(--surface-2)]">
+                    <span className="w-16 shrink-0 font-mono text-xs font-bold text-[var(--accent-soft)]">{s.no}</span>
+                    <span className={`min-w-0 flex-1 basis-40 font-semibold leading-snug ${currentSheet === s.id ? "text-[var(--accent-soft)]" : ""}`}>
+                      {s.title}
+                    </span>
+                    <span className="text-[12.5px] text-[var(--dim)]">
+                      {rec
+                        ? `${rec.status.replace("_", " ")}${rec.checkedBy ? ` · checked by ${rec.checkedBy}` : ""}${rec.approvedBy ? ` · approved by ${rec.approvedBy}` : ""}`
+                        : "from the model · not recorded yet"}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+            <li className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2">
+              <span className="w-16 shrink-0 font-mono text-xs font-bold text-[var(--accent-soft)]">A-401</span>
+              <span className="min-w-0 flex-1 basis-40 font-semibold leading-snug">Room, door, window &amp; material schedules</span>
+              <span className="text-[12.5px] text-[var(--dim)]">in the PDF pack · schedules below</span>
+            </li>
+          </ul>
+
+          <h4 className="mt-5 text-sm font-bold">Revision management</h4>
+          {recordedRevisions.length === 0 ? (
+            <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+              No Studio revision recorded yet. Record the sheet below with its checker and it
+              enters the register; issuing a newer revision of the same drawing supersedes the
+              old one visibly, and exports carry that status with them.
+            </p>
+          ) : (
+            <ul className="mt-2 divide-y divide-[var(--border)]">
+              {recordedRevisions.slice(0, 8).map((r) => (
+                <li key={r.id} className="py-2 text-sm">
+                  <span className="font-mono text-xs font-bold text-[var(--accent-soft)]">
+                    {r.reference || r.kind.toUpperCase()} · rev {r.revision}
+                  </span>{" "}
+                  <span className={`font-semibold ${r.status === "superseded" ? "text-[var(--dim)] line-through" : ""}`}>{r.title}</span>
+                  <span className="block text-[13px] text-[var(--dim)]">
+                    {r.status.replace("_", " ")}
+                    {r.checkedBy ? ` · checked by ${r.checkedBy}` : ""}
+                    {r.approvedBy ? ` · approved by ${r.approvedBy}` : ""}
+                    {" · "}{new Date(r.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -246,8 +532,25 @@ function SchedulesPanel({ data, elements, revision }: { data: Detail; elements: 
 
   return (
     <Panel id="studio-schedules" className="mt-8" title={`Schedules — revision ${revision || "P01"}`}
-      sub="Door, window, fixture and material schedules measured from the placed model elements and room finishes. Place or edit elements on the plan above and these follow immediately.">
-      <div className="mt-4 grid items-start gap-6 lg:grid-cols-2">
+      sub="Room, door, window, fixture and material schedules measured from the modelled spaces, placed elements and room finishes. Place or edit elements on the plan above and these follow immediately.">
+      <div className="mt-4">
+        <p className="text-xs font-semibold text-[var(--dim)]">
+          ROOM SCHEDULE · {data.rooms.length} SPACES · {gfaOf(data.rooms).toFixed(1)} m² MODELLED
+        </p>
+        <ul className="mt-1.5 divide-y divide-[var(--border)] text-sm">
+          {[...data.rooms].sort((a, b) => a.floor - b.floor || a.name.localeCompare(b.name)).map((r) => (
+            <li key={r.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1.5">
+              <span className="min-w-0 flex-1 basis-40 break-words font-semibold">{r.name}</span>
+              <span className="text-xs text-[var(--dim)]">{floorName(r.floor)} floor · {r.kind}</span>
+              <span className="font-mono text-xs">{r.width.toFixed(1)} × {r.length.toFixed(1)} m · {(r.width * r.length).toFixed(1)} m²</span>
+              <span className="text-xs text-[var(--dim)]">
+                {r.wallThicknessMm} mm walls{r.finish ? ` · ${r.finish}` : " · finish not recorded"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <div className="mt-6 grid items-start gap-6 lg:grid-cols-2">
         {table("DOOR SCHEDULE", doors, "No doors placed yet — add them from the palette on the plan.")}
         {table("WINDOW SCHEDULE", windows, "No windows placed yet — add them from the palette on the plan.")}
         {table("FIXTURES, STAIRS & EQUIPMENT", others, "No fixtures or equipment elements yet.")}
@@ -285,54 +588,55 @@ function SchedulesPanel({ data, elements, revision }: { data: Detail; elements: 
 }
 
 const PALETTES = [
-  { name: "Bronze & stone", wall: "#d8c8ac", shade: "#b09a76", roof: "#4a3b2a", accent: "#c19a5b", ground: "#2e3a2f",
-    note: "Warm rendered walls, dark long-span roof, bronze screens. Ages well in dust and dry-season wind, and the dark roof wants insulation under it." },
-  { name: "White modern", wall: "#f2f0ea", shade: "#cfccc2", roof: "#3a4149", accent: "#14606e", ground: "#33413a",
-    note: "Crisp and photogenic, and it shows every rain streak. Detail drips and copings properly or it looks tired in two seasons." },
-  { name: "Terracotta & timber", wall: "#c98a63", shade: "#a06a48", roof: "#6b3a26", accent: "#e8a13a", ground: "#3a3a28",
-    note: "Earthy walls with timber shading. Sits comfortably in a local landscape and hides dust better than anything else here." },
-  { name: "Graphite & glass", wall: "#5a6675", shade: "#3f4854", roof: "#1c232e", accent: "#2a7d8c", ground: "#242e2a",
+  { name: "Architectural white & blue", wall: "#F7FAFF", shade: "#DCE6F2", roof: "#102A56", accent: "#2563EB", ground: "#526985",
+    note: "Architectural white walls, deep-blue roof and precision-blue screens — the ARCHSPHERE identity on the building itself. White shows dust and rain streaks, so detail drips and copings properly." },
+  { name: "Soft blueprint & glass", wall: "#E8F1FF", shade: "#B9CBE4", roof: "#172B4D", accent: "#2563EB", ground: "#526985",
+    note: "Soft blueprint-blue panels with full-height glass. Crisp and photogenic; the glass specification does the real work on heat gain." },
+  { name: "White render & steel blue", wall: "#F7FAFF", shade: "#DCE6F2", roof: "#172B4D", accent: "#526985", ground: "#526985",
+    note: "White render with steel-blue shading as the one accent. Sits comfortably in a local landscape and hides dust better than plain white." },
+  { name: "Deep blue & glass", wall: "#16335F", shade: "#102A56", roof: "#0A1F42", accent: "#8FB6FF", ground: "#526985",
     note: "Commercial and sharp. Dark facades take serious heat gain near the equator, so the glass specification does the real work." },
 ];
 
 type Opts = {
   fh: number; rise: number; roof: "pitched" | "flat" | "mono"; cutY: number;
   bounds: { x0: number; y0: number; x1: number; y1: number }; floors: number[]; revision: string;
+  statusLabel?: string;
 };
 
-function titleBlock(data: Detail, s: { no: string; title: string }, revision: string, W: number, H: number, scale: string) {
+function titleBlock(data: Detail, s: { no: string; title: string }, revision: string, W: number, H: number, scale: string, statusLabel = "Preliminary — not recorded") {
   const p = data.project!;
   const x = W - 330, y = H - 108;
   return `
   <g font-family="Archivo, Arial, sans-serif">
-    <rect x="${x}" y="${y}" width="310" height="88" fill="#fff" stroke="#10202f" stroke-width="1.6"/>
-    <line x1="${x}" y1="${y + 34}" x2="${x + 310}" y2="${y + 34}" stroke="#10202f"/>
-    <line x1="${x + 190}" y1="${y + 34}" x2="${x + 190}" y2="${y + 88}" stroke="#10202f"/>
-    <text x="${x + 12}" y="${y + 15}" font-size="9" letter-spacing="2" fill="#8a6a35">ARCHSPHERE · CONCEPT DOCUMENTATION</text>
-    <text x="${x + 12}" y="${y + 30}" font-size="14" font-weight="700" fill="#10202f">${esc(p.name)}${p.location ? `, ${esc(p.location)}` : ""}</text>
-    <text x="${x + 12}" y="${y + 52}" font-size="12" font-weight="600" fill="#10202f">${esc(s.title)}</text>
-    <text x="${x + 12}" y="${y + 68}" font-size="9.5" fill="#5b6a7d">Generated from the Studio model ${data.today}</text>
-    <text x="${x + 12}" y="${y + 81}" font-size="9.5" fill="#5b6a7d">Openings &amp; details: architect's CAD/BIM set</text>
-    <text x="${x + 202}" y="${y + 54}" font-size="17" font-weight="700" fill="#10202f">${esc(s.no)}</text>
-    <text x="${x + 202}" y="${y + 70}" font-size="10" fill="#5b6a7d">REV ${esc(revision)} · ${esc(scale)}</text>
-    <text x="${x + 202}" y="${y + 83}" font-size="10" fill="#5b6a7d">NOT FOR CONSTRUCTION</text>
+    <rect x="${x}" y="${y}" width="310" height="88" fill="#fff" stroke="#102A56" stroke-width="1.6"/>
+    <line x1="${x}" y1="${y + 34}" x2="${x + 310}" y2="${y + 34}" stroke="#102A56"/>
+    <line x1="${x + 190}" y1="${y + 34}" x2="${x + 190}" y2="${y + 88}" stroke="#102A56"/>
+    <text x="${x + 12}" y="${y + 15}" font-size="9" letter-spacing="2" fill="#2563EB">ARCHSPHERE · CONCEPT DOCUMENTATION</text>
+    <text x="${x + 12}" y="${y + 30}" font-size="14" font-weight="700" fill="#102A56">${esc(p.name)}${p.location ? `, ${esc(p.location)}` : ""}</text>
+    <text x="${x + 12}" y="${y + 52}" font-size="12" font-weight="600" fill="#102A56">${esc(s.title)}</text>
+    <text x="${x + 12}" y="${y + 68}" font-size="9.5" fill="#526985">Generated from the Studio model ${data.today}</text>
+    <text x="${x + 12}" y="${y + 81}" font-size="9.5" fill="#526985">Openings &amp; details: architect's CAD/BIM set</text>
+    <text x="${x + 202}" y="${y + 54}" font-size="17" font-weight="700" fill="#102A56">${esc(s.no)}</text>
+    <text x="${x + 202}" y="${y + 70}" font-size="10" fill="#526985">REV ${esc(revision)} · ${esc(scale)}</text>
+    <text x="${x + 202}" y="${y + 83}" font-size="8.5" fill="#526985">${esc(statusLabel.toUpperCase())} · NOT FOR CONSTRUCTION</text>
   </g>`;
 }
 
 const frame = (W: number, H: number, body: string) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" style="display:block;background:#fdfcf9" font-family="Archivo, Arial, sans-serif">
-   <rect x="10" y="10" width="${W - 20}" height="${H - 20}" fill="none" stroke="#10202f" stroke-width="2"/>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" style="display:block;background:#F7FAFF" font-family="Archivo, Arial, sans-serif">
+   <rect x="10" y="10" width="${W - 20}" height="${H - 20}" fill="none" stroke="#102A56" stroke-width="2"/>
    <rect x="18" y="18" width="${W - 36}" height="${H - 36}" fill="none" stroke="#c9d2dc"/>${body}</svg>`;
 
 function dimension(x1: number, y1: number, x2: number, y2: number, label: string, vertical = false) {
   const tick = 6;
   const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
-  return `<g stroke="#8a6a35" stroke-width="1">
+  return `<g stroke="#2563EB" stroke-width="1">
     <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>
     <line x1="${x1 - (vertical ? tick : 0)}" y1="${y1 - (vertical ? 0 : tick)}" x2="${x1 + (vertical ? tick : 0)}" y2="${y1 + (vertical ? 0 : tick)}"/>
     <line x1="${x2 - (vertical ? tick : 0)}" y1="${y2 - (vertical ? 0 : tick)}" x2="${x2 + (vertical ? tick : 0)}" y2="${y2 + (vertical ? 0 : tick)}"/>
   </g>
-  <text x="${vertical ? mx - 8 : mx}" y="${vertical ? my : my - 7}" font-size="12" font-weight="600" fill="#8a6a35" text-anchor="middle"
+  <text x="${vertical ? mx - 8 : mx}" y="${vertical ? my : my - 7}" font-size="12" font-weight="600" fill="#2563EB" text-anchor="middle"
     ${vertical ? `transform="rotate(-90 ${mx - 8} ${my})"` : ""}>${esc(label)}</text>`;
 }
 
@@ -340,7 +644,7 @@ function sheetSvg(data: Detail, s: { id: string; no: string; title: string }, o:
   const W = 1100, H = 760;
   const { bounds: b, floors, fh, rise } = o;
   const widthM = b.x1 - b.x0, depthM = b.y1 - b.y0;
-  const north = `<g transform="translate(${W - 80} 76)"><circle r="26" fill="none" stroke="#10202f"/><polygon points="0,-22 6,6 0,0 -6,6" fill="#10202f"/><text y="-32" font-size="13" font-weight="700" text-anchor="middle" fill="#10202f">N</text></g>`;
+  const north = `<g transform="translate(${W - 80} 76)"><circle r="26" fill="none" stroke="#102A56"/><polygon points="0,-22 6,6 0,0 -6,6" fill="#102A56"/><text y="-32" font-size="13" font-weight="700" text-anchor="middle" fill="#102A56">N</text></g>`;
 
   if (s.id.startsWith("plan-") || s.id === "site") {
     const site = data.site;
@@ -354,10 +658,10 @@ function sheetSvg(data: Detail, s: { id: string; no: string; title: string }, o:
     const rooms = data.rooms.filter((r) => r.floor === floor);
     let body = north;
     if (s.id === "site") {
-      body += `<rect x="${X(0)}" y="${Y(plotL)}" width="${plotW * scale}" height="${plotL * scale}" fill="#e9efe4" stroke="#10202f" stroke-width="2"/>
-        <text x="${X(plotW / 2)}" y="${Y(plotL) - 10}" font-size="12" fill="#5b6a7d" text-anchor="middle">PLOT ${plotW} × ${plotL} m${site?.orientation ? ` · FRONTAGE FACES ${esc(site.orientation.toUpperCase())}` : ""}</text>
+      body += `<rect x="${X(0)}" y="${Y(plotL)}" width="${plotW * scale}" height="${plotL * scale}" fill="#E8F1FF" stroke="#102A56" stroke-width="2"/>
+        <text x="${X(plotW / 2)}" y="${Y(plotL) - 10}" font-size="12" fill="#526985" text-anchor="middle">PLOT ${plotW} × ${plotL} m${site?.orientation ? ` · FRONTAGE FACES ${esc(site.orientation.toUpperCase())}` : ""}</text>
         <rect x="${X(0)}" y="${Y(0) + 6}" width="${plotW * scale}" height="16" fill="#cbd5e1"/>
-        <text x="${X(plotW / 2)}" y="${Y(0) + 38}" font-size="11" fill="#5b6a7d" text-anchor="middle">${esc(site?.accessRoad || "ACCESS ROAD")}</text>`;
+        <text x="${X(plotW / 2)}" y="${Y(0) + 38}" font-size="11" fill="#526985" text-anchor="middle">${esc(site?.accessRoad || "ACCESS ROAD")}</text>`;
       if (site && (site.setbackFront || site.setbackSide || site.setbackRear)) {
         const f = site.setbackFront ?? 0, sd = site.setbackSide ?? 0, rr = site.setbackRear ?? 0;
         body += `<rect x="${X(sd)}" y="${Y(plotL - rr)}" width="${(plotW - sd * 2) * scale}" height="${(plotL - f - rr) * scale}"
@@ -369,11 +673,11 @@ function sheetSvg(data: Detail, s: { id: string; no: string; title: string }, o:
       const x = s.id === "site" ? X(r.x) : X(r.x);
       const yTop = Y(r.y + r.length);
       body += `<rect x="${x}" y="${yTop}" width="${r.width * scale}" height="${r.length * scale}"
-          fill="${s.id === "site" ? "#10202f" : roomColor(r.kind) + "33"}" stroke="#10202f" stroke-width="${s.id === "site" ? 1 : 2.4}"/>`;
+          fill="${s.id === "site" ? "#102A56" : roomColor(r.kind) + "33"}" stroke="#102A56" stroke-width="${s.id === "site" ? 1 : 2.4}"/>`;
       if (s.id !== "site" && r.width * scale > 52) {
-        body += `<text x="${x + r.width * scale / 2}" y="${yTop + r.length * scale / 2 - 4}" font-size="13" font-weight="700" fill="#10202f" text-anchor="middle">${esc(r.name)}</text>
-          <text x="${x + r.width * scale / 2}" y="${yTop + r.length * scale / 2 + 13}" font-size="10.5" fill="#5b6a7d" text-anchor="middle">${r.width.toFixed(1)} × ${r.length.toFixed(1)} m · ${(r.width * r.length).toFixed(1)} m²</text>
-          ${r.finish ? `<text x="${x + r.width * scale / 2}" y="${yTop + r.length * scale / 2 + 27}" font-size="9.5" fill="#8a6a35" text-anchor="middle">${esc(r.finish.toUpperCase())}</text>` : ""}`;
+        body += `<text x="${x + r.width * scale / 2}" y="${yTop + r.length * scale / 2 - 4}" font-size="13" font-weight="700" fill="#102A56" text-anchor="middle">${esc(r.name)}</text>
+          <text x="${x + r.width * scale / 2}" y="${yTop + r.length * scale / 2 + 13}" font-size="10.5" fill="#526985" text-anchor="middle">${r.width.toFixed(1)} × ${r.length.toFixed(1)} m · ${(r.width * r.length).toFixed(1)} m²</text>
+          ${r.finish ? `<text x="${x + r.width * scale / 2}" y="${yTop + r.length * scale / 2 + 27}" font-size="9.5" fill="#2563EB" text-anchor="middle">${esc(r.finish.toUpperCase())}</text>` : ""}`;
       }
     }
     if (s.id === "site")
@@ -390,9 +694,9 @@ function sheetSvg(data: Detail, s: { id: string; no: string; title: string }, o:
         <circle cx="${X(b.x0) - 22}" cy="${cy}" r="11" fill="#fff" stroke="#d64545"/><text x="${X(b.x0) - 22}" y="${cy + 4}" font-size="11" font-weight="700" fill="#d64545" text-anchor="middle">A</text>
         <circle cx="${X(b.x1) + 22}" cy="${cy}" r="11" fill="#fff" stroke="#d64545"/><text x="${X(b.x1) + 22}" y="${cy + 4}" font-size="11" font-weight="700" fill="#d64545" text-anchor="middle">A</text>`;
       const area = rooms.reduce((sum, r) => sum + r.width * r.length, 0);
-      body += `<text x="90" y="52" font-size="13" fill="#5b6a7d">${rooms.length} rooms · ${area.toFixed(1)} m² this floor · walls shown as room boundaries</text>`;
+      body += `<text x="90" y="52" font-size="13" fill="#526985">${rooms.length} rooms · ${area.toFixed(1)} m² this floor · walls shown as room boundaries</text>`;
     }
-    return frame(W, H, body + titleBlock(data, s, o.revision, W, H, s.id === "site" ? "SITE" : "1:100 @ A3"));
+    return frame(W, H, body + titleBlock(data, s, o.revision, W, H, s.id === "site" ? "SITE" : "1:100 @ A3", o.statusLabel));
   }
 
   // Elevations and section share a vertical drawing space.
@@ -402,9 +706,9 @@ function sheetSvg(data: Detail, s: { id: string; no: string; title: string }, o:
   const ox = 110, groundY = 610;
   const X = (m: number) => ox + m * scale;
   const Y = (h: number) => groundY - h * scale;
-  let body = `<line x1="60" y1="${groundY}" x2="${W - 60}" y2="${groundY}" stroke="#10202f" stroke-width="2.4"/>
+  let body = `<line x1="60" y1="${groundY}" x2="${W - 60}" y2="${groundY}" stroke="#102A56" stroke-width="2.4"/>
     ${Array.from({ length: 34 }, (_, i) => `<line x1="${70 + i * 29}" y1="${groundY}" x2="${58 + i * 29}" y2="${groundY + 11}" stroke="#9db2c8"/>`).join("")}
-    <text x="64" y="${groundY + 30}" font-size="11" fill="#5b6a7d">FINISHED GROUND ±0.000</text>`;
+    <text x="64" y="${groundY + 30}" font-size="11" fill="#526985">FINISHED GROUND ±0.000</text>`;
 
   const spansFor = (floor: number): { from: number; to: number; room: Room }[] => {
     const rooms = data.rooms.filter((r) => r.floor === floor);
@@ -422,22 +726,22 @@ function sheetSvg(data: Detail, s: { id: string; no: string; title: string }, o:
     if (!spans.length) return;
     const from = Math.min(...spans.map((x) => x.from)), to = Math.max(...spans.map((x) => x.to));
     body += `<rect x="${X(from)}" y="${Y(base + fh)}" width="${(to - from) * scale}" height="${fh * scale}"
-      fill="${s.id === "section" ? "#fff" : "#efe7d8"}" stroke="#10202f" stroke-width="2.2"/>`;
+      fill="${s.id === "section" ? "#fff" : "#E8F1FF"}" stroke="#102A56" stroke-width="2.2"/>`;
     // Room bays: front rooms label the elevation, cut rooms fill the section.
     const labelled = s.id === "section" ? spans
       : spans.filter(({ room }) => s.id === "elev-side" ? room.x <= b.x0 + 0.2
           : s.id === "elev-rear" ? room.y + room.length >= b.y1 - 0.2 : room.y <= b.y0 + 0.2);
     for (const sp of labelled.length ? labelled : spans) {
-      body += `<line x1="${X(sp.from)}" y1="${Y(base + fh)}" x2="${X(sp.from)}" y2="${Y(base)}" stroke="#10202f" stroke-width="${s.id === "section" ? 3.4 : 1.2}"/>
-        <line x1="${X(sp.to)}" y1="${Y(base + fh)}" x2="${X(sp.to)}" y2="${Y(base)}" stroke="#10202f" stroke-width="${s.id === "section" ? 3.4 : 1.2}"/>`;
+      body += `<line x1="${X(sp.from)}" y1="${Y(base + fh)}" x2="${X(sp.from)}" y2="${Y(base)}" stroke="#102A56" stroke-width="${s.id === "section" ? 3.4 : 1.2}"/>
+        <line x1="${X(sp.to)}" y1="${Y(base + fh)}" x2="${X(sp.to)}" y2="${Y(base)}" stroke="#102A56" stroke-width="${s.id === "section" ? 3.4 : 1.2}"/>`;
       if ((sp.to - sp.from) * scale > 58)
-        body += `<text x="${X((sp.from + sp.to) / 2)}" y="${Y(base + fh / 2)}" font-size="11.5" font-weight="600" fill="#5b6a7d" text-anchor="middle">${esc(sp.room.name)}</text>
-          ${s.id === "section" ? `<text x="${X((sp.from + sp.to) / 2)}" y="${Y(base + fh / 2) + 15}" font-size="10" fill="#8a6a35" text-anchor="middle">${fh.toFixed(1)} m floor to floor</text>` : ""}`;
+        body += `<text x="${X((sp.from + sp.to) / 2)}" y="${Y(base + fh / 2)}" font-size="11.5" font-weight="600" fill="#526985" text-anchor="middle">${esc(sp.room.name)}</text>
+          ${s.id === "section" ? `<text x="${X((sp.from + sp.to) / 2)}" y="${Y(base + fh / 2) + 15}" font-size="10" fill="#2563EB" text-anchor="middle">${fh.toFixed(1)} m floor to floor</text>` : ""}`;
     }
     if (s.id === "section")
-      body += `<rect x="${X(from)}" y="${Y(base + fh)}" width="${(to - from) * scale}" height="${Math.max(5, 0.15 * scale)}" fill="#10202f"/>`;
-    body += `<line x1="${X(to) + 16}" y1="${Y(base)}" x2="${X(to) + 58}" y2="${Y(base)}" stroke="#8a6a35" stroke-dasharray="5 4"/>
-      <text x="${X(to) + 64}" y="${Y(base) + 4}" font-size="11" fill="#8a6a35">${esc(floorName(floor))} +${base.toFixed(2)}</text>`;
+      body += `<rect x="${X(from)}" y="${Y(base + fh)}" width="${(to - from) * scale}" height="${Math.max(5, 0.15 * scale)}" fill="#102A56"/>`;
+    body += `<line x1="${X(to) + 16}" y1="${Y(base)}" x2="${X(to) + 58}" y2="${Y(base)}" stroke="#2563EB" stroke-dasharray="5 4"/>
+      <text x="${X(to) + 64}" y="${Y(base) + 4}" font-size="11" fill="#2563EB">${esc(floorName(floor))} +${base.toFixed(2)}</text>`;
   });
 
   const topSpans = spansFor(floors.at(-1)!);
@@ -447,23 +751,23 @@ function sheetSvg(data: Detail, s: { id: string; no: string; title: string }, o:
     const oh = 0.6;
     if (o.roof === "pitched")
       body += `<polygon points="${X(from - oh)},${Y(eaves)} ${X((from + to) / 2)},${Y(eaves + rise)} ${X(to + oh)},${Y(eaves)}"
-        fill="${s.id === "section" ? "#fff" : "#4a3b2a"}" stroke="#10202f" stroke-width="2.2"/>`;
+        fill="${s.id === "section" ? "#fff" : "#102A56"}" stroke="#102A56" stroke-width="2.2"/>`;
     else if (o.roof === "mono")
       body += `<polygon points="${X(from - oh)},${Y(eaves)} ${X(from - oh)},${Y(eaves + rise)} ${X(to + oh)},${Y(eaves + 0.2)} ${X(to + oh)},${Y(eaves)}"
-        fill="${s.id === "section" ? "#fff" : "#4a3b2a"}" stroke="#10202f" stroke-width="2.2"/>`;
+        fill="${s.id === "section" ? "#fff" : "#102A56"}" stroke="#102A56" stroke-width="2.2"/>`;
     else
-      body += `<rect x="${X(from)}" y="${Y(eaves + rise)}" width="${(to - from) * scale}" height="${rise * scale}" fill="#e2d8c4" stroke="#10202f" stroke-width="2.2"/>
-        <text x="${X((from + to) / 2)}" y="${Y(eaves + rise) - 8}" font-size="11" fill="#5b6a7d" text-anchor="middle">PARAPET</text>`;
-    body += `<text x="${X(to) + 64}" y="${Y(eaves + rise) + 4}" font-size="11" fill="#8a6a35">${o.roof === "flat" ? "Parapet" : "Ridge"} +${(eaves + rise).toFixed(2)}</text>
-      <line x1="${X(to) + 16}" y1="${Y(eaves + rise)}" x2="${X(to) + 58}" y2="${Y(eaves + rise)}" stroke="#8a6a35" stroke-dasharray="5 4"/>`;
+      body += `<rect x="${X(from)}" y="${Y(eaves + rise)}" width="${(to - from) * scale}" height="${rise * scale}" fill="#DCE6F2" stroke="#102A56" stroke-width="2.2"/>
+        <text x="${X((from + to) / 2)}" y="${Y(eaves + rise) - 8}" font-size="11" fill="#526985" text-anchor="middle">PARAPET</text>`;
+    body += `<text x="${X(to) + 64}" y="${Y(eaves + rise) + 4}" font-size="11" fill="#2563EB">${o.roof === "flat" ? "Parapet" : "Ridge"} +${(eaves + rise).toFixed(2)}</text>
+      <line x1="${X(to) + 16}" y1="${Y(eaves + rise)}" x2="${X(to) + 58}" y2="${Y(eaves + rise)}" stroke="#2563EB" stroke-dasharray="5 4"/>`;
     body += dimension(X(0) - 40, Y(totalH), X(0) - 40, Y(0), `${totalH.toFixed(2)} m`, true);
     body += dimension(X(0), groundY + 52, X(horizontalM), groundY + 52, `${horizontalM.toFixed(2)} m`);
   }
   if (s.id === "section")
-    body += `<text x="110" y="56" font-size="13" fill="#5b6a7d">Cut ${(o.cutY - b.y0).toFixed(1)} m from the front wall · slabs shown solid, structure by the engineer</text>
-      <rect x="${X(0)}" y="${groundY}" width="${horizontalM * scale}" height="${1.2 * scale}" fill="#e7e0d2" stroke="#c9b896" stroke-dasharray="4 4"/>
-      <text x="${X(horizontalM / 2)}" y="${groundY + 1.2 * scale - 6}" font-size="10.5" fill="#8a6a35" text-anchor="middle">FOUNDATIONS INDICATIVE — DEPTH FROM THE SOIL REPORT</text>`;
-  return frame(W, H, body + titleBlock(data, s, o.revision, W, H, "1:100 @ A3"));
+    body += `<text x="110" y="56" font-size="13" fill="#526985">Cut ${(o.cutY - b.y0).toFixed(1)} m from the front wall · slabs shown solid, structure by the engineer</text>
+      <rect x="${X(0)}" y="${groundY}" width="${horizontalM * scale}" height="${1.2 * scale}" fill="#E8F1FF" stroke="#B9CBE4" stroke-dasharray="4 4"/>
+      <text x="${X(horizontalM / 2)}" y="${groundY + 1.2 * scale - 6}" font-size="10.5" fill="#2563EB" text-anchor="middle">FOUNDATIONS INDICATIVE — DEPTH FROM THE SOIL REPORT</text>`;
+  return frame(W, H, body + titleBlock(data, s, o.revision, W, H, "1:100 @ A3", o.statusLabel));
 }
 
 function massingSvg(data: Detail, o: Omit<Opts, "cutY" | "revision"> & { palette: typeof PALETTES[number]; angle: number }): string {
@@ -522,7 +826,7 @@ function massingSvg(data: Detail, o: Omit<Opts, "cutY" | "revision"> & { palette
           body += poly([P(wx, r.y - 0.01, base + 0.9), P(wx + ww, r.y - 0.01, base + 0.9),
             P(wx + ww, r.y - 0.01, top - 0.55), P(wx, r.y - 0.01, top - 0.55)], "#1d2f3f", 'stroke="#0e1a26"');
           body += poly([P(wx, r.y - 0.02, base + 0.9), P(wx + ww * 0.35, r.y - 0.02, base + 0.9),
-            P(wx + ww * 0.7, r.y - 0.02, top - 0.55), P(wx + ww * 0.35, r.y - 0.02, top - 0.55)], "#2a7d8c55");
+            P(wx + ww * 0.7, r.y - 0.02, top - 0.55), P(wx + ww * 0.35, r.y - 0.02, top - 0.55)], "#3B82F655");
         }
       }
       if (side) {
@@ -566,11 +870,11 @@ function massingSvg(data: Detail, o: Omit<Opts, "cutY" | "revision"> & { palette
   }
   const [px, py] = P(b.x0 + widthM * 0.12, b.y0 - pad * 0.45, 0);
   const ph = 1.75 * scale;
-  body += `<g stroke="#10161f" stroke-width="3" stroke-linecap="round">
+  body += `<g stroke="#0A1F42" stroke-width="3" stroke-linecap="round">
       <line x1="${px}" y1="${py - ph * 0.82}" x2="${px}" y2="${py - ph * 0.45}"/>
       <line x1="${px}" y1="${py - ph * 0.45}" x2="${px - ph * 0.12}" y2="${py}"/>
       <line x1="${px}" y1="${py - ph * 0.45}" x2="${px + ph * 0.12}" y2="${py}"/></g>
-    <circle cx="${px}" cy="${py - ph * 0.92}" r="${Math.max(3, ph * 0.09)}" fill="#10161f"/>`;
+    <circle cx="${px}" cy="${py - ph * 0.92}" r="${Math.max(3, ph * 0.09)}" fill="#0A1F42"/>`;
   body += `<g font-family="Archivo, Arial, sans-serif">
     <text x="36" y="${H - 44}" font-size="19" font-weight="700" fill="#ffffff">${esc(data.project!.name)}</text>
     <text x="36" y="${H - 22}" font-size="12" fill="#c8d4e2">${esc(pal.name)} · massing from the Studio model, ${data.today} · openings indicative, not a render</text>
@@ -583,14 +887,14 @@ function downloadPdfPack(
   data: Detail,
   sheets: { id: string; no: string; title: string }[],
   revision: string,
-  status: "draft" | "for_review" | "issued",
+  statusLabel: string,
+  authority: string,
   floorHeight: number,
   roofRise: number,
   elements: Element[] = [],
 ) {
   const p = data.project!;
   const pdf = new PdfBuilder(true);
-  const statusLabel = status === "draft" ? "Preliminary" : status === "for_review" ? "Under review" : "Issued";
   const date = new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
   const block = (sheet: { no: string; title: string }) => pdf.titleBlock([
     ["Project", p.name], ["Drawing", `${sheet.no} — ${sheet.title}`],
@@ -614,10 +918,10 @@ function downloadPdfPack(
     "verified on site before construction. Openings shown are the doors and windows actually placed on the " +
     "plan. Structure, services, fire strategy and construction details come from the responsible " +
     "professionals' coordinated design. Conceptual or preliminary sheets are never construction-ready, and " +
-    "approval can only be granted by a named authorised professional on the project record.",
+    `approval can only be granted by a named authorised professional on the project record. Register authority for this pack: ${authority}`,
     104, 10.5, 15, 0.3);
   pdf.paragraph(56, cy + 12,
-    "Legend: room fills follow space type; bronze marks doors, blue marks windows, red marks structure. " +
+    "Legend: room fills follow space type; precision blue marks doors, soft blue marks windows, red marks structure. " +
     "Dashed lines mark the buildable envelope after setbacks where recorded.",
     104, 10.5, 15, 0.3);
   block({ no: "A-000", title: "Presentation sheet" });
@@ -652,7 +956,7 @@ function downloadPdfPack(
       `Overall ${width.toFixed(1)} m x ${length.toFixed(1)} m · revision ${revision || "P01"} · scale approx 1:${Math.max(20, Math.round(2835 / scale / 10) * 10)} at A4 (verify dimensions, do not scale off paper)`,
       9, false, 0.4);
     pdf.text(ox, oy + length * scale + 40,
-      "Legend: bronze/grey blocks are placed doors, windows and fixtures from the model. Verify all dimensions on site.",
+      "Legend: blue/grey blocks are placed doors, windows and fixtures from the model. Verify all dimensions on site.",
       8.5, false, 0.45);
     block(sheet);
   });

@@ -5,6 +5,7 @@ import type { ThemeChoice, ThemePref } from "./App";
 import { DIVISIONS, STAGES, compactMoney, divisionById, dueLabel, fmtDate } from "./data";
 import { FIELDS } from "./ui";
 import { AppIcon, BrandMark, divisionIcon, type AppIconName } from "./AppIcons";
+import { blueWhiteVars } from "./brand";
 import type { AppUser } from "./Auth";
 
 export type ShellProject = {
@@ -46,7 +47,7 @@ export type ShellCommand = { label: string; detail: string; run: () => void };
 export function Shell({
   active, viewLabel, theme, themeChoice, onToggleTheme, onThemeChoice, projects, currentProjectId, attention, children,
   onNavigate, onSwitchProject, onCreate, onLanding, onOpenProjectTab,
-  user, isOwner, onAuth, onSignOut,
+  user, isOwner, onAuth, onSignOut, inWorkspace,
 }: {
   active: string;
   viewLabel: string;
@@ -67,9 +68,14 @@ export function Shell({
   isOwner: boolean;
   onAuth: (mode: "signup" | "signin") => void;
   onSignOut: () => void;
+  /** True while the user is inside a project's workspace (Structure,
+      Record, a division, Documents, Connected, Impact & Graph) or on the
+      Workspace hub screen, so the Workspace tab — not Home — is the
+      active one there. */
+  inWorkspace: boolean;
 }) {
   const [drawer, setDrawer] = useState(false);
-  const [menu, setMenu] = useState<"none" | "notifications" | "help" | "profile" | "search">("none");
+  const [menu, setMenu] = useState<"none" | "notifications" | "help" | "profile" | "search" | "inspector">("none");
   const [focusMode, setFocusMode] = useState(false);
   const current = projects.find((p) => p.id === currentProjectId) ?? null;
   const overdue = attention.filter((a) => a.severity === "overdue").length;
@@ -99,8 +105,9 @@ export function Shell({
     { label: "New project", detail: "Create a project in any country", run: () => { setMenu("none"); onCreate(); } },
     { label: "Home", detail: "Command Centre and project health", run: () => go("dashboard") },
     { label: "Projects", detail: "Browse and switch projects", run: () => go("projects") },
+    { label: "Workspace", detail: "Where your projects live and where you work in them", run: () => go("workspace") },
     ...DIVISIONS.map((d) => ({
-      label: d.name, detail: d.tagline, run: () => go(d.id),
+      label: d.name, detail: d.tagline, run: () => go(`division:${d.id}`),
     })),
     { label: "Connected ecosystem", detail: "Timeline, decisions and risks", run: () => openTab("connected") },
     { label: "Impact & Graph", detail: "Downstream reviews and the live graph", run: () => openTab("system") },
@@ -112,17 +119,17 @@ export function Shell({
     { label: "Integrations", detail: "IFC/BCF and partner status", run: () => go("integrations") },
     { label: "Roadmap", detail: "What is built and what is proposed", run: () => go("roadmap") },
     { label: isOwner ? "Administration" : "Your account", detail: isOwner ? "Accounts, roles, audit and export" : "Profile, password and session", run: () => go("admin") },
-    { label: "Settings", detail: "Appearance, account, notifications, language, security, billing", run: () => go("settings") },
+    { label: "Settings", detail: "My Account, Workspace, Team and Access, Notifications, Security, Integrations, Billing, Preferences", run: () => go("settings") },
     { label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", detail: "Same saved choice as Settings", run: () => { setMenu("none"); onToggleTheme(); } },
     { label: "Launch page", detail: "The public ARCHSPHERE front door", run: () => { setMenu("none"); onLanding(); } },
   ];
 
-  /* Phone/tablet: Ctrl/⌘K opens the search sheet (the bar search is
-     desktop-only); on desktop the bar input handles the shortcut. */
+  /* Phone: Ctrl/⌘K opens the search sheet; from tablet up the header
+     bar search handles the shortcut itself. */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" &&
-          !window.matchMedia("(min-width: 1024px)").matches) {
+          !window.matchMedia("(min-width: 768px)").matches) {
         e.preventDefault();
         setMenu("search");
       }
@@ -133,23 +140,25 @@ export function Shell({
 
   return (
     <div className="archsphere-app flex h-[100dvh] overflow-hidden text-[15px] leading-normal text-[var(--text)]" data-theme={theme}>
+      <a href="#app-scroll"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-[var(--accent)] focus:px-4 focus:py-2.5 focus:font-bold focus:text-[var(--on-accent)]">
+        Skip to main content
+      </a>
       {/* Desktop module rail */}
       {!focusMode && (
-      <aside className="relative z-20 hidden w-[76px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface-2)] pt-safe lg:flex xl:w-20"
+      <aside className="on-dark relative z-20 hidden w-[68px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--ink)] pt-safe md:flex lg:w-[76px] xl:w-20"
         aria-label="ARCHSPHERE modules">
-        <button type="button" onClick={() => go("dashboard")} aria-label="ARCHSPHERE home"
-          className="flex h-14 shrink-0 items-center justify-center border-b border-[var(--border)]">
-          <BrandMark className="h-8 w-8" />
-        </button>
+        <div className="h-[104px] shrink-0 border-b border-[var(--border)]" aria-hidden />
         <nav className="app-thin-scroll flex-1 overflow-y-auto px-0.5 py-2" aria-label="Personal, project, organisation and platform">
           <span className="sr-only">Personal</span>
-          <RailItem active={active === "dashboard"} icon="home" label="Home" onClick={() => go("dashboard")} badge={overdue || undefined} />
+          <RailItem active={active === "dashboard" && !inWorkspace} icon="home" label="Home" onClick={() => go("dashboard")} badge={overdue || undefined} />
           <RailItem active={active === "projects"} icon="projects" label="Projects" onClick={() => go("projects")} />
+          <RailItem active={inWorkspace} icon="grid" label="Workspace" onClick={() => go("workspace")} />
           <div className="mt-4" aria-hidden />
           <span className="sr-only">Project divisions</span>
           {DIVISIONS.map((d) => (
             <RailItem key={d.id} active={active === d.id} icon={divisionIcon(d.id)} label={d.name}
-              onClick={() => go(d.id)}
+              onClick={() => go(`division:${d.id}`)}
               badge={attention.filter((a) => a.division === d.id && a.severity === "overdue").length || undefined} />
           ))}
           <div className="mt-4" aria-hidden />
@@ -176,17 +185,13 @@ export function Shell({
 
       {/* Project browser / model tree */}
       {!focusMode && (
-        <aside className="relative z-10 hidden w-[254px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface-2)] pt-safe 2xl:flex"
+        <aside className="relative z-10 hidden w-[238px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface-2)] pt-safe xl:flex"
           aria-label="Project browser">
           <ProjectBrowser
-            projects={projects}
             current={current}
             active={active}
-            attention={attention}
             onNavigate={go}
             onOpenTab={openTab}
-            onSwitchProject={onSwitchProject}
-            onCreate={onCreate}
           />
         </aside>
       )}
@@ -197,34 +202,32 @@ export function Shell({
             header instead of the viewport — the half-off-screen bug.
             z-40 keeps an open sheet above the phone tab bar. */}
         <header className="relative z-40 shrink-0 border-b border-[var(--border)] bg-[var(--surface)] pt-safe text-[var(--text)]">
-          {/* One 56px row at every width. Phone: wordmark, current
-              project (opens the switcher + search sheet), bell, avatar.
-              Desktop: brand, breadcrumb, switcher, search, focus, the
-              one teal New project action, bell, help, profile. */}
-          <div className="flex h-14 flex-nowrap items-center gap-1.5 px-2 sm:gap-2 sm:px-3 lg:px-4">
+          {/* The official logo, whole and readable, leads the header at
+              every width. Phone: logo, current project (opens the
+              switcher + search sheet), bell, avatar. Desktop: logo,
+              breadcrumb, switcher, search, focus, the one New project
+              action, bell, help, profile. */}
+          <div className="flex min-h-[76px] flex-nowrap items-center gap-1.5 px-2 py-2 sm:gap-2 sm:px-3 lg:min-h-[104px] lg:px-4">
             <button type="button" onClick={() => go("dashboard")} aria-label="ARCHSPHERE home"
-              className="flex min-h-12 shrink-0 items-center gap-2 lg:hidden">
-              <BrandMark className="h-8 w-8" />
-              <span className="hidden text-[13px] font-extrabold tracking-[0.14em] min-[560px]:block">ARCHSPHERE</span>
+              className="flex shrink-0 items-center">
+              <BrandMark decorative variant="compact" className="w-[104px] min-[560px]:w-[124px] md:w-[112px] lg:w-[128px] 2xl:w-[140px]" />
             </button>
 
             <button type="button" onClick={() => setMenu("search")}
               aria-label={current ? `Current project ${current.name}. Switch project or search` : "Switch project or search"}
-              className="flex min-h-12 min-w-0 flex-1 items-center gap-1 rounded-md px-2 text-left lg:hidden">
+              className="flex min-h-12 min-w-0 flex-1 items-center gap-1 rounded-md px-2 text-left md:hidden">
               <span className="min-w-0">
-                <span className="block break-words text-[14px] font-semibold leading-tight">
+                <span className="block break-words text-[15px] font-semibold leading-tight">
                   {current ? current.name : projects.length ? "Switch project" : viewLabel}
                 </span>
-                <span className="block break-words text-xs leading-tight text-[var(--dim)]">
+                <span className="hidden break-words text-xs leading-tight text-[var(--dim)] min-[480px]:block">
                   {current ? viewLabel : projects.length ? viewLabel : "No project yet"}
                 </span>
               </span>
               <AppIcon name="chevron" className="h-4 w-4 shrink-0 rotate-90 text-[var(--dim)]" />
             </button>
 
-            <div className="hidden min-w-0 shrink items-center gap-2 lg:flex">
-              <span className="text-[13px] font-extrabold tracking-[0.14em]">ARCHSPHERE</span>
-              <span className="text-[var(--dim)]" aria-hidden>/</span>
+            <div className="hidden min-w-0 shrink items-center gap-2 2xl:flex">
               <span className="break-words text-[15px] font-semibold">{viewLabel}</span>
               {current && (
                 <span className="hidden items-center gap-2 xl:flex">
@@ -237,13 +240,13 @@ export function Shell({
               )}
             </div>
 
-            <label className="hidden shrink-0 lg:block">
+            <label className="hidden shrink-0 md:block">
               <span className="sr-only">Switch project</span>
               <select
                 aria-label="Switch project"
                 value={currentProjectId ?? ""}
                 onChange={(e) => { if (e.target.value) onSwitchProject(Number(e.target.value)); }}
-                className="min-h-12 w-48 rounded-md border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[15px] font-semibold text-[var(--text)] outline-none focus:border-[var(--accent)] xl:w-56"
+                className="min-h-12 w-36 rounded-md border border-[var(--border)] bg-[var(--surface-2)] px-3 text-[15px] font-semibold text-[var(--text)] outline-none focus:border-[var(--accent)] 2xl:w-56"
               >
                 <option value="">{projects.length ? "Switch project…" : "No projects yet"}</option>
                 {projects.map((p) => (
@@ -254,6 +257,9 @@ export function Shell({
               </select>
             </label>
 
+            {/* Phone search lives inside the switcher sheet above, so
+                the header keeps room for the logo and project name. */}
+            <span className="hidden min-[560px]:contents">
             <UniversalSearch
               variant="bar"
               commands={commands}
@@ -263,18 +269,26 @@ export function Shell({
                 else go("connect");
               }}
             />
+            </span>
 
             <div className="relative ml-auto flex shrink-0 items-center gap-1.5">
               <button type="button" onClick={() => setFocusMode((v) => !v)} aria-pressed={focusMode}
                 aria-label={focusMode ? "Exit focus mode: show module rail and project browser" : "Focus mode: hide module rail and project browser"}
                 title={focusMode ? "Exit focus mode" : "Focus mode"}
-                className={`hidden min-h-12 min-w-12 items-center justify-center rounded-md border xl:flex ${focusMode ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] text-[var(--accent-soft)]" : "border-[var(--border)] text-[var(--text)]"}`}>
+                className={`hidden min-h-12 min-w-12 items-center justify-center rounded-md border 2xl:flex ${focusMode ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] text-[var(--accent-soft)]" : "border-[var(--border)] text-[var(--text)]"}`}>
                 <AppIcon name="focus" />
               </button>
-              <button type="button" onClick={onCreate}
-                className="hidden min-h-12 shrink-0 items-center gap-2 whitespace-nowrap rounded-md bg-[var(--accent)] px-3.5 text-[15px] font-bold text-[var(--on-accent)] lg:flex xl:px-4">
-                <AppIcon name="plus" className="h-4 w-4" /> New project
+              <button type="button" onClick={onCreate} aria-label="New project" title="New project"
+                className="hidden min-h-12 shrink-0 items-center gap-2 whitespace-nowrap rounded-md bg-[var(--accent)] px-3.5 text-[15px] font-bold text-[var(--on-accent)] md:flex xl:px-4">
+                <AppIcon name="plus" className="h-4 w-4" />
+                <span className="hidden xl:inline">New project</span>
               </button>
+              <span className="hidden min-[560px]:block xl:hidden">
+                <IconButton label="Inspector: details of the open project and what needs attention" active={menu === "inspector"}
+                  onClick={() => setMenu(menu === "inspector" ? "none" : "inspector")}>
+                  <AppIcon name="inspector" />
+                </IconButton>
+              </span>
               <IconButton label={`Notifications${overdue ? `, ${overdue} overdue` : ""}`}
                 active={menu === "notifications"}
                 onClick={() => setMenu(menu === "notifications" ? "none" : "notifications")}>
@@ -289,7 +303,7 @@ export function Shell({
                   <span aria-hidden className="text-base">{theme === "dark" ? "☾" : "☀"}</span>
                 </IconButton>
               </span>
-              <span className="hidden xl:block">
+              <span className="hidden 2xl:block">
                 <IconButton label="Help and professional trust" active={menu === "help"}
                   onClick={() => setMenu(menu === "help" ? "none" : "help")}>
                   <AppIcon name="help" />
@@ -303,7 +317,7 @@ export function Shell({
                       A guest must never look signed in (2026-12-23). */}
                   {initials(user?.name ?? (isOwner ? "Fatai Ogianalu" : "Guest"))}
                 </span>
-                <span className="hidden text-left leading-tight xl:block">
+                <span className="hidden text-left leading-tight min-[1600px]:block">
                   <span className="block max-w-36 break-words text-[13px] font-semibold">{user?.name ?? (isOwner ? "Fatai Ogianalu" : "Guest")}</span>
                   <span className="block text-[11px] text-[var(--dim)]">
                     {user ? user.profession : isOwner ? "Founder · full access" : "Not signed in"}
@@ -319,11 +333,12 @@ export function Shell({
                       viewport (fixed inset-x-0), never to the header row.
                       sm and up: the usual dropdown under the buttons. */}
                   <div role="dialog" aria-modal="true"
-                    aria-label={menu === "notifications" ? "Notifications" : menu === "help" ? "Help and professional trust" : menu === "search" ? "Switch project and search" : "Your profile and workspace"}
+                    style={menu === "profile" ? blueWhiteVars(theme) : undefined}
+                    aria-label={menu === "notifications" ? "Notifications" : menu === "help" ? "Help and professional trust" : menu === "search" ? "Switch project and search" : menu === "inspector" ? "Inspector" : "Your profile and workspace"}
                     className="fixed inset-x-0 bottom-0 z-50 max-h-[88dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl border-t border-[var(--border-strong)] bg-[var(--surface)] px-4 pb-safe pt-3 text-[var(--text)] shadow-2xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:top-[calc(100%+8px)] sm:max-h-[76dvh] sm:w-[min(92vw,24rem)] sm:rounded-lg sm:border sm:p-4">
                     <div className="mx-auto mb-2 h-1 w-12 rounded-full bg-[var(--surface-3)] sm:hidden" aria-hidden />
                     <button type="button" onClick={() => setMenu("none")}
-                      aria-label={menu === "notifications" ? "Close notifications" : menu === "help" ? "Close help" : menu === "search" ? "Close switch project and search" : "Close profile menu"}
+                      aria-label={menu === "notifications" ? "Close notifications" : menu === "help" ? "Close help" : menu === "search" ? "Close switch project and search" : menu === "inspector" ? "Close inspector" : "Close profile menu"}
                       className="absolute right-3 top-3 flex min-h-12 min-w-12 items-center justify-center rounded-md border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--accent)]">
                       <AppIcon name="close" />
                     </button>
@@ -342,6 +357,11 @@ export function Shell({
                           }}
                         />
                       )}
+                      {menu === "inspector" && (
+                        <InspectorPanel current={current} projects={projects} attention={attention}
+                          viewLabel={viewLabel} onNavigate={go} onOpenProjectTab={onOpenProjectTab}
+                          onCreate={() => { setMenu("none"); onCreate(); }} />
+                      )}
                       {menu === "notifications" && (
                         <Notifications attention={attention}
                           onOpen={(id, tab) => { setMenu("none"); onOpenProjectTab(id, tab); }} />
@@ -349,7 +369,6 @@ export function Shell({
                       {menu === "help" && <Help onNavigate={go} />}
                       {menu === "profile" && (
                         <Profile projects={projects.length} user={user} isOwner={isOwner}
-                          theme={theme} themeChoice={themeChoice} onThemeChoice={onThemeChoice}
                           onNavigate={go} onLanding={() => { setMenu("none"); onLanding(); }}
                           onAuth={(mode) => { setMenu("none"); onAuth(mode); }}
                           onSignOut={() => { setMenu("none"); onSignOut(); }} />
@@ -362,35 +381,48 @@ export function Shell({
           </div>
         </header>
 
-        <main id="app-scroll" className="app-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <main id="app-scroll" tabIndex={-1} className="app-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
           {children}
         </main>
 
-        <StatusBar current={current} attention={attention} active={active} viewLabel={viewLabel} />
+        <StatusBar current={current} active={active} viewLabel={viewLabel} />
 
-        {/* Phone tab bar */}
-        <nav className="z-30 grid shrink-0 grid-cols-5 border-t border-[var(--border)] bg-[var(--surface)] px-1 pb-safe lg:hidden"
+        {/* Phone tab bar: exactly five — Home, Projects, Intelligence,
+            Workspace, More. The seven divisions are never squeezed in
+            here; they live in the project workspace and under More. */}
+        <nav className="z-30 grid shrink-0 grid-cols-5 border-t border-[var(--border)] bg-[var(--surface)] px-1 pb-safe md:hidden"
           aria-label="Primary">
-          <TabItem active={active === "dashboard"} icon="home" label="Home" onClick={() => go("dashboard")} badge={overdue || undefined} />
+          <TabItem active={active === "dashboard" && !inWorkspace} icon="home" label="Home" onClick={() => go("dashboard")} badge={overdue || undefined} />
           <TabItem active={active === "projects"} icon="projects" label="Projects" onClick={() => go("projects")} />
-          <TabItem active={active === "studio"} icon="model" label="Model" onClick={() => go("studio")} />
-          <TabItem active={active === "build"} icon="build" label="Build" onClick={() => go("build")} />
-          <TabItem active={!["dashboard", "projects", "studio", "build"].includes(active)} icon="more" label="More"
+          <TabItem active={active === "intelligence" && !inWorkspace} icon="intelligence" label="Intelligence" onClick={() => go("intelligence")} />
+          <TabItem active={inWorkspace} icon="grid" label="Workspace" onClick={() => go("workspace")} />
+          <TabItem active={!["dashboard", "projects", "intelligence"].includes(active) && !inWorkspace} icon="more" label="More"
             onClick={() => setDrawer(true)} />
         </nav>
       </div>
 
+      {/* Right zone: the inspector is always present on wide screens —
+          the data of the open project and what needs attention, never
+          a white void. Below xl the same panel opens from the header. */}
+      {!focusMode && (
+        <aside className="relative z-10 hidden w-[272px] shrink-0 flex-col overflow-y-auto border-l border-[var(--border)] bg-[var(--surface-2)] px-4 pb-6 pt-safe xl:flex"
+          aria-label="Inspector">
+          <InspectorPanel current={current} projects={projects} attention={attention}
+            viewLabel={viewLabel} onNavigate={go} onOpenProjectTab={onOpenProjectTab} onCreate={onCreate} />
+        </aside>
+      )}
+
       {drawer && (
-        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="All ARCHSPHERE modules">
+        <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label="More: Workspace and all ARCHSPHERE modules">
           <button type="button" aria-label="Dismiss modules" onClick={() => setDrawer(false)} className="absolute inset-0 bg-black/68" />
-          <div className="absolute inset-x-0 bottom-0 max-h-[92dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl border-t border-[var(--border-strong)] bg-[var(--surface)] px-4 pb-safe pt-3 shadow-2xl">
+          <div style={blueWhiteVars(theme)} className="absolute inset-x-0 bottom-0 max-h-[92dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl border-t border-[var(--border-strong)] bg-[var(--bg)] px-4 pb-safe pt-3 text-[var(--text)] shadow-2xl">
             <div className="mx-auto h-1 w-12 rounded-full bg-[var(--surface-3)]" aria-hidden />
             <div className="mt-3 flex items-start justify-between gap-3">
               <div className="min-w-0 break-words">
-                <p className="text-xs font-semibold text-[var(--dim)]">ARCHSPHERE ecosystem</p>
-                <h2 className="mt-1 text-xl font-bold tracking-tight">All modules</h2>
+                <p className="text-xs font-semibold text-[var(--accent-soft)]">ARCHSPHERE ecosystem</p>
+                <h2 className="mt-1 text-xl font-bold tracking-tight">More</h2>
                 <p className="mt-0.5 text-sm text-[var(--dim)]">
-                  {current ? `Working inside ${current.name}.` : "Pick a project and every division opens inside it."}
+                  {current ? `Workspace and the seven divisions open inside ${current.name}.` : "Workspace, the seven divisions, plus the rest of the platform."}
                 </p>
               </div>
               <button type="button" onClick={() => setDrawer(false)} aria-label="Close modules"
@@ -399,33 +431,24 @@ export function Shell({
               </button>
             </div>
 
-                        <button type="button" onClick={onToggleTheme}
-              aria-label={theme === "dark" ? "Theme: dark. Switch to light theme" : "Theme: light. Switch to dark theme"}
-              className="mt-3 flex min-h-12 w-full items-center justify-between rounded-lg border border-[var(--border)] px-4 text-[15px] font-semibold">
-              <span>Theme</span>
-              <span className="font-bold text-[var(--accent-soft)]">
-                {themeChoice === "system"
-                  ? `System (${theme === "dark" ? "☾ Dark" : "☀ Light"}) — tap for ${theme === "dark" ? "Light" : "Dark"}`
-                  : theme === "dark" ? "☾ Dark — tap for Light" : "☀ Light — tap for Dark"}
-              </span>
-            </button>
-            <button type="button" onClick={() => go("settings")}
-              className="mt-2 flex min-h-12 w-full items-center justify-between rounded-lg border border-[var(--border)] px-4 text-[15px] font-semibold">
-              <span>Settings</span>
-              <span className="font-bold text-[var(--accent-soft)]">All settings →</span>
-            </button>
-<p className="mt-4 text-xs font-bold text-[var(--dim)]">Project divisions</p>
+            <p className="mt-4 text-xs font-bold text-[var(--dim)]">Account &amp; settings</p>
+            <div className="mt-2">
+              <SheetLink icon="admin" title="Settings"
+                detail="My Account, Workspace, Team and Access, Notifications, Security, Integrations, Billing and Preferences — appearance included"
+                onClick={() => go("settings")} />
+            </div>
+<p className="mt-4 text-xs font-bold text-[var(--dim)]">Seven divisions</p>
             <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
               {DIVISIONS.map((d) => {
                 const count = attention.filter((a) => a.division === d.id && a.severity === "overdue").length;
                 return (
-                  <button key={d.id} type="button" onClick={() => go(d.id)} aria-pressed={active === d.id}
+                  <button key={d.id} type="button" onClick={() => go(`division:${d.id}`)} aria-pressed={active === d.id}
                     className={`flex min-h-16 min-w-0 items-start gap-3 rounded-lg border p-3 text-left ${active === d.id ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_12%,transparent)]" : "border-[var(--border)] bg-[var(--surface-2)]"}`}>
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] text-[var(--accent-soft)]">
                       <AppIcon name={divisionIcon(d.id)} />
                     </span>
                     <span className="min-w-0">
-                      <span className="block font-bold leading-tight">{d.name}</span>
+                      <span className="block font-bold leading-tight"><span className="mr-1.5 font-mono text-[11px] font-bold text-[var(--accent-soft)]">{d.code}</span>{d.name}</span>
                       <span className="mt-0.5 block text-[13px] leading-snug text-[var(--dim)]">
                         {count ? `${count} overdue` : d.tagline}
                       </span>
@@ -433,6 +456,9 @@ export function Shell({
                   </button>
                 );
               })}
+            </div>
+            <p className="mt-4 text-xs font-bold text-[var(--dim)]">Platform</p>
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
               <SheetLink icon="search" title="Search and switch project" detail="Projects, BOQ lines, documents and actions" onClick={() => { setDrawer(false); setMenu("search"); }} />
               <SheetLink icon="help" title="Help and professional trust" detail="How ARCHSPHERE is organised" onClick={() => { setDrawer(false); setMenu("help"); }} />
               <SheetLink icon="build" title="Field mode" detail="Site photos, inspections, tasks and approvals" onClick={() => go("field")} />
@@ -512,113 +538,81 @@ function SheetLink({ icon, title, detail, onClick }: {
 }) {
   return (
     <button type="button" onClick={onClick}
-      className="flex min-h-16 min-w-0 items-start gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] p-3 text-left">
+      className="flex min-h-16 w-full min-w-0 items-start gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 text-left hover:border-[var(--accent)]">
       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] text-[var(--accent-soft)]">
         <AppIcon name={icon} />
       </span>
-      <span className="min-w-0">
+      <span className="min-w-0 flex-1 whitespace-normal">
         <span className="block font-bold leading-tight">{title}</span>
-        <span className="mt-0.5 block text-[13px] leading-snug text-[var(--dim)]">{detail}</span>
+        <span className="mt-0.5 block whitespace-normal break-words text-[13px] leading-snug text-[var(--dim)]">{detail}</span>
       </span>
     </button>
   );
 }
 
-function ProjectBrowser({ projects, current, active, attention, onNavigate, onOpenTab, onSwitchProject, onCreate }: {
-  projects: ShellProject[];
+/**
+ * The left-zone project tree (xl and up): the open project's own views
+ * only. Phase 7 — no repetition across the three fixed zones: the rail
+ * carries the seven divisions and platform modules, the header carries
+ * project switching, and the inspector carries the project's numbers.
+ * This tree therefore lists neither divisions, nor projects, nor stats.
+ */
+function ProjectBrowser({ current, active, onNavigate, onOpenTab }: {
   current: ShellProject | null;
   active: string;
-  attention: Attention[];
   onNavigate: (target: string) => void;
   onOpenTab: (tab: string) => void;
-  onSwitchProject: (id: number) => void;
-  onCreate: () => void;
 }) {
-  const stage = current?.currentStage != null ? STAGES[current.currentStage] : null;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="border-b border-[var(--border)] px-4 py-4">
         <p className="text-xs font-semibold text-[var(--dim)]">Project browser</p>
         {current ? (
-          <>
-            <button type="button" onClick={() => onOpenTab("overview")} className="mt-1.5 block text-left">
-              <span className="block text-[17px] font-bold leading-tight tracking-tight text-[var(--text)]">{current.name}</span>
-              <span className="mt-1 block text-xs leading-snug text-[var(--dim)]">
-                {current.type}
-                {[current.location, current.country].filter(Boolean).length
-                  ? ` · ${[current.location, current.country].filter(Boolean).join(", ")}` : ""}
-              </span>
-            </button>
-            <dl className="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-md border border-[var(--border)] bg-[var(--border)]">
-              <BrowserStat label="Stage" value={stage ? `${String((current.currentStage ?? 0) + 1).padStart(2, "0")} ${stage.name}` : "—"} />
-              <BrowserStat label="Health" value={current.health ? `${current.health.score} / 100` : "—"} />
-              <BrowserStat label="Model" value={current.roomCount ? `${current.roomCount} rooms` : "No rooms"} />
-              <BrowserStat label="BOQ" value={current.boqTotal ? compactMoney(current.currency ?? "USD", current.boqTotal) : "Not priced"} />
-            </dl>
-          </>
+          <button type="button" onClick={() => onOpenTab("overview")} className="mt-1.5 block text-left">
+            <span className="block break-words text-[17px] font-bold leading-tight tracking-tight text-[var(--text)]">{current.name}</span>
+            <span className="mt-1 block text-xs leading-snug text-[var(--dim)]">
+              {current.type}
+              {[current.location, current.country].filter(Boolean).length
+                ? ` · ${[current.location, current.country].filter(Boolean).join(", ")}` : ""}
+            </span>
+          </button>
         ) : (
           <>
             <p className="mt-1.5 font-bold leading-tight">No project selected</p>
             <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
-              Create or pick one real project. Every division then works on the same record.
+              Pick a project in the header switcher, or create one with New project.
+              Every division then works on the same record.
             </p>
-            <button type="button" onClick={onCreate}
-              className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-md bg-[var(--accent)] px-3 text-[15px] font-bold text-[var(--on-accent)]">
-              <AppIcon name="plus" className="h-4 w-4" /> New project
-            </button>
           </>
         )}
       </div>
 
-      <nav className="app-thin-scroll min-h-0 flex-1 overflow-y-auto px-2.5 py-3" aria-label="Project tree">
-        <p className="px-2 text-xs font-semibold text-[var(--dim)]">Model tree</p>
-        <TreeItem active={active === "dashboard"} icon="home" label="Overview" meta={current ? `${current.doneStages ?? 0}/14 stages` : undefined}
+      <nav className="app-thin-scroll min-h-0 flex-1 overflow-y-auto px-2.5 py-3" aria-label="Navigator: project tree">
+        <p className="px-2 text-xs font-semibold text-[var(--dim)]">Navigator</p>
+        <TreeItem active={active === "workspace"} icon="grid" label="Workspace" meta="Working place"
+          onClick={() => onNavigate("workspace")} />
+        <p className="mb-1 mt-3 px-2 text-xs font-semibold text-[var(--dim)]">Views</p>
+        <TreeItem active={active === "dashboard"} icon="home" label="Structure view" meta={current ? `${current.doneStages ?? 0}/14 stages` : undefined}
           onClick={() => current ? onOpenTab("overview") : onNavigate("dashboard")} />
-        <TreeItem active={false} icon="record" label="Project record" meta="Revisions · approvals"
-          onClick={() => onOpenTab("record")} />
-        <TreeItem active={false} icon="documents" label="Documents" meta={current?.documentCount ? `${current.documentCount} files` : "CDE"}
-          onClick={() => onOpenTab("documents")} />
-        <TreeItem active={active === "connected"} icon="twin" label="Connected"
-          meta="Timeline · decisions · risks"
+        <TreeItem active={active === "connected"} icon="twin" label="Connected view"
+          meta="Timeline"
           onClick={() => onOpenTab("connected")} />
         <TreeItem active={active === "system"} icon="inspector" label="Impact & Graph"
-          meta={current?.pendingImpacts ? `${current.pendingImpacts} pending` : "Trail · graph"}
+          meta={current?.pendingImpacts ? `${current.pendingImpacts} pending` : "Trail"}
           alert={!!current?.pendingImpacts}
           onClick={() => onOpenTab("system")} />
-        <TreeItem active={active === "field"} icon="build" label="Field mode" meta="Photos · approvals"
-          onClick={() => onNavigate("field")} />
-        <TreeItem active={active === "design"} icon="model" label="Design Studio" meta="Concept packs · PDF"
-          onClick={() => onNavigate("design")} />
-        <TreeItem active={active === "market"} icon="inspector" label="Market intelligence" meta="Prices · indicators"
-          onClick={() => onNavigate("market")} />
-        <TreeItem active={active === "billing"} icon="money" label="Billing & plans" meta="Seats · invoices · credits"
-          onClick={() => onNavigate("billing")} />
-        <TreeItem active={active === "standards"} icon="record" label="Standards Library" meta="By jurisdiction · sourced"
-          onClick={() => onNavigate("standards")} />
-        <TreeItem active={active === "integrations"} icon="layers" label="Integrations" meta="Honest status"
-          onClick={() => onNavigate("integrations")} />
-
-        <p className="mb-1 mt-4 px-2 text-xs font-semibold text-[var(--dim)]">Seven divisions</p>
-        {DIVISIONS.map((d) => {
-          const overdue = attention.filter((a) => a.division === d.id && a.severity === "overdue").length;
-          return (
-            <TreeItem key={d.id} active={active === d.id} icon={divisionIcon(d.id)} label={d.name}
-              meta={overdue ? `${overdue} overdue` : d.code} alert={overdue > 0}
-              onClick={() => onNavigate(d.id)} />
-          );
-        })}
-
-        <p className="mb-1 mt-4 px-2 text-xs font-semibold text-[var(--dim)]">Projects</p>
-        {projects.length === 0 ? (
-          <p className="px-2 py-1 text-xs text-[var(--dim)]">Nothing recorded yet.</p>
-        ) : [...projects].sort((a, b) => Number(b.id === current?.id) - Number(a.id === current?.id)).map((p) => (
-          <button key={p.id} type="button" onClick={() => onSwitchProject(p.id)} aria-pressed={p.id === current?.id}
-            className={`flex min-h-10 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] ${p.id === current?.id ? "bg-[var(--surface-3)] font-bold text-[var(--text)]" : "text-[var(--dim)] hover:bg-[var(--surface-3)] hover:text-[var(--text)]"}`}>
-            <span className={`h-2 w-2 shrink-0 rounded-full ${p.id === current?.id ? "bg-[var(--accent)]" : "bg-[var(--dim)]"}`} aria-hidden />
-            <span className="min-w-0 flex-1 break-words">{p.name}</span>
-            <span className="text-[11px] capitalize text-[var(--dim)]">{p.status.replace("_", " ")}</span>
-          </button>
-        ))}
+        <p className="mb-1 mt-3 px-2 text-xs font-semibold text-[var(--dim)]">Drawings & model</p>
+        <TreeItem active={active === "studio"} icon="studio" label="Plans & 3D model" meta={current?.roomCount ? `${current.roomCount} rooms` : "Sheets"}
+          onClick={() => onNavigate("division:studio")} />
+        <p className="mb-1 mt-3 px-2 text-xs font-semibold text-[var(--dim)]">Schedules & cost</p>
+        <TreeItem active={active === "build"} icon="schedule" label="Programme & BOQ"
+          meta={current?.boqTotal ? compactMoney(current.currency ?? "USD", current.boqTotal) : "Not priced"}
+          onClick={() => onNavigate("division:build")} />
+        <p className="mb-1 mt-3 px-2 text-xs font-semibold text-[var(--dim)]">Documents</p>
+        <TreeItem active={false} icon="documents" label="Documents" meta={current?.documentCount ? `${current.documentCount} files` : "CDE"}
+          onClick={() => onOpenTab("documents")} />
+        <TreeItem active={false} icon="record" label="Project record" meta="Revisions"
+          onClick={() => onOpenTab("record")} />
       </nav>
 
       <div className="border-t border-[var(--border)] px-4 py-3 pb-safe">
@@ -634,15 +628,6 @@ function ProjectBrowser({ projects, current, active, attention, onNavigate, onOp
   );
 }
 
-function BrowserStat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="bg-[var(--surface)] px-2.5 py-2">
-      <dt className="text-[11px] font-semibold text-[var(--dim)]">{label}</dt>
-      <dd className="mt-0.5 break-words text-[13px] font-bold text-[var(--text)]" title={value}>{value}</dd>
-    </div>
-  );
-}
-
 function TreeItem({ active, icon, label, meta, alert, onClick }: {
   active: boolean; icon: AppIconName; label: string; meta?: string; alert?: boolean; onClick: () => void;
 }) {
@@ -651,16 +636,114 @@ function TreeItem({ active, icon, label, meta, alert, onClick }: {
       className={`relative flex min-h-10 w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-[13px] ${active ? "bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] font-bold text-[var(--text)]" : "text-[var(--dim)] hover:bg-[var(--surface-3)] hover:text-[var(--text)]"}`}>
       {active && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-[var(--accent)]" aria-hidden />}
       <span className={active ? "text-[var(--accent-soft)]" : "text-[var(--dim)]"}><AppIcon name={icon} className="h-[18px] w-[18px]" /></span>
-      <span className="min-w-0 flex-1 break-words">{label}</span>
-      {meta && <span className={`shrink-0 text-[11px] ${alert ? "font-bold text-[var(--danger-soft)]" : "text-[var(--dim)]"}`}>{meta}</span>}
+      <span className="min-w-0 flex-1 whitespace-normal break-words leading-tight">{label}</span>
+      {meta && <span className={`max-w-[42%] shrink-0 break-words text-right text-[11px] leading-tight ${alert ? "font-bold text-[var(--danger-soft)]" : "text-[var(--dim)]"}`}>{meta}</span>}
     </button>
   );
 }
 
-function StatusBar({ current, attention, active, viewLabel }: {
-  current: ShellProject | null; attention: Attention[]; active: string; viewLabel: string;
+/**
+ * The right-zone inspector: always shows the data of what is open —
+ * the current project's stage, health, model, money and what needs
+ * attention — or, with no project, exactly what to do next. It is the
+ * same panel in the wide-screen aside and the phone header sheet.
+ */
+function InspectorPanel({ current, projects, attention, viewLabel, onNavigate, onOpenProjectTab, onCreate }: {
+  current: ShellProject | null;
+  projects: ShellProject[];
+  attention: Attention[];
+  viewLabel: string;
+  onNavigate: (target: string) => void;
+  onOpenProjectTab: (projectId: number, tab: string) => void;
+  onCreate: () => void;
 }) {
-  const overdue = attention.filter((a) => a.severity === "overdue").length;
+  const stage = current?.currentStage != null ? STAGES[current.currentStage] : null;
+  const mine = current ? attention.filter((a) => a.projectId === current.id) : attention;
+  const rows: [string, string][] = current ? [
+    ["Stage", stage ? `${String((current.currentStage ?? 0) + 1).padStart(2, "0")} ${stage.name}` : "—"],
+    ["Health", current.health ? `${current.health.score} / 100` : "—"],
+    ["Open tasks", String(current.openTasks ?? 0)],
+    ["Overdue", String(current.overdueTasks ?? 0)],
+    ["Model", current.roomCount ? `${current.roomCount} rooms${current.gfa ? ` · ${Math.round(current.gfa)} m²` : ""}` : "No rooms yet"],
+    ["BOQ", current.boqTotal ? compactMoney(current.currency ?? "USD", current.boqTotal) : "Not priced"],
+    ["Budget", current.budget ? compactMoney(current.currency ?? "USD", current.budget) : "Not set"],
+    ["Documents", String(current.documentCount ?? 0)],
+    ["Assets", String(current.assetCount ?? 0)],
+    ["Pending reviews", String(current.pendingImpacts ?? 0)],
+  ] : [];
+  return (
+    <div className="pt-3">
+      <p className="text-xs font-semibold text-[var(--dim)]">Inspector</p>
+      <h2 className="mt-1 break-words text-[17px] font-bold leading-tight tracking-tight">
+        {current ? current.name : "No project open"}
+      </h2>
+      <p className="mt-0.5 text-[13px] leading-snug text-[var(--dim)]">
+        {current
+          ? `${current.type}${[current.location, current.country].filter(Boolean).length ? ` · ${[current.location, current.country].filter(Boolean).join(", ")}` : ""} · viewing ${viewLabel}`
+          : `Viewing ${viewLabel}. Open a project and its live data sits here — stage, health, model, money and what needs you.`}
+      </p>
+      {current ? (
+        <>
+          <dl className="mt-3 divide-y divide-[var(--border)] rounded-md border border-[var(--border)] bg-[var(--surface)] px-3">
+            {rows.map(([label, value]) => (
+              <div key={label} className="flex items-baseline justify-between gap-3 py-2">
+                <dt className="text-[13px] text-[var(--dim)]">{label}</dt>
+                <dd className={`text-right text-[13px] font-bold tabular-nums ${label === "Overdue" && (current.overdueTasks ?? 0) > 0 ? "text-[var(--danger-soft)]" : ""}`}>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </>
+      ) : (
+        <div className="mt-3 rounded-md border border-dashed border-[var(--border-strong)] bg-[var(--surface)] px-3.5 py-4">
+          <p className="text-sm font-bold">{projects.length ? "Pick a project to inspect it here" : "No projects yet — create your first project"}</p>
+          <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
+            {projects.length
+              ? "Switch project above, or open Workspace — the inspector then follows that project everywhere."
+              : "Name, type and location only — under a minute. Its structure, divisions and inspector data are created automatically."}
+          </p>
+          <button type="button" onClick={projects.length ? () => onNavigate("workspace") : onCreate}
+            className="mt-3 flex min-h-11 w-full items-center justify-center rounded-md bg-[var(--accent)] px-4 text-sm font-bold text-[var(--on-accent)]">
+            {projects.length ? "Open Workspace →" : "Create your first project →"}
+          </button>
+        </div>
+      )}
+
+      <p className="mb-1 mt-5 text-xs font-semibold text-[var(--dim)]">
+        {current ? "Needs attention in this project" : "Needs attention"}
+      </p>
+      {mine.length === 0 ? (
+        <p className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3 text-[13px] leading-relaxed text-[var(--dim)]">
+          Nothing overdue or due soon{current ? " in this project" : ""}. New deadlines and approvals will appear here with their owner.
+        </p>
+      ) : (
+        <ul className="divide-y divide-[var(--border)] rounded-md border border-[var(--border)] bg-[var(--surface)] px-3">
+          {mine.slice(0, 5).map((a) => (
+            <li key={a.key}>
+              <button type="button" onClick={() => a.projectId > 0 ? onOpenProjectTab(a.projectId, a.division) : onNavigate("billing")}
+                className="flex w-full flex-wrap items-baseline gap-x-2 py-2.5 text-left">
+                <span className={`font-mono text-[11px] font-bold ${a.severity === "overdue" ? "text-[var(--danger-soft)]" : "text-[var(--warning-text)]"}`}>
+                  {dueLabel(a.days)}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block break-words text-[13px] font-semibold leading-snug">{a.title}</span>
+                  <span className="block text-xs text-[var(--dim)]">{a.projectName} · {DIVISIONS.some((d) => d.id === a.division) ? divisionById(a.division).name : a.division}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <p className="mt-3 text-[11px] leading-relaxed text-[var(--dim)]">
+        One shared record across every division. AI guidance is not professional approval.
+      </p>
+    </div>
+  );
+}
+
+function StatusBar({ current, active, viewLabel }: {
+  current: ShellProject | null; active: string; viewLabel: string;
+}) {
   const stage = current?.currentStage != null ? STAGES[current.currentStage] : null;
   const moduleName = DIVISIONS.some((d) => d.id === active) ? divisionById(active).name : viewLabel;
   return (
@@ -673,9 +756,6 @@ function StatusBar({ current, attention, active, viewLabel }: {
         {current
           ? `${current.name}${stage ? ` · ${String((current.currentStage ?? 0) + 1).padStart(2, "0")} ${stage.name}` : ""}`
           : "No project selected"}
-      </span>
-      <span className={`shrink-0 ${overdue ? "font-bold text-[var(--danger-soft)]" : ""}`}>
-        {overdue ? `${overdue} overdue` : "No overdue work"}
       </span>
       <span className="hidden shrink-0 md:inline">AI guidance is not professional approval</span>
     </footer>
@@ -755,7 +835,7 @@ function UniversalSearch({ variant, commands, onPick }: {
     if (variant !== "bar") return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" &&
-          window.matchMedia("(min-width: 1024px)").matches) {
+          window.matchMedia("(min-width: 768px)").matches) {
         e.preventDefault();
         inputRef.current?.focus();
         inputRef.current?.select();
@@ -861,7 +941,7 @@ function UniversalSearch({ variant, commands, onPick }: {
   );
 
   return (
-    <div className={variant === "bar" ? "relative hidden min-w-0 flex-1 lg:block lg:max-w-md" : "relative min-w-0"}>
+    <div className={variant === "bar" ? "relative hidden min-w-[140px] flex-1 md:block lg:max-w-md" : "relative min-w-0"}>
       <span className="pointer-events-none absolute left-3 top-6 -translate-y-1/2 text-[var(--dim)]">
         <AppIcon name="search" className="h-[18px] w-[18px]" />
       </span>
@@ -971,9 +1051,8 @@ function initials(name: string): string {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "A";
 }
 
-function Profile({ projects, user, isOwner, theme, themeChoice, onThemeChoice, onNavigate, onLanding, onAuth, onSignOut }: {
+function Profile({ projects, user, isOwner, onNavigate, onLanding, onAuth, onSignOut }: {
   projects: number; user: AppUser | null; isOwner: boolean;
-  theme: ThemePref; themeChoice: ThemeChoice; onThemeChoice: (choice: ThemeChoice) => void;
   onNavigate: (t: string) => void; onLanding: () => void;
   onAuth: (mode: "signup" | "signin") => void; onSignOut: () => void;
 }) {
@@ -1003,42 +1082,29 @@ function Profile({ projects, user, isOwner, theme, themeChoice, onThemeChoice, o
             ? "You're in the founder workspace. Signed-up users each get their own clean workspace, separated on the server from yours — Administration shows the account register as people join."
             : "You are not signed in, so no workspace is open. Sign in to reach your projects and Intelligence conversations."}
       </p>
-      {/* Appearance: light is the default and stays until an explicit
-          tap here or in Settings — the same saved choice either way. */}
-      <div className="mt-4 rounded-md border border-[var(--border)] px-3.5 py-3">
-        <p className="text-sm font-bold">Appearance</p>
-        <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--dim)]">
-          Light is the default. Your choice is saved{user ? " on this device and your account" : " on this device"} and never changes on its own.
-        </p>
-        <div className="mt-2.5 grid grid-cols-3 gap-1 rounded-md border border-[var(--border)] p-0.5" role="group" aria-label="Appearance">
-          {(["light", "dark", "system"] as const).map((t) => (
-            <button key={t} type="button" aria-pressed={themeChoice === t}
-              aria-label={t === "system" ? `System appearance, currently ${theme}` : `${t === "light" ? "Light" : "Dark"} mode`}
-              onClick={() => { if (themeChoice !== t) onThemeChoice(t); }}
-              className={`min-h-11 rounded px-2 text-[13px] font-bold ${themeChoice === t ? "bg-[var(--accent)] text-[var(--on-accent)]" : "text-[var(--dim)] hover:text-[var(--text)]"}`}>
-              {t === "light" ? "☀ Light" : t === "dark" ? "☾ Dark" : "System"}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="mt-4 grid gap-1.5">
+      <p className="mt-4 text-xs font-bold text-[var(--dim)]">Account &amp; settings</p>
+      <div className="mt-2 grid gap-1.5">
         {([
-          ["settings", "Settings — appearance, account, notifications, language, billing"],
-          ["intelligence", "Intelligence chat — ask the agents"],
-          ["billing", "Billing & plans — subscriptions, invoices, credits"],
-          ["design", "Design Studio — concept packs and PDF downloads"],
-          ["market", "Market intelligence — prices and economic indicators"],
+          ["admin", "Settings", "My Account, Workspace, Team and Access, Notifications, Security, Integrations, Billing, Preferences — appearance included", "settings"],
+          ["money", "Billing & plans", "Subscriptions, invoices, credits", "billing"],
           ...(isOwner
             ? []
-            : [["admin", "Your account — profile, password, session"] as [string, string]]),
-          ["roadmap", "Roadmap — eight directive phases, honestly staged"],
-          ["dashboard", "Command Centre"],
-          ["projects", "Projects"],
-        ] as [string, string][]).map(([t, label]) => (
-          <button key={t} type="button" onClick={() => onNavigate(t)}
-            className="min-h-12 rounded-md border border-[var(--border)] px-3.5 text-left text-[15px] font-semibold hover:border-[var(--accent)]">
-            {label}
-          </button>
+            : [["user", "Your account", "Profile, password and session", "admin"] as [AppIconName, string, string, string]]),
+        ] as [AppIconName, string, string, string][]).map(([icon, title, detail, target]) => (
+          <SheetLink key={target} icon={icon} title={title} detail={detail}
+            onClick={() => onNavigate(target)} />
+        ))}
+      </div>
+      <p className="mt-4 text-xs font-bold text-[var(--dim)]">Platform</p>
+      <div className="mt-2 grid gap-1.5">
+        {([
+          ["intelligence", "Intelligence chat", "Ask the agents, with or without a project", "intelligence"],
+          ["model", "Design Studio", "Concept packs and PDF downloads", "design"],
+          ["inspector", "Market intelligence", "Prices and economic indicators, sourced and dated", "market"],
+          ["roadmap", "Roadmap", "What is built and what is proposed, honestly staged", "roadmap"],
+        ] as [AppIconName, string, string, string][]).map(([icon, title, detail, target]) => (
+          <SheetLink key={target} icon={icon} title={title} detail={detail}
+            onClick={() => onNavigate(target)} />
         ))}
         <button type="button" onClick={onLanding}
           className="min-h-12 rounded-md border border-[var(--border)] px-3.5 text-left text-[15px] font-semibold hover:border-[var(--accent)]">

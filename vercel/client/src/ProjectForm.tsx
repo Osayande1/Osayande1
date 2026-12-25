@@ -3,7 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api, type ApiResponse } from "./api";
-import { PROJECT_TYPE_OPTIONS, STAGES } from "./data";
+import { PROJECT_TYPE_OPTIONS } from "./data";
 import {
   COUNTRIES,
   CURRENCIES,
@@ -61,7 +61,6 @@ export function ProjectForm({
   const [status, setStatus] = useState<"active" | "on_hold" | "complete">(existing?.status ?? "active");
   const [startDate, setStartDate] = useState(existing?.startDate ?? "");
   const [targetDate, setTargetDate] = useState(existing?.targetDate ?? "");
-  const [startingStage, setStartingStage] = useState(0);
   const [jurisdiction, setJurisdiction] = useState(existing?.jurisdiction ?? "");
   const [latitude, setLatitude] = useState(existing?.latitude != null ? String(existing.latitude) : "");
   const [longitude, setLongitude] = useState(existing?.longitude != null ? String(existing.longitude) : "");
@@ -75,6 +74,7 @@ export function ProjectForm({
     return Object.fromEntries(Object.entries(parsed).map(([key, value]) => [key, String(value)]));
   });
   const [placeQuery, setPlaceQuery] = useState("");
+  const [pickedPlace, setPickedPlace] = useState("");
   const [places, setPlaces] = useState<Place[]>([]);
   const [placeError, setPlaceError] = useState("");
   const [error, setError] = useState("");
@@ -103,7 +103,7 @@ export function ProjectForm({
   };
 
   const search = useMutation({
-    mutationFn: () => api.searchPlaces({ query: placeQuery.trim(), countryCode: selectedCountry?.code ?? "" }),
+    mutationFn: (query: string) => api.searchPlaces({ query: query.trim(), countryCode: selectedCountry?.code ?? "" }),
     onSuccess: (result) => {
       setPlaces(result.candidates);
       setPlaceError(result.error || (result.candidates.length ? "" : "No matching place found. Try the nearest city/town, or enter coordinates manually."));
@@ -126,6 +126,10 @@ export function ProjectForm({
     setLatitude(String(place.latitude));
     setLongitude(String(place.longitude));
     setTimezone(place.timezone);
+    setPickedPlace(
+      [place.name, place.admin1, place.country].filter(Boolean).join(", ") +
+      ` · ${place.latitude.toFixed(4)}, ${place.longitude.toFixed(4)} · ${place.timezone}`,
+    );
     setPlaces([]);
     setPlaceError("");
   };
@@ -170,7 +174,7 @@ export function ProjectForm({
     mutationFn: async () =>
       existing
         ? (await api.updateProject({ id: existing.id, ...fields() }), { id: existing.id })
-        : await api.createProject({ ...fields(), startingStage }),
+        : await api.createProject({ ...fields(), startingStage: 0 }),
     onSuccess: ({ id }) => onDone(id),
     onError: (e) => setError(e instanceof Error ? e.message : "Couldn't save the project. Check the fields and try again."),
   });
@@ -180,15 +184,155 @@ export function ProjectForm({
     : family === "landscape" ? "Site area m²" : "Plot / site area m²";
   const floorsLabel = family === "tower" ? "Floors above ground" : family === "bridge" || family === "road" ? "Levels (if applicable)" : "Floors / levels";
 
+  /* Stage One — Essential Project Information only. Creating a project
+     asks for name, type, location and an optional short description,
+     and nothing else; it should take under a minute and land straight
+     in the project's Workspace / Structure view. Everything else —
+     client, plot, land area, building specifications, budget, floors,
+     team, timeline, documents, technical requirements — is Stage Two,
+     added inside the project when needed (the full form below). */
+  if (!existing) {
+    return (
+      <form
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!name.trim()) { setError("Give the project a name first."); return; }
+          if (type === "Other / custom" && !customType.trim()) { setError("Describe the custom project type, or choose a listed type."); return; }
+          if (!location.trim()) { setError("Give the project its location — a city, town or area is enough to start."); return; }
+          setError("");
+          save.mutate();
+        }}
+      >
+        <div className="rounded-lg border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[var(--accent)]/[0.06] px-4 py-3">
+          <p className="text-sm font-bold">Stage One — the essentials only. Under a minute.</p>
+          <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
+            Name, type and location{initialType ? ` — ${initialType} is already selected from the example type you tapped` : ""} —
+            and the project is created, opening straight into its Workspace with the
+            3D structure. Client, budget, floors, plot, team, timeline, documents
+            and technical details come later, inside the project, when you need them.
+          </p>
+        </div>
+
+        <div className="mt-5 grid gap-4">
+          <div>
+            <label htmlFor="pf-name" className={labelCls}>Project name</label>
+            <input id="pf-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Riverside Bridge · North Tower · Central Hospital" className={inputCls} {...FIELDS.createProject.name} />
+          </div>
+
+          <div>
+            <label htmlFor="pf-type" className={labelCls}>Project type</label>
+            <select id="pf-type" value={type} onChange={(e) => setType(e.target.value)} className={inputCls}>
+              {typeGroups.map(([group, options]) => (
+                <optgroup key={group} label={group}>
+                  {options.map((option) => <option key={option.value} value={option.value}>{option.value}</option>)}
+                </optgroup>
+              ))}
+            </select>
+            <p className={helpCls}>{PROJECT_TYPE_OPTIONS.find((x) => x.value === type)?.summary ?? "The divisions and templates adapt to this type."}</p>
+          </div>
+          {type === "Other / custom" && (
+            <div>
+              <label htmlFor="pf-custom-type" className={labelCls}>Custom project type</label>
+              <input id="pf-custom-type" value={customType} onChange={(e) => setCustomType(e.target.value)} placeholder="Describe it in your own words — e.g. cable-car station, research campus, flood barrier" className={inputCls} />
+            </div>
+          )}
+
+          <div>
+            <label htmlFor="pf-location" className={labelCls}>Project location</label>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                id="pf-location"
+                value={location}
+                onChange={(e) => {
+                  setLocation(e.target.value);
+                  /* Editing the place after picking one un-records the
+                     exact place, so weather never runs on coordinates
+                     that no longer match the words. */
+                  if (pickedPlace) {
+                    setPickedPlace(""); setLatitude(""); setLongitude("");
+                    setTimezone(""); setCountryCode(""); setJurisdiction("");
+                  }
+                }}
+                placeholder="City / town / area — anywhere in the world"
+                className={`${inputCls} min-w-0 flex-1`}
+                {...FIELDS.searchPlaces.query}
+              />
+              <button
+                type="button"
+                disabled={search.isPending || location.trim().length < 2}
+                onClick={() => search.mutate(location)}
+                className="min-h-11 shrink-0 self-end rounded-lg border border-[var(--accent)] px-4 text-sm font-bold text-[var(--accent-soft)] disabled:opacity-50"
+              >
+                {search.isPending ? "Searching…" : "Find exact place"}
+              </button>
+            </div>
+            <p className={helpCls}>
+              Typing the place is enough to create the project. Finding and picking the
+              exact place also records its country, coordinates and timezone, so live
+              weather, climate and the map work for that site from the start — or add
+              the exact place later, inside the project.
+            </p>
+            {pickedPlace && (
+              <p role="status" className="mt-2 rounded-md border border-[color-mix(in_srgb,var(--success)_45%,transparent)] bg-[color-mix(in_srgb,var(--success)_8%,transparent)] px-3 py-2 text-sm">
+                <span className="font-bold">Exact place recorded:</span> {pickedPlace}
+              </p>
+            )}
+            {placeError && <p role="alert" className="mt-2 text-sm text-[var(--warning-text)]">{placeError}</p>}
+            {places.length > 0 && (
+              <ul className="mt-3 divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
+                {places.map((place) => (
+                  <li key={`${place.latitude}-${place.longitude}-${place.name}`}>
+                    <button type="button" onClick={() => pickPlace(place)} className="flex w-full flex-wrap items-center gap-2 px-3 py-3 text-left hover:bg-[var(--surface-3)]">
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-bold">{place.name}</span>
+                        <span className="block text-xs text-[var(--dim)]">
+                          {[place.admin2, place.admin1, place.country].filter(Boolean).join(", ")} · {place.latitude.toFixed(4)}, {place.longitude.toFixed(4)} · {place.timezone}
+                        </span>
+                      </span>
+                      <span className="font-mono text-[11px] font-bold text-[var(--accent-soft)]">Use this place</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div>
+            <label htmlFor="pf-desc" className={labelCls}>Short description (optional)</label>
+            <textarea id="pf-desc" value={description} onChange={(e) => setDescription(e.target.value)} rows={3} placeholder="The brief in a few lines — purpose, constraints, anything Intelligence should respect." className={inputCls} {...FIELDS.createProject.description} />
+          </div>
+        </div>
+
+        {error && <p role="alert" className="mt-3 text-sm text-[var(--danger)]">{error}</p>}
+        <div className="mt-5 flex flex-wrap gap-2">
+          <button type="submit" disabled={save.isPending} className="min-h-12 rounded-lg bg-[var(--accent)] px-6 font-semibold text-[var(--on-accent)] disabled:opacity-60">
+            {save.isPending ? "Creating…" : "Create project"}
+          </button>
+          <button type="button" onClick={onCancel} className="min-h-12 rounded-lg border border-[var(--border)] px-5 font-semibold">
+            Cancel
+          </button>
+        </div>
+        <p className="mt-3 text-[13px] leading-relaxed text-[var(--dim)]">
+          Stage Two — additional project information — lives inside the project:
+          client, plot dimensions, land area, building specifications, budget,
+          floors, team, timeline, documents and drawings, and technical
+          requirements. Add any of it when it is needed; nothing is removed.
+        </p>
+      </form>
+    );
+  }
+
   return (
     <form
+      noValidate
       onSubmit={(e) => {
         e.preventDefault();
         if (!name.trim()) { setError("Give the project a name first."); return; }
         if (type === "Other / custom" && !customType.trim()) { setError("Describe the custom project type, or choose a listed type."); return; }
-        if (!country) { setError("Choose the project country — ARCHSPHERE supports every country, plus a custom entry if yours is not listed."); return; }
-        if (!location.trim() || latitude === "" || longitude === "" || !timezone.trim()) {
-          setError("Every project needs its real location: search the place above and pick the correct result so city, coordinates and timezone are recorded. That exact place drives live weather, climate and feasibility — ARCHSPHERE will not guess it.");
+        if (!location.trim()) { setError("Give the project its location — a city, town or area is enough."); return; }
+        if ((latitude === "") !== (longitude === "")) {
+          setError("Coordinates need both latitude and longitude, or neither until the exact place is recorded.");
           return;
         }
         if (latitude !== "" && (!(Number(latitude) >= -90 && Number(latitude) <= 90) || !(Number(longitude) >= -180 && Number(longitude) <= 180))) {
@@ -211,15 +355,15 @@ export function ProjectForm({
       }}
     >
       <div className="rounded-lg border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[var(--accent)]/[0.06] px-4 py-3">
-        <p className="text-sm font-bold">Any country. Any project type. This form is the only step.</p>
+        <p className="text-sm font-bold">Stage Two — additional project information.</p>
         <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">
-          Name, country, place and type{initialType && !existing ? ` — ${initialType} is already filled in from the example type you tapped` : ""} —
-          and the project is created. Its structure (3D model, material quantities,
-          schedule Gantt, BIM explorer, documents &amp; site) is then created
-          automatically from its real record and opens straight away. You do not
-          build the structure yourself. Each project also carries its own
-          jurisdiction, currency, units, coordinates, climate, regulations
-          context and approval route.
+          The project already exists; this is where its full record lives. Add or
+          change any of it whenever it is needed — client, exact place, plot and
+          land area, building specifications, budget, floors, timeline and
+          technical requirements. Leave unknown values blank: ARCHSPHERE shows
+          them as not recorded rather than inventing them. The project team,
+          documents and drawings, and the detailed programme have their own
+          places in Connect, Documents and Build.
         </p>
       </div>
 
@@ -252,6 +396,8 @@ export function ProjectForm({
           </div>
         )}
 
+        <h3 className="section-title pt-2 sm:col-span-2">Exact place, country & currency</h3>
+
         <div>
           <label htmlFor="pf-country" className={labelCls}>Country</label>
           <select id="pf-country" value={countryCode} onChange={(e) => chooseCountry(e.target.value)} className={inputCls}>
@@ -279,11 +425,12 @@ export function ProjectForm({
         )}
 
         <div className="sm:col-span-2 rounded-lg border border-[var(--border)] bg-[var(--surface-3)] p-4">
-          <p className="text-sm font-bold">Location, coordinates &amp; live weather — required</p>
+          <p className="text-sm font-bold">Exact place, coordinates &amp; live weather</p>
           <p className={helpCls}>
-            Search for the project place and pick the correct result. If the exact site is
-            not listed, pick the nearest place and correct the coordinates manually — never
-            let the app guess.
+            Search for the project place and pick the correct result to record country,
+            coordinates and timezone — that exact place drives live weather, climate,
+            the map and feasibility. If the exact site is not listed, pick the nearest
+            place and correct the coordinates manually — never let the app guess.
           </p>
           <details className="explain">
             <summary>Why the exact place matters</summary>
@@ -309,7 +456,7 @@ export function ProjectForm({
             <button
               type="button"
               disabled={search.isPending || placeQuery.trim().length < 2}
-              onClick={() => search.mutate()}
+              onClick={() => search.mutate(placeQuery)}
               className="min-h-11 self-end rounded-lg bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)] disabled:opacity-50"
             >
               {search.isPending ? "Searching…" : "Search place"}
@@ -336,7 +483,7 @@ export function ProjectForm({
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="pf-location" className={labelCls}>Location</label>
-              <input id="pf-location" value={location} onChange={(e) => setLocation(e.target.value)} placeholder="City / area / crossing / corridor" className={inputCls} {...FIELDS.createProject.location} />
+              <input id="pf-location" value={location} onChange={(e) => setLocation(e.target.value)} placeholder="City / area / crossing / corridor" className={inputCls} {...FIELDS.searchPlaces.query} />
             </div>
             <div>
               <label htmlFor="pf-jurisdiction" className={labelCls}>Jurisdiction (state / province / city / authority)</label>
@@ -385,6 +532,8 @@ export function ProjectForm({
           </div>
         </div>
 
+        <h3 className="section-title pt-2 sm:col-span-2">Budget, land area & floors</h3>
+
         <div>
           <label htmlFor="pf-budget" className={labelCls}>Budget ({currency}, optional)</label>
           <input id="pf-budget" inputMode="numeric" step="any" value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="Project budget in the selected currency" className={inputCls} {...FIELDS.createProject.budget} />
@@ -399,6 +548,8 @@ export function ProjectForm({
             <input id="pf-floors" inputMode="numeric" value={floors} onChange={(e) => setFloors(e.target.value)} placeholder={family === "tower" ? "e.g. 42" : "Optional"} className={inputCls} {...FIELDS.createProject.floors} />
           </div>
         </div>
+
+        <h3 className="section-title pt-2 sm:col-span-2">Project settings</h3>
 
         <div>
           <label htmlFor="pf-units" className={labelCls}>Measurement system</label>
@@ -421,6 +572,8 @@ export function ProjectForm({
             <option value="twin">Digital twin / operations</option>
           </select>
         </div>
+
+        <h3 className="section-title pt-2 sm:col-span-2">Technical requirements</h3>
 
         <div>
           <label htmlFor="pf-regulations" className={labelCls}>Regulations context (verified or to verify)</label>
@@ -447,6 +600,8 @@ export function ProjectForm({
           />
         </div>
 
+        <h3 className="section-title pt-2 sm:col-span-2">Timeline & status</h3>
+
         <div>
           <label htmlFor="pf-start" className={labelCls}>Start date (optional)</label>
           <input id="pf-start" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className={inputCls} />
@@ -466,18 +621,6 @@ export function ProjectForm({
           </div>
         </div>
 
-        {!existing && (
-          <div className="sm:col-span-2">
-            <label htmlFor="pf-stage" className={labelCls}>Where is the project right now?</label>
-            <select id="pf-stage" value={startingStage} onChange={(e) => setStartingStage(Number(e.target.value))} className={inputCls}>
-              {STAGES.map((s, i) => (
-                <option key={s.name} value={i}>{String(i + 1).padStart(2, "0")} · {s.name} — {s.what}</option>
-              ))}
-            </select>
-            <p className={helpCls}>Earlier stages start marked done; you can change any of them in the workspace.</p>
-          </div>
-        )}
-
         <div className="sm:col-span-2">
           <label htmlFor="pf-desc" className={labelCls}>Description (optional)</label>
           <textarea id="pf-desc" value={description} onChange={(e) => setDescription(e.target.value)} rows={3} placeholder="The brief in a few lines — purpose, constraints, interfaces and anything Intelligence should respect." className={inputCls} {...FIELDS.createProject.description} />
@@ -487,7 +630,7 @@ export function ProjectForm({
       {error && <p role="alert" className="mt-3 text-sm text-[var(--danger)]">{error}</p>}
       <div className="mt-5 flex flex-wrap gap-2">
         <button type="submit" disabled={save.isPending} className="min-h-12 rounded-lg bg-[var(--accent)] px-6 font-semibold text-[var(--on-accent)] disabled:opacity-60">
-          {save.isPending ? "Creating…" : existing ? "Save changes" : "Create project & open its structure"}
+          {save.isPending ? "Saving…" : "Save project details"}
         </button>
         <button type="button" onClick={onCancel} className="min-h-12 rounded-lg border border-[var(--border)] px-5 font-semibold">
           Cancel

@@ -526,7 +526,7 @@ export function EngineeringCalcs({ data, invalidate }: { data: Detail; invalidat
             className={`min-h-10 rounded-full px-4 text-sm font-semibold ${
               calcId === c.id ? "bg-[var(--ink)] text-[var(--text)]" : "border border-[var(--border)] bg-[var(--surface)]"
             }`}>
-            {c.name}
+            <span className="font-mono text-[11px] opacity-70">{c.discipline}</span> {c.name}
           </button>
         ))}
       </nav>
@@ -567,7 +567,7 @@ export function EngineeringCalcs({ data, invalidate }: { data: Detail; invalidat
             </button>
           </div>
           <div className="overflow-hidden rounded-xl bg-[var(--surface-3)] text-[var(--text)]">
-            <p className="border-b border-[var(--border)] px-5 py-3 text-xs font-semibold text-[var(--bronze-bright)]">Result · live as you type</p>
+            <p className="border-b border-[var(--border)] px-5 py-3 text-xs font-semibold text-[var(--accent-soft)]">Result · live as you type</p>
             <dl className="divide-y divide-[var(--border)]/[0.07]">
               {results.map(([label, value, note]) => (
                 <div key={label} className="grid gap-1 px-5 py-3 sm:grid-cols-[minmax(0,4fr)_minmax(0,3fr)]">
@@ -714,9 +714,9 @@ export function EngineeringCalcs({ data, invalidate }: { data: Detail; invalidat
         </Panel>
       )}
 
-      <FrameAnalysis data={data} invalidate={invalidate} />
+      <div id="engineering-frame" className="scroll-mt-3"><FrameAnalysis data={data} invalidate={invalidate} /></div>
 
-      <EquipmentSchedule data={data} />
+      <div id="engineering-equipment" className="scroll-mt-3"><EquipmentSchedule data={data} /></div>
     </div>
   );
 }
