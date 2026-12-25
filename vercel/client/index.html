@@ -3,18 +3,43 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="light" />
     <title>ARCHSPHERE — The whole life of a building, in one connected platform</title>
     <meta name="description" content="ARCHSPHERE is the AI-powered architecture, engineering and construction platform: land, site, feasibility, design, engineering, cost, procurement, construction and maintenance in one connected project record. Early access is open." />
-    <meta name="theme-color" content="#0c1a2e" />
+    <meta name="theme-color" content="#F7FAFF" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="ARCHSPHERE" />
     <meta property="og:title" content="ARCHSPHERE — The whole life of a building, in one connected platform" />
-    <meta property="og:description" content="Seven divisions, fourteen lifecycle stages, one shared project. Try the live demo, then request early access." />
+    <meta property="og:description" content="Seven divisions, fourteen lifecycle stages, one shared project. Request early access." />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="ARCHSPHERE — Architecture, engineering and construction, connected" />
     <meta name="twitter:description" content="From land and feasibility to handover and maintenance, every professional works on the same project. Early access is open." />
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230c1a2e'/%3E%3Ccircle cx='32' cy='32' r='21' fill='none' stroke='%232fb6d9' stroke-width='2.5'/%3E%3Cline x1='11' y1='32' x2='53' y2='32' stroke='%232fb6d9' stroke-width='1.5' opacity='0.7'/%3E%3Crect x='24' y='24' width='16' height='16' transform='rotate(45 32 32)' fill='%23e8a13a' fill-opacity='0.25' stroke='%23e8a13a' stroke-width='2.5'/%3E%3C/svg%3E" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23102A56'/%3E%3Ccircle cx='32' cy='32' r='21' fill='none' stroke='%238FB6FF' stroke-width='2.5'/%3E%3Cline x1='11' y1='32' x2='53' y2='32' stroke='%238FB6FF' stroke-width='1.5' opacity='0.7'/%3E%3Crect x='24' y='24' width='16' height='16' transform='rotate(45 32 32)' fill='%232563EB' fill-opacity='0.35' stroke='%23F7FAFF' stroke-width='2.5'/%3E%3C/svg%3E" />
+    <script>
+      // First paint follows the saved Settings choice — light unless the
+      // user explicitly chose dark/system. Runs before the app bundle so
+      // a refresh or reopen never flashes the other theme.
+      try {
+        var choice = localStorage.getItem("archsphere-theme-choice");
+        var dark = choice === "dark" ||
+          (choice === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+        document.documentElement.style.background = dark ? "#0A1F42" : "#F7FAFF";
+        document.documentElement.style.colorScheme = dark ? "dark" : "light";
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute("content", dark ? "#0A1F42" : "#F7FAFF");
+        var scheme = document.querySelector('meta[name="color-scheme"]');
+        if (scheme) scheme.setAttribute("content", dark ? "dark" : "light");
+        // Accessibility & performance choices (Settings → Preferences)
+        // apply before first paint too, so contrast, reading size,
+        // motion and effects never flash the other way.
+        var a11y = JSON.parse(localStorage.getItem("archsphere-a11y") || "{}");
+        if (a11y.contrast) document.documentElement.dataset.contrast = "strong";
+        if (a11y.reading) document.documentElement.dataset.reading = "comfortable";
+        if (a11y.motion) document.documentElement.dataset.motion = "reduced";
+        if (a11y.effects) document.documentElement.dataset.effects = "reduced";
+      } catch (e) { /* light default stands */ }
+    </script>
     <script src="./src/main.tsx" type="module"></script>
   </head>
   <body>

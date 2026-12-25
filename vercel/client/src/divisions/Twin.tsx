@@ -8,6 +8,7 @@ import {
   InspectorPanel, InspectorRows, KpiStrip, RailPanel, RailSection, TreeButton,
   ViewerStatusBar, Workbench, jumpTo,
 } from "../DivisionChrome";
+import { Model3D } from "../tools";
 
 type Asset = Detail["assets"][number];
 const CONDITION: Record<Asset["condition"], string> = {
@@ -17,7 +18,9 @@ const CONDITION: Record<Asset["condition"], string> = {
   poor: "bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] text-[var(--danger)]",
 };
 
-export function TwinDivision({ data, invalidate }: { data: Detail; invalidate: () => void }) {
+export function TwinDivision({ data, invalidate, goTab }: {
+  data: Detail; invalidate: () => void; goTab?: (t: string) => void;
+}) {
   const p = data.project!;
   const assets = data.assets;
   const [editing, setEditing] = useState<Asset | "new" | null>(null);
@@ -71,6 +74,26 @@ export function TwinDivision({ data, invalidate }: { data: Detail; invalidate: (
         { label: "Warranties ending", value: String(warrantySoon.length), note: warrantySoon.length ? "Within 90 days — log defects now" : "None ending soon", tone: warrantySoon.length ? "warning" : undefined },
         { label: "Maintenance spend", value: spend ? compactMoney(p.currency, spend) : "—", note: scheduled.length ? `${scheduled.length} visit${scheduled.length === 1 ? "" : "s"} scheduled` : "Recorded cost to date" },
       ]} />
+
+      {/* The building model is Twin's central visual: the same real model
+          Studio drew, read here as the operating asset. An empty model
+          stays honestly empty and points at where to build it. */}
+      <Panel id="twin-model" title="Building model — the twin"
+        sub={data.rooms.length
+          ? `${p.name} as modelled in Studio, with ${assets.length} registered asset${assets.length === 1 ? "" : "s"}${overdue.length ? ` and ${overdue.length} service${overdue.length === 1 ? "" : "s"} overdue` : ""}. Orbit it, then work the register and tree below.`
+          : "No model has been brought across yet, so there is no twin to show — it is never drawn from imagination. Model the building in Studio, register its assets below, and the twin stands here."}
+        action={goTab ? (
+          <button type="button" onClick={() => goTab("studio")} className={ghostBtn}>
+            {data.rooms.length ? "Open in Studio →" : "Model it in Studio →"}
+          </button>
+        ) : undefined}>
+        <div className="mt-3">
+          <Model3D rooms={data.rooms} height="h-[min(48dvh,420px)] sm:h-[460px]" interactive
+            status={data.rooms.length ? `DIGITAL TWIN · ${assets.length} ASSETS · ${overdue.length} OVERDUE` : "DIGITAL TWIN · NO MODEL YET"}
+            label={`Digital twin model of ${p.name}`}
+            emptyAction={goTab ? { label: "Model it in Studio →", onClick: () => goTab("studio") } : undefined} />
+        </div>
+      </Panel>
 
       {/* Dockable widgets: each opens a real panel below. */}
       <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Twin widgets">

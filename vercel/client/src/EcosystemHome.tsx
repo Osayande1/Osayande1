@@ -6,7 +6,6 @@ import { Model3D } from "./tools";
 import { AppIcon, divisionIcon } from "./AppIcons";
 import { HealthChip, ProgressBar, RAG, type Rag } from "./ui";
 import { TypeSchematic } from "./TypeProfile";
-import { LocationWeatherCard } from "./Weather";
 import { profileHeadline } from "./global";
 
 type Dash = ApiResponse<typeof api, "getDashboard">;
@@ -33,8 +32,10 @@ function moduleStatus(data: Dash, selected: Project, detail: Detail | undefined)
   ] as const;
 }
 
-/** Hero project summary: identity once, stage, health, next decision. */
-export function ProjectHero({ data, selected, detail, onOpenTab, onSelectProject }: Props) {
+/** Hero project summary: identity once, stage, health, next decision.
+ *  Phase 7: no project chooser here — Recent projects above and the
+ *  header switcher already carry the project list, once each. */
+export function ProjectHero({ data, selected, detail, onOpenTab }: Props) {
   const open = (tab: string) => onOpenTab(selected.id, tab);
   const mine = data.openItems.filter((i) => i.projectId === selected.id);
   const next = mine.find((i) => i.mine && (i.kind === "Approval" || i.kind === "Downstream review"))
@@ -89,19 +90,6 @@ export function ProjectHero({ data, selected, detail, onOpenTab, onSelectProject
               </p>
             )}
           </div>
-          {data.projects.length > 1 && (
-            <div className="mt-5 flex flex-wrap items-center gap-1.5" role="group" aria-label="Choose the command centre project">
-              <span className="mr-1 text-xs font-semibold text-[var(--dim)]">Project</span>
-              {data.projects.slice(0, 8).map((p) => (
-                <button key={p.id} type="button" onClick={() => onSelectProject(p.id)} aria-pressed={p.id === selected.id}
-                  className={`min-h-9 rounded-full border px-3 text-[13px] font-semibold ${p.id === selected.id
-                    ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] text-[var(--text)]"
-                    : "border-[var(--border)] text-[var(--dim)] hover:text-[var(--text)]"}`}>
-                  {p.name}
-                </button>
-              ))}
-            </div>
-          )}
         </div>
         <aside className="border-t border-[var(--border)] px-5 py-6 sm:px-7 lg:border-l lg:border-t-0" aria-label="Project health">
           <p className="text-xs font-semibold text-[var(--dim)]">Health</p>
@@ -211,7 +199,6 @@ export function ModelPreview({ data, selected, detail, detailLoading, onOpenTab 
           </div>
         </div>
       </section>
-      <LocationWeatherCard projectId={selected.id} onOpenSite={() => open("site")} />
       <p className="sr-only">{data.projects.length} projects in this workspace.</p>
     </div>
   );

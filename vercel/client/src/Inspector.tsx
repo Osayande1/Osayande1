@@ -53,7 +53,7 @@ export function Inspector({ data, invalidate, goTab, onClose }: {
       <aside className="absolute inset-y-0 right-0 flex w-full max-w-none flex-col border-l border-[var(--border)] bg-[var(--surface-3)] pt-safe text-[var(--text)] shadow-2xl sm:w-[92vw] sm:max-w-md">
         <div className="flex items-start gap-3 border-b border-[var(--border)] px-4 py-4 sm:px-5">
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold text-[var(--bronze-bright)]">Contextual inspector</p>
+            <p className="text-xs font-semibold text-[var(--accent-soft)]">Contextual inspector</p>
             <h2 className="mt-0.5 break-words text-lg font-bold leading-tight tracking-tight">{selected ? selected.name : "Nothing to inspect yet"}</h2>
             <p className="text-xs text-[var(--dim)]">{p.name} · properties, sources and findings</p>
           </div>
@@ -69,7 +69,7 @@ export function Inspector({ data, invalidate, goTab, onClose }: {
               here, with its sources and the checks that touch it.
             </p>
             <button type="button" onClick={() => { goTab("site"); onClose(); }}
-              className="mt-4 min-h-11 rounded-lg bg-[var(--bronze)] px-4 text-sm font-bold text-[var(--on-bronze)]">
+              className="mt-4 min-h-11 rounded-lg bg-[var(--accent)] px-4 text-sm font-bold text-[var(--on-accent)]">
               Start with the site
             </button>
           </div>
@@ -78,13 +78,13 @@ export function Inspector({ data, invalidate, goTab, onClose }: {
             <div className="border-b border-[var(--border)] px-4 py-3 sm:px-5">
               <input aria-label="Find an element to inspect" value={query} onChange={(e) => setQuery(e.target.value)}
                 placeholder="Find an element — room, plot, BOQ line, asset, file…"
-                className="min-h-11 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-3)] px-3 text-sm text-[var(--text)] placeholder:text-[var(--dim)] outline-none focus:border-[var(--bronze)]" />
+                className="min-h-11 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-3)] px-3 text-sm text-[var(--text)] placeholder:text-[var(--dim)] outline-none focus:border-[var(--accent)]" />
               <div className="mt-2.5 flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
                 {visible.map((e) => (
                   <button key={e.key} type="button" aria-pressed={selected?.key === e.key}
                     onClick={() => setSelectedKey(e.key)}
                     className={`min-h-9 rounded-full px-3 text-xs font-semibold ${
-                      selected?.key === e.key ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "border border-[var(--border)] text-[var(--dim)] hover:border-[var(--bronze)]"
+                      selected?.key === e.key ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--dim)] hover:border-[var(--accent)]"
                     }`}>
                     <span className="text-xs font-semibold opacity-70">{e.group} · </span>{e.name}
                     {e.findings.some((f) => f.severity === "high") && <span className="ml-1.5 text-[var(--danger)]" aria-label="has a high-severity finding">●</span>}
@@ -128,7 +128,7 @@ export function Inspector({ data, invalidate, goTab, onClose }: {
                             ) : (
                               <button type="button" disabled={makeTask.isPending}
                                 onClick={() => makeTask.mutate({ title: f.title, tab: selected.tab })}
-                                className="mt-2 min-h-9 rounded-lg border border-[var(--bronze)] px-3 text-xs font-bold text-[var(--bronze-bright)] disabled:opacity-50">
+                                className="mt-2 min-h-9 rounded-lg border border-[var(--accent)] px-3 text-xs font-bold text-[var(--accent-soft)] disabled:opacity-50">
                                 Create task from this finding
                               </button>
                             )
@@ -145,7 +145,7 @@ export function Inspector({ data, invalidate, goTab, onClose }: {
                   ) : (
                     <ul className="space-y-1.5 text-sm leading-relaxed text-[var(--dim)]">
                       {selected.relationships.map((r) => (
-                        <li key={r} className="flex gap-2"><span className="text-[var(--bronze)]" aria-hidden>→</span>{r}</li>
+                        <li key={r} className="flex gap-2"><span className="text-[var(--accent-soft)]" aria-hidden>→</span>{r}</li>
                       ))}
                     </ul>
                   )}
@@ -163,7 +163,7 @@ export function Inspector({ data, invalidate, goTab, onClose }: {
 
                 <div className="mt-6 flex flex-wrap gap-2">
                   <button type="button" onClick={() => { goTab(selected.tab); onClose(); }}
-                    className="min-h-11 rounded-lg bg-[var(--bronze)] px-4 text-sm font-bold text-[var(--on-bronze)]">
+                    className="min-h-11 rounded-lg bg-[var(--accent)] px-4 text-sm font-bold text-[var(--on-accent)]">
                     Open it where it lives
                   </button>
                   <button type="button" onClick={() => { goTab("intelligence"); onClose(); }}
@@ -183,7 +183,7 @@ export function Inspector({ data, invalidate, goTab, onClose }: {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="mt-5 first:mt-0">
-      <h3 className="text-xs font-semibold text-[var(--bronze-bright)]">{title.toUpperCase()}</h3>
+      <h3 className="text-xs font-semibold text-[var(--accent-soft)]">{title.toUpperCase()}</h3>
       <div className="mt-2">{children}</div>
     </section>
   );
