@@ -7,6 +7,8 @@ import {
   DeleteBtn, Empty, ErrorLine, FIELDS, Field, Panel, SeverityChip,
   errMsg, ghostBtn, inputCls, primaryBtn,
 } from "./ui";
+import { useConnected } from "./Connected";
+import { useTools } from "./tools";
 
 export type Record_ = ApiResponse<typeof api, "getProjectRecord">;
 export type Revision = Record_["revisions"][number];
@@ -56,6 +58,7 @@ const SECTIONS = [
   ["files", "Files, drawings & models"],
   ["tasks", "Tasks"],
   ["team", "Team"],
+  ["history", "History & audit"],
 ] as const;
 
 export function ProjectRecordTab({ data, invalidate, goTab }: {
@@ -71,12 +74,16 @@ export function ProjectRecordTab({ data, invalidate, goTab }: {
   return (
     <section className="mt-3">
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 px-1">
-        <h2 className="text-2xl font-bold tracking-tight">Record</h2>
+        <h2 className="text-2xl font-bold tracking-tight">Collaboration &amp; project information</h2>
         <p className="text-sm text-[var(--dim)]">
-          Revisions, approvals and the timeline in one place — held once, read by every division.
+          Files, drawings, models, team, tasks, approvals, decisions, RFIs, changes,
+          history and audit — each tied to the people responsible for it.
           {pending ? ` ${pending} approval${pending === 1 ? "" : "s"} pending.` : ""}
         </p>
       </div>
+
+      <CollaborationCentre data={data} rec={rec} loading={record.isPending}
+        goTab={goTab} onSection={setSection} />
 
       <nav className="mt-4 flex flex-wrap gap-1.5" aria-label="Project record sections">
         {SECTIONS.map(([id, label]) => (
@@ -105,9 +112,240 @@ export function ProjectRecordTab({ data, invalidate, goTab }: {
         )}
         {section === "files" && <FilesSection data={data} rec={rec} goTab={goTab} onRevisions={() => setSection("record")} />}
         {section === "tasks" && <AllTasks data={data} invalidate={invalidate} goTab={goTab} />}
-        {section === "team" && <TeamSection data={data} goTab={goTab} />}
+        {section === "team" && <TeamSection data={data} rec={rec} goTab={goTab} />}
+        {section === "history" && <ActivityPanel data={data} rec={rec} loading={record.isPending} />}
       </div>
     </section>
+  );
+}
+
+/* ---------------- Section 15: collaboration centre ----------------
+ * One responsibility map over the whole project record. Every category
+ * the directive names — files, drawings, models, team members, tasks,
+ * approvals, decisions, RFIs, changes, project history and audit
+ * records — shows its real count, what is still open, and the named
+ * people responsible. Below it, "who is waiting on whom" merges every
+ * open item that needs a person, overdue first, filterable by person.
+ * Everything reads the same records the divisions write; nothing here
+ * is a second copy. */
+
+const peopleOf = (names: (string | null | undefined)[]): string => {
+  const unique = [...new Set(names.map((n) => (n ?? "").trim()).filter(Boolean))];
+  if (!unique.length) return "No named person yet";
+  return unique.slice(0, 3).join(", ") + (unique.length > 3 ? ` +${unique.length - 3} more` : "");
+};
+
+type WaitingItem = {
+  key: string; kind: string; title: string; person: string;
+  due: string | null; overdue: boolean; go: () => void; goLabel: string;
+};
+
+function CollaborationCentre({ data, rec, loading, goTab, onSection }: {
+  data: Detail; rec: Record_ | undefined; loading: boolean;
+  goTab: (t: string) => void; onSection: (s: string) => void;
+}) {
+  const p = data.project!;
+  const connected = useConnected(p.id);
+  const tools = useTools(p.id);
+  const [person, setPerson] = useState<string>("Everyone");
+  const decisions = connected.data?.decisions ?? [];
+  const rfis = tools.data?.rfis ?? [];
+  const changes = tools.data?.changeEvents ?? [];
+  const revisions = rec?.revisions ?? [];
+  const approvals = rec?.approvals ?? [];
+  const issues = rec?.issues ?? [];
+  const activity = rec?.activity ?? [];
+  const drawings = revisions.filter((r) => r.kind === "drawing");
+  const models = revisions.filter((r) => r.kind === "model");
+  const openTasks = data.tasks.filter((t) => !t.done);
+  const pendingApprovals = approvals.filter((a) => a.status === "pending");
+  const proposedDecisions = decisions.filter((d) => d.status === "proposed");
+  const openRfis = rfis.filter((r) => r.status === "open");
+  const openChanges = changes.filter((c) => c.status === "potential" || c.status === "priced");
+  const floors = [...new Set(data.rooms.map((r) => r.floor))].length;
+
+  const tiles: {
+    label: string; count: string; open: string; people: string; go: () => void; goLabel: string;
+  }[] = [
+    { label: "Project files", count: String(data.documents.length),
+      open: data.documents.length ? `${data.documents.filter((d) => d.reviewStatus === "in_review").length} in review · ${data.documents.filter((d) => d.status === "published").length} published` : "Nothing uploaded yet",
+      people: peopleOf(data.documents.map((d) => d.uploadedBy)),
+      go: () => onSection("files"), goLabel: "Open files" },
+    { label: "Drawings", count: String(drawings.length),
+      open: drawings.length ? `${drawings.filter((r) => r.status === "approved").length} approved · ${drawings.filter((r) => r.status === "issued").length} issued · ${drawings.filter((r) => r.status === "superseded").length} superseded` : "No drawing revision recorded",
+      people: peopleOf(drawings.flatMap((r) => [r.checkedBy, r.approvedBy])),
+      go: () => goTab("studio"), goLabel: "Open Studio sheets" },
+    { label: "Models", count: String(data.rooms.length),
+      open: data.rooms.length ? `${data.rooms.length} space${data.rooms.length === 1 ? "" : "s"} · ${floors} floor${floors === 1 ? "" : "s"} modelled · ${models.length} model revision${models.length === 1 ? "" : "s"} recorded` : "Nothing modelled yet",
+      people: peopleOf(models.flatMap((r) => [r.checkedBy, r.approvedBy])),
+      go: () => goTab("studio"), goLabel: "Open the model" },
+    { label: "Team members", count: String(data.team.length),
+      open: data.team.length ? [...new Set(data.team.map((m) => m.role || "Role not set"))].slice(0, 3).join(" · ") : "No team recorded yet",
+      people: peopleOf(data.team.map((m) => m.name)),
+      go: () => onSection("team"), goLabel: "Open team" },
+    { label: "Tasks", count: String(data.tasks.length),
+      open: `${openTasks.length} open · ${openTasks.filter((t) => t.dueDate && t.dueDate < data.today).length} overdue`,
+      people: peopleOf(openTasks.map((t) => t.assignee)),
+      go: () => onSection("tasks"), goLabel: "Open tasks" },
+    { label: "Approvals", count: String(approvals.length),
+      open: `${pendingApprovals.length} waiting · ${approvals.filter((a) => a.status === "approved").length} approved`,
+      people: peopleOf(pendingApprovals.map((a) => a.requestedFrom)),
+      go: () => onSection("record"), goLabel: "Open approvals" },
+    { label: "Decisions", count: connected.isPending ? "…" : String(decisions.length),
+      open: connected.isPending ? "Reading the decision register…" : `${proposedDecisions.length} proposed · ${decisions.filter((d) => d.status === "approved").length} approved`,
+      people: peopleOf(proposedDecisions.map((d) => d.responsiblePerson || d.decidedBy)),
+      go: () => goTab("connected"), goLabel: "Open decisions" },
+    { label: "RFIs", count: tools.isPending ? "…" : String(rfis.length),
+      open: tools.isPending ? "Reading the RFI register…" : `${openRfis.length} open · ${openRfis.filter((r) => r.dueDate && r.dueDate < data.today).length} overdue`,
+      people: peopleOf(openRfis.map((r) => r.assignedTo)),
+      go: () => goTab("build"), goLabel: "Open RFIs in Build" },
+    { label: "Changes", count: tools.isPending ? "…" : String(changes.length),
+      open: tools.isPending ? "Reading change events…" : `${openChanges.length} awaiting a decision · ${changes.filter((c) => c.status === "instructed").length} instructed`,
+      people: peopleOf(changes.map((c) => c.decidedBy)),
+      go: () => goTab("build"), goLabel: "Open changes in Build" },
+    { label: "History & audit", count: loading ? "…" : String(activity.length),
+      open: loading ? "Reading the audit trail…" : activity.length ? `Latest: ${activity[0]!.action} · ${when(activity[0]!.createdAt)}` : "Starts with your next important action",
+      people: peopleOf(activity.map((a) => a.actor)),
+      go: () => onSection("history"), goLabel: "Open history & audit" },
+  ];
+
+  const waiting: WaitingItem[] = [
+    ...pendingApprovals.map((a): WaitingItem => ({
+      key: `appr-${a.id}`, kind: "Approval", title: a.title,
+      person: a.requestedFrom || "Unassigned", due: a.dueDate,
+      overdue: Boolean(a.dueDate && a.dueDate < data.today),
+      go: () => onSection("record"), goLabel: "Record the decision",
+    })),
+    ...openTasks.map((t): WaitingItem => ({
+      key: `task-${t.id}`, kind: "Task", title: t.title,
+      person: t.assignee || "Unassigned", due: t.dueDate,
+      overdue: Boolean(t.dueDate && t.dueDate < data.today),
+      go: () => onSection("tasks"), goLabel: "Open task",
+    })),
+    ...openRfis.map((r): WaitingItem => ({
+      key: `rfi-${r.id}`, kind: `RFI-${String(r.number).padStart(3, "0")}`, title: r.subject,
+      person: r.assignedTo || "Unassigned", due: r.dueDate,
+      overdue: Boolean(r.dueDate && r.dueDate < data.today),
+      go: () => goTab("build"), goLabel: "Answer in Build",
+    })),
+    ...proposedDecisions.map((d): WaitingItem => ({
+      key: `dec-${d.id}`, kind: "Decision", title: d.title,
+      person: d.responsiblePerson || d.decidedBy || "Unassigned", due: null, overdue: false,
+      go: () => goTab("connected"), goLabel: "Decide in Connected",
+    })),
+    ...issues.filter((i) => i.status === "open" || i.status === "in_review").map((i): WaitingItem => ({
+      key: `issue-${i.id}`, kind: "Issue", title: i.title,
+      person: i.assignee || "Unassigned", due: null, overdue: i.severity === "high",
+      go: () => goTab("engineering"), goLabel: "Resolve in Engineering",
+    })),
+  ].sort((a, b) =>
+    Number(b.overdue) - Number(a.overdue)
+    || (a.due ?? "9999").localeCompare(b.due ?? "9999")
+    || a.title.localeCompare(b.title));
+  const people = ["Everyone", ...new Set(waiting.map((w) => w.person))];
+  const visibleWaiting = person === "Everyone" ? waiting : waiting.filter((w) => w.person === person);
+  const unassigned = waiting.filter((w) => w.person === "Unassigned").length;
+
+  return (
+    <div className="mt-4 space-y-3">
+      <section className="app-panel" aria-label="Collaboration and project information">
+        <div className="app-panel-head px-4 py-4 sm:px-5">
+          <p className="text-xs font-bold text-[var(--accent-soft)]">Who is responsible for what</p>
+          <h3 className="section-title mt-1">Every kind of project information, with its people</h3>
+          <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
+            Tap any tile to go straight to that register. Counts and names come from the
+            live project record — an empty tile means nothing is recorded there yet, and
+            “no named person yet” means nobody has been made responsible.
+          </p>
+        </div>
+        <ul className="grid gap-2 px-4 py-4 sm:grid-cols-2 sm:px-5 lg:grid-cols-3 xl:grid-cols-5">
+          {tiles.map((t) => (
+            <li key={t.label}>
+              <button type="button" onClick={t.go} aria-label={`${t.label}: ${t.count}. ${t.open}. Responsible: ${t.people}. ${t.goLabel}`}
+                className="flex min-h-11 w-full flex-col items-start rounded-md border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3 text-left hover:border-[var(--accent)]">
+                <span className="flex w-full items-baseline justify-between gap-2">
+                  <span className="text-sm font-bold leading-tight">{t.label}</span>
+                  <span className="shrink-0 text-lg font-extrabold tabular-nums text-[var(--accent-soft)]">{t.count}</span>
+                </span>
+                <span className="mt-1 text-[12.5px] leading-snug text-[var(--dim)]">{t.open}</span>
+                <span className="mt-2 text-[12.5px] leading-snug">
+                  <span className="font-semibold text-[var(--dim)]">With: </span>
+                  <span className="font-semibold">{t.people}</span>
+                </span>
+                <span className="mt-2 text-[12.5px] font-bold text-[var(--accent-soft)]">{t.goLabel} →</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="app-panel" aria-label="Who is waiting on whom">
+        <div className="app-panel-head px-4 py-4 sm:px-5">
+          <p className="text-xs font-bold text-[var(--accent-soft)]">Who is waiting on whom</p>
+          <h3 className="section-title mt-1">
+            {waiting.length
+              ? `${waiting.length} open item${waiting.length === 1 ? "" : "s"} need${waiting.length === 1 ? "s" : ""} a person`
+              : "Nothing is waiting on anybody"}
+          </h3>
+          <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">
+            Approvals, tasks, RFIs, proposed decisions and coordination issues in one list,
+            overdue first. Filter by person to see one person’s load.
+            {unassigned ? ` ${unassigned} item${unassigned === 1 ? " has" : "s have"} no named owner yet.` : ""}
+          </p>
+          {people.length > 2 && (
+            <div className="mt-3 flex flex-wrap gap-1.5" role="group" aria-label="Filter waiting items by person">
+              {people.map((name) => (
+                <button key={name} type="button" aria-pressed={person === name} onClick={() => setPerson(name)}
+                  className={`min-h-10 rounded-full px-3.5 text-[13px] font-bold ${person === name
+                    ? "bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] text-[var(--text)]"
+                    : "border border-[var(--border)] text-[var(--dim)]"}`}>
+                  {name}{name === "Everyone" ? ` (${waiting.length})` : ` (${waiting.filter((w) => w.person === name).length})`}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="px-4 py-3 sm:px-5">
+          {loading || connected.isPending || tools.isPending ? (
+            <p className="py-2 text-sm text-[var(--dim)]" role="status">Reading approvals, decisions, RFIs and changes…</p>
+          ) : visibleWaiting.length === 0 ? (
+            <Empty title={waiting.length ? `Nothing waiting on ${person}` : "All clear"}>
+              {waiting.length
+                ? "Choose Everyone to see the full list again."
+                : "When an approval, task, RFI, decision or issue is raised, it appears here with the named person who owns it."}
+            </Empty>
+          ) : (
+            <ol className="divide-y divide-[var(--border)]">
+              {visibleWaiting.slice(0, 20).map((w) => (
+                <li key={w.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5">
+                  <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${w.overdue
+                    ? "bg-[color-mix(in_srgb,var(--danger)_12%,transparent)] text-[var(--danger)]"
+                    : "bg-[var(--surface-2)] text-[var(--accent-soft)]"}`}>
+                    {w.kind}{w.overdue ? " · overdue" : ""}
+                  </span>
+                  <span className="min-w-0 flex-1 basis-48">
+                    <span className="block break-words font-semibold leading-snug">{w.title}</span>
+                    <span className="block text-[13px] text-[var(--dim)]">
+                      With {w.person}{w.due ? ` · due ${fmtDate(w.due)}` : ""}
+                    </span>
+                  </span>
+                  <button type="button" onClick={w.go}
+                    className="min-h-11 shrink-0 rounded-md border border-[var(--border)] px-3.5 text-sm font-bold text-[var(--accent-soft)] hover:border-[var(--accent)]">
+                    {w.goLabel} →
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
+          {visibleWaiting.length > 20 && (
+            <p className="py-2 text-[13px] text-[var(--dim)]">
+              Showing the 20 most urgent of {visibleWaiting.length}. Filter by person, or open the
+              register from its tile above, to see the rest.
+            </p>
+          )}
+        </div>
+      </section>
+    </div>
   );
 }
 
@@ -223,7 +461,7 @@ function FilesSection({ data, rec, goTab, onRevisions }: {
         sub="The live Studio model, plus every drawing and model revision on record."
         action={<button type="button" onClick={() => goTab("studio")} className={ghostBtn}>Open Studio</button>}>
         <div className="mt-4 rounded-lg bg-[var(--ink)] px-4 py-3.5 text-[var(--text)]">
-          <p className="text-xs font-semibold text-[var(--bronze-bright)]">Live model · studio</p>
+          <p className="text-xs font-semibold text-[var(--accent-soft)]">Live model · studio</p>
           <p className="mt-1 font-semibold">
             {data.rooms.length
               ? `${data.rooms.length} rooms · ${data.rooms.reduce((s, r) => s + r.width * r.length, 0).toFixed(0)} m² · ${floors.length} floor${floors.length === 1 ? "" : "s"}`
@@ -271,6 +509,12 @@ function FilesSection({ data, rec, goTab, onRevisions }: {
                   <p className="mt-0.5 font-mono text-[11px] text-[var(--dim)]">
                     {d.category.toUpperCase()} · {divisionById(d.division).name.toUpperCase()} · {(d.sizeBytes / 1024).toFixed(0)} KB · {when(d.createdAt).toUpperCase()}
                     {rev ? ` · REV ${rev.revision} (${REV_STATUS[rev.status][0].toUpperCase()})` : ""}
+                  </p>
+                  <p className="mt-0.5 text-[13px] text-[var(--dim)]">
+                    {d.docNumber ? `${d.docNumber} · ` : ""}Version {d.version} · {d.status} · review: {d.reviewStatus.replace("_", " ")}
+                    {d.uploadedBy ? ` · uploaded by ${d.uploadedBy}` : " · uploader not recorded"}
+                    {rev?.checkedBy ? ` · checked by ${rev.checkedBy}` : ""}
+                    {rev?.approvedBy ? ` · approved by ${rev.approvedBy}` : ""}
                   </p>
                 </li>
               );
@@ -331,7 +575,9 @@ function AllTasks({ data, invalidate, goTab }: {
   );
 }
 
-function TeamSection({ data, goTab }: { data: Detail; goTab: (t: string) => void }) {
+function TeamSection({ data, rec, goTab }: {
+  data: Detail; rec: Record_ | undefined; goTab: (t: string) => void;
+}) {
   return (
     <Panel title="Project team"
       sub="Who's responsible for what. Team members become assignees on tasks and issues, and the named people on approval decisions."
@@ -349,6 +595,11 @@ function TeamSection({ data, goTab }: { data: Detail; goTab: (t: string) => void
               <p className="text-sm text-[var(--dim)]">{[m.firm, m.contact].filter(Boolean).join(" · ") || "No firm or contact recorded"}</p>
               <p className="mt-1.5 font-mono text-[11px] text-[var(--dim)]">
                 {data.tasks.filter((t) => t.assignee === m.name && !t.done).length} OPEN TASKS
+                {" · "}{(rec?.approvals ?? []).filter((a) => a.status === "pending"
+                  && (a.requestedFrom === m.name || a.requestedFrom.startsWith(`${m.name} (`))).length} APPROVALS WAITING
+                {" · "}{(rec?.issues ?? []).filter((i) => i.assignee === m.name
+                  && (i.status === "open" || i.status === "in_review")).length} OPEN ISSUES
+                {" · "}ACCESS: {m.accessRole.toUpperCase()}
               </p>
             </li>
           ))}
@@ -384,7 +635,7 @@ export function ActivityPanel({ data, rec, loading }: {
         <ol className="mt-4 space-y-0">
           {audit.map((a) => (
             <li key={a.id} className="relative border-l border-[var(--border)] pb-4 pl-5 last:pb-1">
-              <span className="absolute -left-[5px] top-1.5 h-2.5 w-2.5 rotate-45 border border-[var(--bronze)] bg-[var(--surface)]" aria-hidden />
+              <span className="absolute -left-[5px] top-1.5 h-2.5 w-2.5 rotate-45 border border-[var(--accent)] bg-[var(--surface)]" aria-hidden />
               <p className="text-xs font-semibold text-[var(--dim)]">
                 {new Date(a.createdAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · {a.actor}
               </p>
@@ -463,7 +714,7 @@ export function RevisionsPanel({ data, invalidate, division, title = "Revision r
             const doc = data.documents.find((d) => d.id === r.documentId);
             return (
               <li key={r.id} className="relative border-l border-[var(--border)] pb-5 pl-5 last:pb-1">
-                <span className={`absolute -left-[6px] top-1 h-3 w-3 rotate-45 ${r.status === "superseded" ? "border border-[var(--border)] bg-[var(--surface)]" : "bg-[var(--bronze)]"}`} aria-hidden />
+                <span className={`absolute -left-[6px] top-1 h-3 w-3 rotate-45 ${r.status === "superseded" ? "border border-[var(--border)] bg-[var(--surface)]" : "bg-[var(--accent)]"}`} aria-hidden />
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-xs font-bold text-[var(--accent)]">{r.reference || "NO REF"}</span>
                   <span className="rounded bg-[var(--bg)] px-2 py-0.5 font-mono text-xs font-bold">rev {r.revision}</span>

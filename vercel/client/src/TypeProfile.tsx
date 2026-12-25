@@ -58,7 +58,7 @@ export function TypeSchematic({ project, className = "h-full w-full" }: { projec
         <path d="M0 292 C130 272 230 306 360 290 S610 270 800 294 L800 360 L0 360 Z" fill="color-mix(in srgb, var(--accent) 20%, transparent)" />
         <path d="M0 292 C130 272 230 306 360 290 S610 270 800 294" fill="none" stroke="var(--accent)" strokeWidth="3" />
         <rect x={left - 35} y={deckY - 8} width={right - left + 70} height="16" rx="3" fill="var(--text)" />
-        <line x1={left - 35} y1={deckY - 24} x2={right + 35} y2={deckY - 24} stroke="var(--bronze-bright)" strokeWidth="4" />
+        <line x1={left - 35} y1={deckY - 24} x2={right + 35} y2={deckY - 24} stroke="var(--accent)" strokeWidth="4" />
         {Array.from({ length: spans + 1 }, (_, i) => {
           const x = left + i * spanWidth;
           return (
@@ -76,7 +76,7 @@ export function TypeSchematic({ project, className = "h-full w-full" }: { projec
           );
         })}
         {Array.from({ length: spans }, (_, i) => (
-          <path key={`arc${i}`} d={`M${left + i * spanWidth} ${deckY + 34} Q${left + (i + 0.5) * spanWidth} ${deckY + 78} ${left + (i + 1) * spanWidth} ${deckY + 34}`} fill="none" stroke="color-mix(in srgb, var(--bronze-bright) 75%, transparent)" strokeWidth="3" />
+          <path key={`arc${i}`} d={`M${left + i * spanWidth} ${deckY + 34} Q${left + (i + 0.5) * spanWidth} ${deckY + 78} ${left + (i + 1) * spanWidth} ${deckY + 34}`} fill="none" stroke="color-mix(in srgb, var(--accent) 75%, transparent)" strokeWidth="3" />
         ))}
         <Label x={400} y={38}>{data.totalLengthM ? `TOTAL LENGTH ${data.totalLengthM} m` : "TOTAL LENGTH NOT RECORDED"}</Label>
         <Label x={400} y={342}>{`${spans} SPAN${spans === 1 ? "" : "S"}${data.longestSpanM ? ` · LONGEST ${data.longestSpanM} m` : ""}${data.clearanceM ? ` · CLEARANCE ${data.clearanceM} m` : ""}`}</Label>
@@ -92,13 +92,13 @@ export function TypeSchematic({ project, className = "h-full w-full" }: { projec
         <path d="M92 112 H238 M72 152 H218 M112 192 H248" stroke="var(--accent-soft)" strokeWidth="4" strokeLinecap="round" />
         <path d="M238 112 l-18 -10 M238 112 l-18 10" stroke="var(--accent-soft)" strokeWidth="4" fill="none" />
         <rect x="322" y={top} width="156" height={height} fill="color-mix(in srgb, var(--accent) 20%, transparent)" stroke="var(--accent-soft)" strokeWidth="3" />
-        <rect x="382" y={top} width="36" height={height} fill="color-mix(in srgb, var(--bronze-bright) 38%, transparent)" stroke="var(--bronze-bright)" />
+        <rect x="382" y={top} width="36" height={height} fill="color-mix(in srgb, var(--accent) 38%, transparent)" stroke="var(--accent)" />
         {Array.from({ length: floors + 1 }, (_, i) => (
           <line key={i} x1="322" y1={top + i * floorStep} x2="478" y2={top + i * floorStep} stroke="var(--dim)" strokeOpacity="0.45" />
         ))}
         {[342, 438].map((x) => <rect key={x} x={x} y={top + 18} width="18" height={height - 36} fill="none" stroke="var(--accent)" strokeWidth="2" />)}
-        <rect x="282" y="286" width="236" height="34" fill="color-mix(in srgb, var(--bronze-bright) 20%, transparent)" stroke="var(--bronze-bright)" />
-        <line x1="520" y1={top} x2="520" y2={top + height} stroke="var(--bronze-bright)" strokeWidth="3" />
+        <rect x="282" y="286" width="236" height="34" fill="color-mix(in srgb, var(--accent) 20%, transparent)" stroke="var(--accent)" />
+        <line x1="520" y1={top} x2="520" y2={top + height} stroke="var(--accent)" strokeWidth="3" />
         <Label x={400} y={34}>{data.heightM ? `HEIGHT ${data.heightM} m` : "HEIGHT NOT RECORDED"}</Label>
         <Label x={400} y={344}>{`${project.floors ?? floors} FLOORS${data.cores ? ` · ${data.cores} CORES` : ""}${data.lifts ? ` · ${data.lifts} LIFTS` : ""} · WIND →`}</Label>
       </>
@@ -110,7 +110,7 @@ export function TypeSchematic({ project, className = "h-full w-full" }: { projec
         <polygon points="318,360 482,360 438,86 362,86" fill="var(--surface-3)" stroke="var(--accent-soft)" strokeWidth="3" />
         {Array.from({ length: lanes - 1 }, (_, i) => {
           const t = (i + 1) / lanes;
-          return <line key={i} x1={318 + 164 * t} y1="360" x2={362 + 76 * t} y2="86" stroke={i === Math.floor(lanes / 2) - 1 ? "var(--bronze-bright)" : "var(--text)"} strokeWidth="3" strokeDasharray="16 14" />;
+          return <line key={i} x1={318 + 164 * t} y1="360" x2={362 + 76 * t} y2="86" stroke={i === Math.floor(lanes / 2) - 1 ? "var(--accent)" : "var(--text)"} strokeWidth="3" strokeDasharray="16 14" />;
         })}
         <path d="M250 360 C300 260 292 170 330 86 M550 360 C500 260 508 170 470 86" fill="none" stroke="var(--success)" strokeWidth="7" />
         {[130, 205, 285].map((y) => (
@@ -129,11 +129,11 @@ export function TypeSchematic({ project, className = "h-full w-full" }: { projec
     drawing = (
       <>
         <path d="M70 250 C210 170 330 285 470 190 S665 130 735 190" fill="none" stroke="var(--accent)" strokeWidth="14" strokeLinecap="round" />
-        <path d="M70 250 C210 170 330 285 470 190 S665 130 735 190" fill="none" stroke="var(--bronze-bright)" strokeWidth="3" strokeDasharray="18 14" />
+        <path d="M70 250 C210 170 330 285 470 190 S665 130 735 190" fill="none" stroke="var(--accent)" strokeWidth="3" strokeDasharray="18 14" />
         {[150, 315, 485, 640].map((x, i) => (
           <g key={x}>
             <rect x={x - 34} y={i % 2 ? 178 : 218} width="68" height="58" fill="color-mix(in srgb, var(--accent) 22%, transparent)" stroke="var(--accent-soft)" strokeWidth="3" />
-            <circle cx={x} cy={i % 2 ? 207 : 247} r="15" fill="none" stroke="var(--bronze-bright)" strokeWidth="4" />
+            <circle cx={x} cy={i % 2 ? 207 : 247} r="15" fill="none" stroke="var(--accent)" strokeWidth="4" />
           </g>
         ))}
         <Label x={400} y={52}>{data.lengthKm ? `EXTENT ${data.lengthKm} km` : "EXTENT NOT RECORDED"}</Label>
@@ -145,7 +145,7 @@ export function TypeSchematic({ project, className = "h-full w-full" }: { projec
       <>
         <rect x="92" y="78" width="616" height="220" fill="color-mix(in srgb, var(--success) 13%, transparent)" stroke="var(--success)" strokeWidth="3" />
         <path d="M92 188 H708 M282 78 V298 M510 78 V298" stroke="var(--text)" strokeWidth="16" />
-        <path d="M92 188 H708 M282 78 V298 M510 78 V298" stroke="var(--bronze-bright)" strokeWidth="2" strokeDasharray="16 12" />
+        <path d="M92 188 H708 M282 78 V298 M510 78 V298" stroke="var(--accent)" strokeWidth="2" strokeDasharray="16 12" />
         {[150, 205, 350, 435, 580, 650].map((x, i) => <circle key={x} cx={x} cy={i % 2 ? 238 : 128} r="24" fill="color-mix(in srgb, var(--success) 45%, transparent)" stroke="var(--success)" strokeWidth="3" />)}
         <path d="M120 286 C250 250 360 292 500 258 S650 226 690 248" fill="none" stroke="var(--accent)" strokeWidth="8" />
         <Label x={400} y={44}>{data.siteAreaM2 ? `SITE ${data.siteAreaM2} m²` : "SITE AREA NOT RECORDED"}</Label>
@@ -159,12 +159,12 @@ export function TypeSchematic({ project, className = "h-full w-full" }: { projec
     drawing = (
       <>
         <rect x="238" y={top} width="250" height={blockHeight} fill="color-mix(in srgb, var(--accent) 20%, transparent)" stroke="var(--accent-soft)" strokeWidth="3" />
-        <rect x="488" y={top + 42} width="112" height={blockHeight - 42} fill="color-mix(in srgb, var(--bronze-bright) 18%, transparent)" stroke="var(--bronze-bright)" strokeWidth="3" />
+        <rect x="488" y={top + 42} width="112" height={blockHeight - 42} fill="color-mix(in srgb, var(--accent) 18%, transparent)" stroke="var(--accent)" strokeWidth="3" />
         {Array.from({ length: floors }, (_, i) => (
           <line key={i} x1="238" y1={top + ((i + 1) * blockHeight) / floors} x2="600" y2={top + ((i + 1) * blockHeight) / floors} stroke="color-mix(in srgb, var(--text) 38%, transparent)" />
         ))}
         {[282, 338, 394, 450, 526].map((x) => <line key={x} x1={x} y1={top} x2={x} y2="320" stroke="color-mix(in srgb, var(--text) 25%, transparent)" />)}
-        <rect x="342" y="282" width="42" height="38" fill="var(--bronze-bright)" />
+        <rect x="342" y="282" width="42" height="38" fill="var(--accent)" />
         <path d="M118 320 H682" stroke="var(--accent-soft)" strokeWidth="4" />
         {[150, 650].map((x) => (
           <g key={x}><line x1={x} y1="320" x2={x} y2="258" stroke="var(--success)" strokeWidth="6" /><circle cx={x} cy="238" r="30" fill="color-mix(in srgb, var(--success) 42%, transparent)" /></g>

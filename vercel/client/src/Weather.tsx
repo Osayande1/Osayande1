@@ -426,8 +426,8 @@ function ClimatePanel({ data }: { data: WeatherData }) {
           <h4 className="font-bold tracking-tight">Typical climate · {climate.period}</h4>
           <p className="mt-1 max-w-3xl text-sm leading-relaxed text-[var(--dim)]">{climate.seasonSummary}</p>
         </div>
-        <div className="rounded-md border border-[color-mix(in_srgb,var(--bronze-bright)_40%,transparent)] bg-[var(--bronze)]/[0.08] px-3 py-2">
-          <p className="text-xs font-semibold text-[var(--bronze-bright)]">Indicative climate zone</p>
+        <div className="rounded-md border border-[color-mix(in_srgb,var(--accent)_40%,transparent)] bg-[var(--accent)]/[0.08] px-3 py-2">
+          <p className="text-xs font-semibold text-[var(--accent-soft)]">Indicative climate zone</p>
           <p className="mt-0.5 font-extrabold">{climate.climateZone.code} — {climate.climateZone.name}</p>
         </div>
       </div>

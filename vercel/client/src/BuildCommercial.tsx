@@ -48,8 +48,8 @@ export function BuildCommercial({ data, invalidate, goTab }: {
       {contract > 0 && (
         <div className="mt-3 space-y-2">
           <ProgressBar pct={(certifiedGross / contract) * 100} color="var(--success)" label="Certified against contract sum" />
-          <ProgressBar pct={(actual / contract) * 100} color={actual > certifiedGross && certifiedGross ? "var(--danger)" : "var(--bronze)"} label="Actual spend against contract sum" />
-          <p className="font-mono text-[11px] text-[var(--dim)]">Green certified · bronze actual spend · both against the contract sum</p>
+          <ProgressBar pct={(actual / contract) * 100} color={actual > certifiedGross && certifiedGross ? "var(--danger)" : "var(--accent)"} label="Actual spend against contract sum" />
+          <p className="font-mono text-[11px] text-[var(--dim)]">Green certified · blue actual spend · both against the contract sum</p>
         </div>
       )}
       <div className="mt-6 space-y-6">
@@ -386,7 +386,7 @@ function Cashflow({ data, o, contract }: { data: Detail; o: Ops; contract: numbe
           <div key={m.key} className="flex min-w-[34px] flex-1 flex-col items-center gap-1">
             <span className="font-mono text-[11px] text-[var(--dim)]">{m.planned ? compactMoney(p.currency, m.planned).replace(`${p.currency} `, "") : ""}</span>
             <div className="flex h-32 w-full items-end gap-[2px]">
-              <div className="flex-1 rounded-t bg-[var(--bronze)]" style={{ height: `${peak ? Math.max(2, (m.planned / peak) * 100) : 2}%` }} title={`Planned ${money(p.currency, m.planned)}`} />
+              <div className="flex-1 rounded-t bg-[var(--accent)]" style={{ height: `${peak ? Math.max(2, (m.planned / peak) * 100) : 2}%` }} title={`Planned ${money(p.currency, m.planned)}`} />
               <div className="flex-1 rounded-t bg-[var(--success)]" style={{ height: `${peak ? Math.min(100, (m.actual / peak) * 100) : 0}%` }} title={`Actual ${money(p.currency, m.actual)}`} />
             </div>
             <span className="whitespace-nowrap font-mono text-[11px] text-[var(--dim)]">{label(m.key)}</span>
@@ -407,7 +407,7 @@ function Cashflow({ data, o, contract }: { data: Detail; o: Ops; contract: numbe
         ) : null;
       })()}
       <Bars format={(x) => compactMoney(p.currency, x)} rows={[
-        { label: "Planned to today", color: "var(--bronze)",
+        { label: "Planned to today", color: "var(--accent)",
           value: months.filter((m) => m.key <= data.today.slice(0, 7)).at(-1)?.cumPlanned ?? 0,
           note: "What the programme said would be spent by now" },
         { label: "Actually spent", color: "var(--success)",

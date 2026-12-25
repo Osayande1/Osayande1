@@ -107,7 +107,7 @@ export function SiteEnvironment({ data }: { data: Detail }) {
       </div>
       {p.latitude == null && site?.latitude == null && (
         <p className="mt-2 text-sm text-[var(--dim)]">
-          No coordinates recorded yet. Pick the place in Weather &amp; climate above, or type
+          No coordinates recorded yet. Pick the place in Weather &amp; climate in this division, or type
           coordinates here to try the solar work, then save them in the project foundation/site
           form so every division uses the same ones.
         </p>
@@ -162,7 +162,7 @@ export function SiteEnvironment({ data }: { data: Detail }) {
           <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
             Use the project's real coordinates — latitude sign sets the hemisphere and seasons,
             and a few degrees changes noon altitude by the same few degrees. Pick the place in
-            Weather &amp; climate above rather than borrowing another city's latitude.
+            Weather &amp; climate in this division rather than borrowing another city's latitude.
           </p>
         </Panel>
       )}
@@ -217,11 +217,11 @@ export function SiteEnvironment({ data }: { data: Detail }) {
               const down = (Number(fallDrop) || 0) >= 0;
               const y1 = down ? 46 : 46 + drop, y2 = down ? 46 + drop : 46;
               return <>
-                <polygon points={`30,${y1} 490,${y2} 490,150 30,150`} fill="color-mix(in srgb, var(--bronze) 32%, var(--surface))" />
-                <line x1="30" y1={y1} x2="490" y2={y2} stroke="var(--bronze)" strokeWidth="3" />
+                <polygon points={`30,${y1} 490,${y2} 490,150 30,150`} fill="color-mix(in srgb, var(--accent) 32%, var(--surface))" />
+                <line x1="30" y1={y1} x2="490" y2={y2} stroke="var(--accent)" strokeWidth="3" />
                 <line x1="30" y1={y1} x2="490" y2={y1} stroke="var(--dim)" strokeDasharray="5 5" />
-                <rect x="200" y={Math.min(y1, y2) - 34} width="130" height="34" fill="var(--surface-3)" stroke="var(--bronze-bright)" />
-                <text x="265" y={Math.min(y1, y2) - 14} fontSize="11" fill="var(--bronze-bright)" textAnchor="middle">Asset platform</text>
+                <rect x="200" y={Math.min(y1, y2) - 34} width="130" height="34" fill="var(--surface-3)" stroke="var(--accent)" />
+                <text x="265" y={Math.min(y1, y2) - 14} fontSize="11" fill="var(--accent)" textAnchor="middle">Asset platform</text>
                 <text x="34" y={y1 - 8} fontSize="11" fill="var(--dim)">FRONT ±0.00</text>
                 <text x="486" y={y2 - 8} fontSize="11" fill="var(--dim)" textAnchor="end">REAR {(Number(fallDrop) || 0) >= 0 ? "−" : "+"}{Math.abs(Number(fallDrop) || 0).toFixed(2)}</text>
                 <text x="265" y="140" fontSize="11" fill="var(--dim)" textAnchor="middle">{fallDistance} m · water runs {down ? "to the rear" : "to the road"}</text>
@@ -270,7 +270,7 @@ function SunPath({ paths, hour }: {
         ))}
         {paths.filter((s) => s.label === "Chosen date").map((s) => {
           const pt = s.points.reduce((m, x) => Math.abs(x.h - hour) < Math.abs(m.h - hour) ? x : m, s.points[0] ?? { h: hour, altitude: 0, azimuth: 0 });
-          return pt.altitude > 0 ? <circle key="sun" cx={X(pt.h)} cy={Y(pt.altitude)} r="9" fill="var(--bronze-bright)" /> : null;
+          return pt.altitude > 0 ? <circle key="sun" cx={X(pt.h)} cy={Y(pt.altitude)} r="9" fill="var(--accent)" /> : null;
         })}
       </svg>
       <figcaption className="mt-2 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-[var(--dim)]">
@@ -318,21 +318,21 @@ function ShadowPlan({ data, sun, shadow, height }: {
           <polygon points={ordered.map(([x, y]) => `${X(x).toFixed(1)},${Y(y).toFixed(1)}`).join(" ")} fill="rgba(0,0,0,0.53)" />
         )}
         <rect x={X(box.x0)} y={Y(box.y1)} width={(box.x1 - box.x0) * scale} height={(box.y1 - box.y0) * scale}
-          fill="var(--bronze)" stroke="var(--bronze-bright)" strokeWidth="1.6" />
-        <text x={X((box.x0 + box.x1) / 2)} y={Y((box.y0 + box.y1) / 2) + 4} fontSize="11" fontWeight="700" fill="var(--on-bronze)" textAnchor="middle">
+          fill="var(--accent)" stroke="var(--accent)" strokeWidth="1.6" />
+        <text x={X((box.x0 + box.x1) / 2)} y={Y((box.y0 + box.y1) / 2) + 4} fontSize="11" fontWeight="700" fill="var(--on-accent)" textAnchor="middle">
           {height.toFixed(1)} m
         </text>
         <g transform={`translate(${W - 46} 44)`}>
           <circle r="20" fill="none" stroke="var(--dim)" />
-          <polygon points="0,-17 5,5 0,0 -5,5" fill="var(--bronze-bright)" />
-          <text y="-25" fontSize="11" fill="var(--bronze-bright)" textAnchor="middle">N</text>
+          <polygon points="0,-17 5,5 0,0 -5,5" fill="var(--accent)" />
+          <text y="-25" fontSize="11" fill="var(--accent)" textAnchor="middle">N</text>
         </g>
         {sun.altitude > 0 && (() => {
           const a = rad(sun.azimuth);
           const sx = W / 2 + Math.sin(a) * 215, sy = H / 2 - Math.cos(a) * 128;
           return <>
             <line x1={sx} y1={sy} x2={W / 2} y2={H / 2} stroke="var(--amber)" strokeDasharray="3 6" opacity="0.6" />
-            <circle cx={sx} cy={sy} r="13" fill="var(--bronze-bright)" />
+            <circle cx={sx} cy={sy} r="13" fill="var(--accent)" />
           </>;
         })()}
         <text x="18" y={H - 14} fontSize="10.5" fill="var(--dim)">

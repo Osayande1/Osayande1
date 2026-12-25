@@ -2259,3 +2259,49 @@ export const partnerCollaborationResponses = sqliteTable("partner_collaboration_
   createdAt: createdAt(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
+
+/**
+ * Partner waitlist (Connect, Phase 9) — an interested company that is
+ * not ready to apply to partner leaves its name, company, email and
+ * what it wants to explore. Entries sit in a founder-only queue for
+ * follow-up when the app is out: joining sends no email, lists nobody
+ * as a partner and grants no access. Only the founder sees the queue;
+ * a company sees only its own entry and can withdraw it.
+ */
+export const partnerWaitlist = sqliteTable("partner_waitlist", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  /** The signed-in account that joined: "user:<id>". */
+  workspaceKey: text("workspace_key").notNull(),
+  userId: integer("user_id").notNull(),
+  contactName: text("contact_name").notNull().default(""),
+  companyName: text("company_name").notNull(),
+  contactEmail: text("contact_email").notNull().default(""),
+  /** What the company wants to explore with ARCHSPHERE. */
+  explore: text("explore").notNull().default(""),
+  status: text("status", {
+    enum: ["waiting", "contacted", "archived", "withdrawn"],
+  }).notNull().default("waiting"),
+  /** Founder follow-up record: who acted, and when. */
+  decidedBy: text("decided_by").notNull().default(""),
+  decidedAt: text("decided_at"),
+  createdAt: createdAt(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+});
+
+/**
+ * Founder test project seed marker (25 Dec 2026). The founder asked for
+ * one complete, clearly labelled test project he can open and delete.
+ * One row per workspace records that the one-time seed has run; after
+ * he deletes the project the marker stays as "deleted", so the seed
+ * can never silently recreate it. Existing accounts and projects are
+ * never touched by the seed.
+ */
+export const founderTestProjectSeeds = sqliteTable("founder_test_project_seeds", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  /** "owner" for the founder workspace, or "user:<id>" for his account. */
+  workspaceKey: text("workspace_key").notNull().unique(),
+  projectId: integer("project_id"),
+  status: text("status", { enum: ["seeded", "deleted"] }).notNull().default("seeded"),
+  seededAt: integer("seeded_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  deletedAt: integer("deleted_at", { mode: "timestamp_ms" }),
+});

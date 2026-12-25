@@ -73,12 +73,15 @@
 }
 
 /* ------------------------------------------------------------------ */
-/* Colour identity (Phase 1 tokens)                                    */
-/* Deep graphite / warm architectural white, deep teal as the single   */
-/* primary-action colour, bronze for brand moments only. No navy, no   */
-/* bright cyan. Light (#faf8f4) is the default everywhere; dark is an  */
-/* explicit Settings choice, a complete token flip on the same         */
-/* surfaces. See DESIGN_SYSTEM.md §2.                                  */
+/* Colour identity — Premium Architectural Blue & White (approved     */
+/* Section 19 preview). Architectural White #F7FAFF everyday work,     */
+/* Deep Architectural Blue #102A56 brand/premium dark, Precision Blue  */
+/* #2563EB primary actions and active elements only, Soft Blueprint    */
+/* Blue #E8F1FF selected panels, Professional Navy #172B4D headings,   */
+/* Steel Blue #526985 secondary, Technical Mist #DCE6F2 borders. The   */
+/* retired graphite/bronze/stone palette is gone entirely — division  */
+/* numbers 01–07 are precision blue. Light is the default;             */
+/* dark is the deep-blue environment, an explicit Settings choice.     */
 /* ------------------------------------------------------------------ */
 
 /* Root tokens are the LIGHT set. Nothing here follows the system
@@ -86,31 +89,27 @@
    frame, set from the user's saved Settings choice. */
 :root {
   color-scheme: light;
-  --bg: #faf8f4;
+  --bg: #F7FAFF;
   --surface: #ffffff;
-  --surface-2: #f4f1ea;
-  --surface-3: #ece8df;
-  --text: #17191d;
-  --dim: #5b6066;
-  --faint: #8a8f94;
-  --border: #e3ddd2;
-  --border-strong: #c9c2b4;
-  --accent: #14606e;
+  --surface-2: #E8F1FF;
+  --surface-3: #DCE6F2;
+  --text: #172B4D;
+  --dim: #526985;
+  --faint: #5F7592;
+  --border: #DCE6F2;
+  --border-strong: #B9CBE4;
+  --accent: #2563EB;
   --on-accent: #ffffff;
-  --accent-soft: #0f4c57;
-  --bronze: #8a6d3f;
-  --bronze-bright: #b08d57;
-  --amber: #b45309;
-  --ink: #ece8df;
-  --ink-2: #e3ddd2;
-  --graphite: #23272d;
-  --graphite-2: #33373d;
+  --accent-soft: #1D4ED8;
+  --accent-strong: #1D4ED8;
+  --amber: #B45309;
+  --ink: #E8F1FF;
+  --ink-2: #DCE6F2;
   --success: #047857;
   --success-soft: #047857;
-  --danger: #b91c1c;
-  --danger-soft: #b91c1c;
-  --warning-text: #92400e;
-  --on-bronze: #ffffff;
+  --danger: #B91C1C;
+  --danger-soft: #B91C1C;
+  --warning-text: #92400E;
   --radius: 8px;
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface-2);
@@ -136,27 +135,26 @@
      overscroll-contain. */
   html, body { overscroll-behavior-y: none; }
   /* First paint and any area outside the app frame: light by default,
-     graphite only when the saved choice resolved dark (App sets
+     deep blue only when the saved choice resolved dark (App sets
      data-theme on <html> before/with first render). */
-  html { background: #faf8f4; }
-  html[data-theme="dark"] { background: #17191d; }
+  html { background: #F7FAFF; }
+  html[data-theme="dark"] { background: #0A1F42; }
   img, svg, video, canvas { max-width: 100%; }
 }
 
 /* A deliberately dark section (landing header/footer, product preview):
    the dark token set on any page, whatever the system setting. */
 .on-dark, .blueprint-grid {
-  --bg: #17191d; --surface: #1e2126; --surface-2: #23272d; --surface-3: #26292f;
-  --text: #f2efe9; --dim: #9aa0a6; --faint: #6f747a; --border: #33373d; --border-strong: #4a4f55;
-  --accent: #14606e; --on-accent: #ffffff; --accent-soft: #2a7d8c;
-  --bronze: #b08d57; --bronze-bright: #c09a68; --amber: #d99a2b;
-  --ink: #17191d; --ink-2: #1e2126; --graphite: #17191d; --graphite-2: #23272d;
-  --success: #3aa981; --success-soft: #3aa981; --danger: #d64545; --danger-soft: #d64545;
-  --warning-text: #e0a63c; --on-bronze: #ffffff;
+  --bg: #0A1F42; --surface: #102A56; --surface-2: #16335F; --surface-3: #1D4076;
+  --text: #F7FAFF; --dim: #B9CBE4; --faint: #8FA8C8; --border: #27497A; --border-strong: #3D639C;
+  --accent: #2563EB; --on-accent: #ffffff; --accent-soft: #8FB6FF; --accent-strong: #1D4ED8; --amber: #E0A63C;
+  --ink: #0A1F42; --ink-2: #102A56;
+  --success: #3AA981; --success-soft: #3AA981; --danger: #F87171; --danger-soft: #F87171;
+  --warning-text: #E0A63C;
   color: var(--text);
 }
 /* Retired navy blueprint fill: the class now carries only the dark
-   token set on a plain graphite surface — no grid behind content.
+   token set on a plain deep-blue surface — no grid behind content.
    Drafting grids live on the Studio canvas (.bg-drafting) only. */
 .blueprint-grid {
   background: var(--ink);
@@ -174,31 +172,27 @@
   color-scheme: dark;
   font-size: 15px;
   line-height: 1.55;
-  --bg: #17191d;
-  --surface: #1e2126;
-  --surface-2: #23272d;
-  --surface-3: #26292f;
-  --text: #f2efe9;
-  --dim: #9aa0a6;
-  --faint: #6f747a;
-  --border: #33373d;
-  --border-strong: #4a4f55;
-  --accent: #14606e;
+  --bg: #0A1F42;
+  --surface: #102A56;
+  --surface-2: #16335F;
+  --surface-3: #1D4076;
+  --text: #F7FAFF;
+  --dim: #B9CBE4;
+  --faint: #8FA8C8;
+  --border: #27497A;
+  --border-strong: #3D639C;
+  --accent: #2563EB;
   --on-accent: #ffffff;
-  --accent-soft: #2a7d8c;
-  --bronze: #b08d57;
-  --bronze-bright: #c09a68;
-  --amber: #d99a2b;
-  --ink: #17191d;
-  --ink-2: #1e2126;
-  --graphite: #17191d;
-  --graphite-2: #23272d;
-  --success: #3aa981;
-  --success-soft: #3aa981;
-  --danger: #d64545;
-  --danger-soft: #d64545;
-  --warning-text: #e0a63c;
-  --on-bronze: #ffffff;
+  --accent-soft: #8FB6FF;
+  --accent-strong: #1D4ED8;
+  --amber: #E0A63C;
+  --ink: #0A1F42;
+  --ink-2: #102A56;
+  --success: #3AA981;
+  --success-soft: #3AA981;
+  --danger: #F87171;
+  --danger-soft: #F87171;
+  --warning-text: #E0A63C;
   --radius: 8px;
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface-2);
@@ -209,37 +203,33 @@
 }
 
 /* Light theme — the default, with or without data-theme: the same
-   surfaces, warm architectural white. Shell, rail, browser, command
+   surfaces, architectural white. Shell, rail, browser, command
    bar, status bar and tab bar all read these tokens, so the whole
    frame flips together. */
 .archsphere-app, .archsphere-theme,
 .archsphere-app[data-theme="light"], .archsphere-theme[data-theme="light"] {
   color-scheme: light;
-  --bg: #faf8f4;
+  --bg: #F7FAFF;
   --surface: #ffffff;
-  --surface-2: #f4f1ea;
-  --surface-3: #ece8df;
-  --text: #17191d;
-  --dim: #5b6066;
-  --faint: #8a8f94;
-  --border: #e3ddd2;
-  --border-strong: #c9c2b4;
-  --accent: #14606e;
+  --surface-2: #E8F1FF;
+  --surface-3: #DCE6F2;
+  --text: #172B4D;
+  --dim: #526985;
+  --faint: #5F7592;
+  --border: #DCE6F2;
+  --border-strong: #B9CBE4;
+  --accent: #2563EB;
   --on-accent: #ffffff;
-  --accent-soft: #0f4c57;
-  --bronze: #8a6d3f;
-  --bronze-bright: #b08d57;
-  --amber: #b45309;
-  --ink: #ece8df;
-  --ink-2: #e3ddd2;
-  --graphite: #23272d;
-  --graphite-2: #33373d;
+  --accent-soft: #1D4ED8;
+  --accent-strong: #1D4ED8;
+  --amber: #B45309;
+  --ink: #E8F1FF;
+  --ink-2: #DCE6F2;
   --success: #047857;
   --success-soft: #047857;
-  --danger: #b91c1c;
-  --danger-soft: #b91c1c;
-  --warning-text: #92400e;
-  --on-bronze: #ffffff;
+  --danger: #B91C1C;
+  --danger-soft: #B91C1C;
+  --warning-text: #92400E;
   --radius: 8px;
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface-2);
@@ -417,7 +407,7 @@
   color: var(--text);
 }
 .app-tool:active { transform: translateY(1px); }
-/* Pressed tools read teal; bronze is reserved for brand moments. */
+/* Pressed tools read precision blue — the one active colour. */
 .app-tool[aria-pressed="true"] {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 16%, var(--surface));
@@ -493,6 +483,11 @@
   box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 55%, transparent);
   animation: app-live-pulse 2.2s ease-out infinite;
 }
+@keyframes app-splash-bar {
+  from { width: 4%; }
+  to { width: 100%; }
+}
+.app-splash-bar { animation: app-splash-bar 1.6s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 @keyframes app-splash-in {
   from { opacity: 0; transform: scale(0.985); }
   to { opacity: 1; transform: scale(1); }
@@ -505,9 +500,204 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .app-splash, .app-splash-ring, .app-live-dot { animation: none; }
+  .app-splash, .app-splash-ring, .app-splash-bar, .app-live-dot { animation: none; }
   .archsphere-app *, .archsphere-app *::before, .archsphere-app *::after {
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Phase 7 — one design system, enforced in the frame itself           */
+/* Same typography, radius, touch size and wrapping in every division  */
+/* and on the launch/auth surfaces, whatever utility a screen picked.  */
+/* ------------------------------------------------------------------ */
+
+/* Headings and labels wrap — they never truncate, clip or overlap.
+   Long project names, division titles and card headings break onto
+   the next line at phone, tablet and desktop widths alike. */
+.archsphere-app h1, .archsphere-app h2, .archsphere-app h3, .archsphere-app h4,
+.archsphere-theme h1, .archsphere-theme h2, .archsphere-theme h3, .archsphere-theme h4 {
+  overflow-wrap: break-word;
+  text-wrap: balance;
+}
+.archsphere-app label, .archsphere-app legend, .archsphere-app dt, .archsphere-app th {
+  overflow-wrap: break-word;
+}
+
+/* One touch size: every tappable control is at least 44px tall on
+   touch screens (phone and tablet), 40px with a precise pointer.
+   Dense professional tables keep their rows; the control inside the
+   row is what grows, and rows wrap instead of clipping. */
+.archsphere-app button, .archsphere-app [role="button"], .archsphere-app summary,
+.archsphere-theme button, .archsphere-theme [role="button"], .archsphere-theme summary {
+  min-height: 2.75rem;
+}
+@media (hover: hover) and (pointer: fine) and (min-width: 1024px) {
+  .archsphere-app button, .archsphere-app [role="button"], .archsphere-app summary {
+    min-height: 2.5rem;
+  }
+}
+/* Small square icon buttons stay square, not stretched ovals. */
+.archsphere-app button[class~="w-9"], .archsphere-app button[class~="w-10"] {
+  min-width: 2.75rem;
+}
+
+/* One radius language: 8px panels and controls, 10px sheets, pills
+   only for chips and toggles — on the launch page too. */
+.archsphere-theme [class~="rounded-xl"] { border-radius: 8px; }
+.archsphere-theme [class~="rounded-2xl"] { border-radius: 10px; }
+.archsphere-app [class~="rounded-lg"], .archsphere-theme [class~="rounded-lg"] {
+  border-radius: 8px;
+}
+
+/* Tables never widen the page: a wide table scrolls inside its own
+   panel at phone/tablet width while the page itself stays put, and
+   cell text wraps instead of clipping. */
+.archsphere-app table { max-width: 100%; }
+.archsphere-app td, .archsphere-app th { overflow-wrap: break-word; }
+.archsphere-app .overflow-x-auto { max-width: 100%; overscroll-behavior-x: contain; }
+
+/* Form controls share the input language: full-width inside their
+   field, never wider than the panel that holds them. */
+.archsphere-app input, .archsphere-app select, .archsphere-app textarea {
+  max-width: 100%;
+}
+.archsphere-app select { text-overflow: ellipsis; }
+
+/* Phase 8 — tablet is its own layout, not a stretched phone or a
+   shrunk desktop: at 768–1279px the module rail carries navigation,
+   the header keeps switcher + search + notifications, and content
+   panels use the full width between rail and edge. The project
+   browser and inspector join only at xl, where three zones fit. */
+@media (min-width: 768px) and (max-width: 1279px) {
+  .archsphere-app .app-scroll { scrollbar-width: thin; }
+}
+
+/* Phase 10 final acceptance — keyboard focus must be unmistakable on
+   every surface (landing/auth use .archsphere-theme), including inputs
+   that remove the default outline in favour of a border change. */
+.archsphere-theme :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.archsphere-app input:focus-visible, .archsphere-app select:focus-visible,
+.archsphere-app textarea:focus-visible, .archsphere-theme input:focus-visible,
+.archsphere-theme select:focus-visible, .archsphere-theme textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+/* ------------------------------------------------------------------ */
+/* Sections 16–17 — purpose-built responsive experiences, performance  */
+/* and accessibility. Phone is a one-handed working tool, tablet a     */
+/* two-zone workspace, desktop the full three-zone professional frame  */
+/* — not one layout shrunk three ways.                                 */
+/* ------------------------------------------------------------------ */
+
+/* Phone (<768px): forms never trigger focus zoom, canvases and sheets
+   scroll inside their own frame, tables scroll inside their panel with
+   a visible edge, and long words/URLs wrap instead of widening. */
+@media (max-width: 767px) {
+  .archsphere-app input, .archsphere-app select, .archsphere-app textarea,
+  .archsphere-theme input, .archsphere-theme select, .archsphere-theme textarea {
+    font-size: 16px;
+  }
+  .archsphere-app .overflow-x-auto {
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+  }
+  .archsphere-app table { font-size: 14px; }
+  .archsphere-app th, .archsphere-app td { padding-inline: 0.5rem; }
+  .archsphere-app p, .archsphere-app li, .archsphere-app dd {
+    overflow-wrap: break-word;
+  }
+  /* Decorative background art yields to content on small screens. */
+  .archsphere-app .bg-blueprint, .archsphere-app .bg-drafting,
+  .archsphere-app .bg-contour {
+    background-size: 20px 20px, 20px 20px, 100px 100px, 100px 100px;
+  }
+}
+
+/* Tablet (768–1279px): roomier reading measure and touch targets stay
+   finger-sized even though the rail has replaced the phone tab bar. */
+@media (min-width: 768px) and (max-width: 1279px) {
+  .archsphere-app button, .archsphere-app [role="button"] {
+    min-height: 2.75rem;
+  }
+  .archsphere-app .app-panel { border-radius: 10px; }
+}
+
+/* Coarse pointers at any width: no hover-only affordance is required,
+   and scroll regions keep momentum without chaining to the page. */
+@media (pointer: coarse) {
+  .archsphere-app .app-scroll, .archsphere-app .overflow-x-auto,
+  .archsphere-app .overflow-y-auto {
+    overscroll-behavior: contain;
+  }
+}
+
+/* Accessibility & performance choices (Settings → Preferences →
+   Accessibility & performance). Stored on the device, applied before
+   first paint from index.html, and honoured everywhere via these
+   html data attributes — the same mechanism as the theme choice. */
+
+/* Stronger contrast: secondary text and borders step up in both themes. */
+html[data-contrast="strong"] .archsphere-app,
+html[data-contrast="strong"] .archsphere-theme {
+  --dim: #334E6E;
+  --faint: #40597A;
+  --border: #A9BEDB;
+  --border-strong: #7E9CC4;
+}
+html[data-contrast="strong"] .archsphere-app[data-theme="dark"],
+html[data-contrast="strong"] .archsphere-theme[data-theme="dark"],
+html[data-contrast="strong"] .on-dark {
+  --dim: #D7E4F5;
+  --faint: #B9CBE4;
+  --border: #3D639C;
+  --border-strong: #5B83B8;
+}
+
+/* Comfortable reading: larger body text and looser leading for prose,
+   lists and definitions — tables and figures keep their measure. */
+html[data-reading="comfortable"] .archsphere-app p,
+html[data-reading="comfortable"] .archsphere-app li,
+html[data-reading="comfortable"] .archsphere-app dd,
+html[data-reading="comfortable"] .archsphere-theme p,
+html[data-reading="comfortable"] .archsphere-theme li {
+  font-size: 16.5px;
+  line-height: 1.65;
+}
+
+/* Reduce motion (in addition to the system setting): no animation,
+   no smooth scrolling, anywhere in the app or on the launch page. */
+html[data-motion="reduced"] .archsphere-app *,
+html[data-motion="reduced"] .archsphere-app *::before,
+html[data-motion="reduced"] .archsphere-app *::after,
+html[data-motion="reduced"] .archsphere-theme *,
+html[data-motion="reduced"] .archsphere-theme *::before,
+html[data-motion="reduced"] .archsphere-theme *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* Reduce visual effects: decorative background patterns and ambient
+   imagery step aside so content renders first on slower devices.
+   Project covers and model views are content, never decoration, and
+   are untouched. */
+html[data-effects="reduced"] .archsphere-app .bg-blueprint,
+html[data-effects="reduced"] .archsphere-app .bg-drafting,
+html[data-effects="reduced"] .archsphere-app .bg-contour,
+html[data-effects="reduced"] .archsphere-app .bg-blueprint-faint,
+html[data-effects="reduced"] .archsphere-app .bg-contour-faint {
+  background-image: none;
+}
+html[data-effects="reduced"] .app-splash,
+html[data-effects="reduced"] .app-splash-ring,
+html[data-effects="reduced"] .app-live-dot {
+  animation: none;
 }

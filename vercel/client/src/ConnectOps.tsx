@@ -195,7 +195,7 @@ function RfqCard({ r, data, o, refresh, goTab, open, onToggle }: {
     <li className="rounded-xl border border-[var(--border)]">
       <div className="flex flex-wrap items-center gap-3 px-4 py-3">
         <button type="button" onClick={onToggle} aria-expanded={open} className="min-w-0 flex-1 text-left">
-          <span className="font-mono text-[11px] text-[var(--bronze)]">
+          <span className="font-mono text-[11px] text-[var(--accent-soft)]">
             {r.reference} · {r.quantity.toLocaleString()} {r.unit.toUpperCase()}
             {r.neededBy ? ` · NEEDED ${fmtDate(r.neededBy).toUpperCase()}` : ""}
             {line ? ` · BOQ RATE ${money(p.currency, line.rate)}` : ""}
@@ -281,7 +281,7 @@ function RfqCard({ r, data, o, refresh, goTab, open, onToggle }: {
           )}
           {line && r.status !== "awarded" && quotes.length > 0 && (
             <label className="mt-3 flex items-center gap-2.5 text-sm">
-              <input type="checkbox" checked={updateRate} onChange={(e) => setUpdateRate(e.target.checked)} className="h-5 w-5 accent-[var(--bronze)]" />
+              <input type="checkbox" checked={updateRate} onChange={(e) => setUpdateRate(e.target.checked)} className="h-5 w-5 accent-[var(--accent)]" />
               On award, propose replacing the BOQ estimate ({money(p.currency, line.rate)}) with the real price — a named person approves it in Build before the budget moves
             </label>
           )}
@@ -467,7 +467,7 @@ function Invitations({ data, o, refresh }: { data: Detail; o: Ops; refresh: () =
                   <DeleteBtn label={`Delete invitation for ${i.name}`} onClick={() => remove.mutate(i.id)} />
                 </div>
                 {codes[i.id] && (
-                  <p className="mt-2 rounded-md border border-[color-mix(in_srgb,var(--bronze)_55%,transparent)] bg-[color-mix(in_srgb,var(--bronze)_10%,transparent)] px-3 py-2 text-sm" role="status">
+                  <p className="mt-2 rounded-md border border-[color-mix(in_srgb,var(--accent)_55%,transparent)] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] px-3 py-2 text-sm" role="status">
                     Invitation code for {i.name}: <span className="font-mono font-bold">{codes[i.id]}</span>
                     {" "}— send it to {i.email} (the Email button includes it). Shown once; generating a new code replaces it.
                   </p>
@@ -476,7 +476,7 @@ function Invitations({ data, o, refresh }: { data: Detail; o: Ops; refresh: () =
                   {i.email && i.status !== "revoked" && i.status !== "declined" && i.accessStatus !== "active" && (
                     <button type="button" disabled={save.isPending}
                       onClick={() => save.mutate({ ...i, status: "sent" })}
-                      className="min-h-10 rounded-full border border-[color-mix(in_srgb,var(--bronze)_60%,transparent)] px-3.5 text-xs font-bold text-[var(--bronze-bright)]">
+                      className="min-h-10 rounded-full border border-[color-mix(in_srgb,var(--accent)_60%,transparent)] px-3.5 text-xs font-bold text-[var(--accent-soft)]">
                       {codes[i.id] ? "Generate a new code" : "Mark sent & generate code"}
                     </button>
                   )}
@@ -576,7 +576,7 @@ function Discussions({ data, o, refresh }: { data: Detail; o: Ops; refresh: () =
                   <div className="border-t border-[var(--border)] px-4 py-4">
                     <ol className="space-y-3">
                       {msgs.map((m) => (
-                        <li key={m.id} className={`max-w-[92%] rounded-xl px-4 py-3 ${m.author === "Workspace owner" ? "ml-auto bg-[color-mix(in_srgb,var(--bronze)_15%,transparent)]" : "bg-[var(--bg)]"}`}>
+                        <li key={m.id} className={`max-w-[92%] rounded-xl px-4 py-3 ${m.author === "Workspace owner" ? "ml-auto bg-[color-mix(in_srgb,var(--accent)_15%,transparent)]" : "bg-[var(--bg)]"}`}>
                           <p className="font-mono text-[11px] font-bold tracking-wide text-[var(--dim)]">
                             {m.author.toUpperCase()} · {new Date(m.createdAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
                           </p>

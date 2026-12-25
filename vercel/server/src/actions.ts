@@ -34,6 +34,7 @@ import {
   generateBackupCodes, generateNumericCode, generateTotpSecret,
   normaliseBackupCode, otpauthUrl, verifyTotp,
 } from "./mfa.js";
+import { cleanupFounderTestProject, ensureFounderTestProject } from "./testProject.js";
 import {
   exchangeOAuthCode, getAuthProviderConfig, getEmailConfig,
   oauthAuthorizationUrl, sendEmail, sendPasswordResetEmail,
@@ -1373,10 +1374,15 @@ async function modelChangeItems(ctx: Ctx, projectId: number): Promise<ImpactItem
       : { division: "build", area: "BOQ & cost", state: "not_applicable" as const,
           effect: "No BOQ lines yet, so nothing is stale. Send the takeoff across when you are ready to price." },
     c.schedule.length
-      ? { division: "build", area: "Programme & 4D scope", state: "needs_review" as const, requiredRole: "Project manager",
-          effect: `${c.schedule.length} programme item${c.schedule.length === 1 ? "" : "s"} may build rooms whose size or position changed. Confirm dates and 4D room scope still describe the work.` }
-      : { division: "build", area: "Programme & 4D scope", state: "not_applicable" as const,
+      ? { division: "build", area: "Construction programme & site work", state: "needs_review" as const, requiredRole: "Project manager",
+          effect: `${c.schedule.length} programme item${c.schedule.length === 1 ? "" : "s"} may build rooms whose size or position changed. Confirm dates, 4D room scope, setting-out and site sequence still describe the work.` }
+      : { division: "build", area: "Construction programme & site work", state: "not_applicable" as const,
           effect: "No programme yet — nothing to re-sequence." },
+    c.proc.length
+      ? { division: "build", area: "Procurement & orders", state: "needs_review" as const, requiredRole: "Project manager / quantity surveyor",
+          effect: `${c.proc.length} procurement item${c.proc.length === 1 ? " is" : "s are"} on record (${c.proc.map((item) => `${item.item} — ${item.status.replace(/_/g, " ")}`).slice(0, 3).join("; ")}). Check quantities, specifications, supplier quotations, purchase orders and delivery dates against the changed model before instructing suppliers.` }
+      : { division: "build", area: "Procurement & orders", state: "not_applicable" as const,
+          effect: "No procurement items are on record yet, so no order can be stale." },
     c.liveRevisions.length
       ? { division: "studio", area: "Issued drawings & revisions", state: "needs_review" as const, requiredRole: "Architect",
           effect: `${c.liveRevisions.length} live revision${c.liveRevisions.length === 1 ? "" : "s"} (${c.liveRevisions.map((r) => `${r.reference || r.title} rev ${r.revision}`).slice(0, 3).join(", ")}) may no longer match the model. Issue a new revision rather than letting the team build from a stale drawing.` }
@@ -1388,10 +1394,10 @@ async function modelChangeItems(ctx: Ctx, projectId: number): Promise<ImpactItem
       : { division: "engineering", area: "Checks & calculation sheets", state: "not_applicable" as const,
           effect: "No checks or calculation sheets recorded yet." },
     c.assets.length
-      ? { division: "twin", area: "Twin assets", state: "needs_review" as const, requiredRole: "Building operator",
-          effect: `${c.assets.length} asset${c.assets.length === 1 ? "" : "s"} are registered against rooms that may have moved or changed. Confirm locations still describe the asset.` }
-      : { division: "twin", area: "Twin assets", state: "not_applicable" as const,
-          effect: "No assets registered yet — the Twin starts at handover." },
+      ? { division: "twin", area: "Twin assets & operations", state: "needs_review" as const, requiredRole: "Building operator",
+          effect: `${c.assets.length} asset${c.assets.length === 1 ? " is" : "s are"} registered. Confirm asset locations, access, warranties, service intervals, maintenance plans and handover information still describe the changed building.` }
+      : { division: "twin", area: "Twin assets & operations", state: "not_applicable" as const,
+          effect: "No assets registered yet — operations and maintenance records start at handover." },
     { division: "intelligence", area: "Building Intelligence Graph & health", state: "updated",
       effect: "The graph, dashboard health and every agent's context already read the new model." },
   ];
@@ -3990,10 +3996,6 @@ function categoryForAction(name: string): PlatformCategory {
 }
 
 /** Actions whose successful duration is always recorded for the
- * performance view (dashboard, AI, weather). Everything else records
- * only failures and slow (>=2s) runs, to keep monitoring writes rare. */
-/**
- * Actions whose successful duration is always recorded for the
  * performance view (AI, weather). Everything else records only
  * failures and slow (>=2s) runs, to keep monitoring writes rare.
  * getDashboard is deliberately NOT here: it is the hottest read in
@@ -4058,8 +4060,11 @@ function instrumentActions<T extends Record<string, ActionDefinition<any, any>>>
 }
 
 /** Payment readiness, computed from the provider config and attempts.
- * A paid plan is only presented as payable online (live) after a test
- * checkout has been verified server-to-server for that provider. */
+ * A paid plan is payable online when a provider key is saved and
+ * checkout is enabled. A test checkout first is recommended, not a
+ * hard gate: the founder connected the live Paystack key directly
+ * (25 Dec 2026), and activation still waits for server-to-server
+ * verification of amount, currency and reference either way. */
 async function paymentReadiness(ctx: Ctx) {
   const db = ctx.db<typeof schema>();
   const [rows, attempts] = await Promise.all([
@@ -4093,8 +4098,8 @@ async function paymentReadiness(ctx: Ctx) {
       lastVerification,
       testVerified: testVerified.length > 0,
       liveVerified: liveVerified.length > 0,
-      /** Live checkout is gated on a verified test checkout. */
-      payableOnline: shaped.connected && row?.mode === "live" && testVerified.length > 0,
+      /** Live key saved + checkout enabled = payable online. */
+      payableOnline: shaped.connected && row?.mode === "live",
       checklist,
     };
   });
@@ -4446,6 +4451,29 @@ async function requireApprovedPartner(ctx: Ctx): Promise<PartnerRow> {
       ? `Your partnership is ${mine.status}. Only approved partners in good standing can do this — the founder decides every application in Connect.`
       : "Only approved partners can do this. Apply to partner in Connect first; the founder approves every partnership before it goes live.");
   return mine;
+}
+
+/* Partner waitlist (Phase 9): interest without an application. The
+ * queue is founder-only; joining emails nobody, lists nobody as a
+ * partner and grants no access. */
+type WaitlistRow = typeof schema.partnerWaitlist.$inferSelect;
+
+const waitlistShape = z.object({
+  id: z.number(),
+  contactName: z.string(), companyName: z.string(), contactEmail: z.string(),
+  explore: z.string(),
+  status: z.enum(["waiting", "contacted", "archived", "withdrawn"]),
+  decidedBy: z.string(), decidedAt: z.string().nullable(),
+  joinedAt: z.string(), updatedAt: z.string(),
+});
+
+function shapeWaitlist(row: WaitlistRow) {
+  return {
+    id: row.id, contactName: row.contactName, companyName: row.companyName,
+    contactEmail: row.contactEmail, explore: row.explore, status: row.status,
+    decidedBy: row.decidedBy, decidedAt: row.decidedAt,
+    joinedAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
+  };
 }
 
 const RawActions = {
@@ -4825,13 +4853,21 @@ const RawActions = {
 
   createProject: defineAction({
     description:
-      "Creates any built-environment project — house, tower, bridge, road, hospital, industrial or infrastructure — in any country, and opens its 14-stage lifecycle.",
+      "Creates any built-environment project from the essentials only — name, type, location and an optional description — and opens its 14-stage lifecycle. Client, budget, floors, plot, timeline and technical details are added afterwards, inside the project.",
     request: projectInput.extend({ startingStage: z.number().int().min(0).max(13).default(0) }),
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      if (!args.country.trim() || !args.location.trim() || args.latitude == null || args.longitude == null || !args.timezone.trim())
-        throw new Error("Every project needs its real location first: country, city/place, coordinates and timezone. Search the place in the project form and pick the correct result — that is what live weather, climate and feasibility read. ARCHSPHERE will not guess a location.");
+      /* Stage One is essentials only: name, type, location, optional
+         description. The exact place (country, coordinates, timezone)
+         may be recorded at creation by picking a searched place, or
+         added later inside the project — weather, climate and the map
+         read it when present and say so plainly when it is not. The
+         location itself is never guessed. */
+      if (!args.location.trim())
+        throw new Error("Give the project its location — a city, town or area is enough to start. The exact place can be recorded inside the project whenever you are ready.");
+      if ((args.latitude == null) !== (args.longitude == null))
+        throw new Error("Coordinates need both latitude and longitude, or neither until the exact place is recorded.");
       await enforceProjectLimit(ctx);
       const db = ctx.db<typeof schema>();
       const { startingStage, ...fields } = args;
@@ -4877,13 +4913,15 @@ const RawActions = {
   }),
 
   updateProject: defineAction({
-    description: "Updates a project's core details: type/profile, country/jurisdiction, coordinates/timezone, currency/units, regulatory and approval context, budget, client, dates and status.",
+    description: "Updates a project's additional information inside the project: client, exact place/country/jurisdiction, coordinates/timezone, currency/units, building specifications, budget, land area, floors, timeline, status and technical requirements. Details can be added in any order — none blocks the others.",
     request: projectInput.extend({ id: z.number().int() }),
     response: ok,
     async handler(ctx, args) {
       requireWorkspace(ctx);
-      if (!args.country.trim() || !args.location.trim() || args.latitude == null || args.longitude == null || !args.timezone.trim())
-        throw new Error("Every project needs its real location: country, city/place, coordinates and timezone. Search the place and pick the correct result so live weather and climate stay accurate for that exact place.");
+      if (!args.location.trim())
+        throw new Error("The project location cannot be blank — a city, town or area is enough; the exact place can be recorded whenever you are ready.");
+      if ((args.latitude == null) !== (args.longitude == null))
+        throw new Error("Coordinates need both latitude and longitude, or neither until the exact place is recorded.");
       const before = await guardProject(ctx, args.id);
       requireWriteAccess(ctx, { adminOnly: true });
       const { id, ...fields } = args;
@@ -4970,6 +5008,25 @@ const RawActions = {
     },
   }),
 
+  ensureFounderTestProject: defineAction({
+    description: "One-time seed of the founder's complete test project (Complete Test House — Lagos, Nigeria) into the founder workspace and his own account when it exists, so he can open it and test every feature; idempotent, never recreates after he deletes it, and seeds no other account.",
+    request: z.object({}),
+    response: z.object({
+      seeded: z.boolean(),
+      status: z.enum(["seeded", "existing", "deleted", "not_eligible"]),
+      projectId: z.number().nullable(),
+    }),
+    async handler(ctx) {
+      const identity = identityOf(ctx);
+      if (identity.kind === "user" && identity.mfaSetupOnly)
+        return { seeded: false, status: "not_eligible" as const, projectId: null };
+      return ensureFounderTestProject(ctx, {
+        workspaceKey: identity.kind === "guest" ? null : identity.workspaceKey,
+        email: identity.kind === "user" ? identity.user.email : null,
+      });
+    },
+  }),
+
   deleteProject: defineAction({
     description: "Deletes a project together with everything recorded under it.",
     request: idOnly,
@@ -4979,6 +5036,12 @@ const RawActions = {
       await guardProject(ctx, args.id);
       await requireCapability(ctx, "delete_project");
       const db = ctx.db<typeof schema>();
+      // Deleting the founder test project also removes its labelled
+      // workspace-level test records and tombstones the seed marker,
+      // so it is never silently recreated. Other projects untouched.
+      const [deleting] = await db.select().from(schema.projects)
+        .where(eq(schema.projects.id, args.id));
+      if (deleting) await cleanupFounderTestProject(ctx, deleting.workspaceKey, args.id);
       const docs = await db.select().from(schema.documents).where(eq(schema.documents.projectId, args.id));
       for (const d of docs) await ctx.blobs.delete(d.blobKey).catch(() => undefined);
       const convs = await db.select().from(schema.aiConversations).where(eq(schema.aiConversations.projectId, args.id));
@@ -5441,6 +5504,8 @@ const RawActions = {
       const p = await guardProject(ctx, args.projectId);
       await assertBoqNotFrozen(ctx, args.projectId);
       assertRateSplit(args);
+      if (args.rate > 0 && (!args.source.trim() || !args.sourceDate))
+        throw new Error("A priced BOQ line needs the rate source and its effective date. Add the quotation or estimate it came from, or save the quantity unpriced at rate 0 until a sourced price is recorded.");
       const [row] = await ctx.db<typeof schema>().insert(schema.boqItems)
         .values({ ...args, updatedAt: new Date() }).returning();
       if (!row) throw new Error("Couldn't add the BOQ line.");
@@ -5493,6 +5558,10 @@ const RawActions = {
         materialRate: fields.materialRate ?? before?.materialRate ?? 0,
         equipmentRate: fields.equipmentRate ?? before?.equipmentRate ?? 0,
       });
+      const effectiveSource = fields.source ?? before?.source ?? "";
+      const effectiveSourceDate = fields.sourceDate === undefined ? before?.sourceDate : fields.sourceDate;
+      if (fields.rate > 0 && (!effectiveSource.trim() || !effectiveSourceDate))
+        throw new Error("A priced BOQ line needs the rate source and its effective date. Add the quotation or estimate it came from, or set the rate to 0 until a sourced price is recorded.");
       await db.update(schema.boqItems).set({ ...fields, updatedAt: new Date() }).where(eq(schema.boqItems.id, id));
       if (before) {
         const p = await guardProject(ctx, before.projectId);
@@ -6586,7 +6655,7 @@ const RawActions = {
 
   getPartnerHub: defineAction({
     description:
-      "ARCHSPHERE Partner Hub in Connect: the directory of founder-approved partners (empty until a company applies and the founder approves it — nobody is listed by association), the caller's own application or partner profile, the founder's partner-request queue, the partner collaboration board, and the caller's projects for partner invitations. Partnership grants no project access and moves no money.",
+      "ARCHSPHERE Partner Hub in Connect: the directory of founder-approved partners (empty until a company applies and the founder approves it — nobody is listed by association), the caller's own application or partner profile, the founder's partner-request queue, the founder-only partner waitlist queue (empty until a company joins it), the caller's own waitlist entry, the partner collaboration board, and the caller's projects for partner invitations. Partnership grants no project access and moves no money; the waitlist emails nobody and lists nobody.",
     request: z.object({}),
     response: z.object({
       isFounder: z.boolean(),
@@ -6598,6 +6667,11 @@ const RawActions = {
       partners: z.array(partnerShape),
       queue: z.array(partnerShape),
       pendingCount: z.number(),
+      /** Founder-only waitlist queue; empty for everyone else. */
+      waitlist: z.array(waitlistShape),
+      waitlistWaitingCount: z.number(),
+      /** The caller's own live waitlist entry, if any. */
+      myWaitlist: waitlistShape.nullable(),
       collaborations: z.array(z.object({
         id: z.number(), title: z.string(), body: z.string(),
         country: z.string(), countryCode: z.string(), city: z.string(),
@@ -6668,6 +6742,12 @@ const RawActions = {
           .sort((a, b) => b.id - a.id)
           .map((p) => shapePartner(p, false, duplicate(p)))
         : [];
+      const waitlistRows = await db.select().from(schema.partnerWaitlist)
+        .orderBy(desc(schema.partnerWaitlist.id));
+      const myWaitlistRow = identity.kind === "user"
+        ? waitlistRows.find((w) => w.workspaceKey === identity.workspaceKey &&
+            w.status !== "withdrawn" && w.status !== "archived") ?? null
+        : null;
       const [collabs, responses, projects] = await Promise.all([
         db.select().from(schema.partnerCollaborations)
           .orderBy(desc(schema.partnerCollaborations.id)).limit(100),
@@ -6692,6 +6772,13 @@ const RawActions = {
           shapePartner(p, mine?.id === p.id, false, catalogueByPartner.get(p.id) ?? [])),
         queue,
         pendingCount: all.filter((p) => p.status === "pending").length,
+        waitlist: isFounder
+          ? waitlistRows.filter((w) => w.status !== "withdrawn").map(shapeWaitlist)
+          : [],
+        waitlistWaitingCount: isFounder
+          ? waitlistRows.filter((w) => w.status === "waiting").length
+          : 0,
+        myWaitlist: myWaitlistRow ? shapeWaitlist(myWaitlistRow) : null,
         collaborations: collabs.flatMap((c) => {
           const poster = partnerById.get(c.partnerId);
           if (!poster) return [];
@@ -6926,6 +7013,120 @@ const RawActions = {
             : args.decision === "suspend"
               ? `${partner.companyName} is suspended: listings and badge are down and partner actions stop until you reinstate it. Projects it was invited into are unchanged — their owners control that access.`
               : `${partner.companyName} is reinstated as an approved partner, listed again with the Verified Partner badge.`,
+      };
+    },
+  }),
+
+  joinPartnerWaitlist: defineAction({
+    description:
+      "Joins the ARCHSPHERE partner waitlist from the company's own signed-in account — contact name, company, email and what it wants to explore. The entry goes to the founder-only waitlist queue for follow-up when the app is out: no email is sent, the company is not listed as a partner, and no access is granted. Joining again from the same account updates the existing entry instead of duplicating it.",
+    request: z.object({
+      contactName: z.string().trim().min(1, "Name the person ARCHSPHERE should talk to.").max(120),
+      companyName: z.string().trim().min(1, "Name the company joining the waitlist.").max(160),
+      contactEmail: z.string().trim().email("That contact email doesn't look complete.").max(200),
+      explore: z.string().trim()
+        .min(10, "Say what you want to explore — a sentence or two is enough.")
+        .max(1200),
+    }),
+    response: z.object({ id: z.number(), message: z.string() }),
+    async handler(ctx, args) {
+      const identity = requireWorkspace(ctx);
+      if (identity.kind !== "user")
+        throw new Error("Companies join the partner waitlist from their own ARCHSPHERE account. As founder you see the whole waitlist queue here — sign up with a separate account to see exactly what an interested company sees.");
+      const db = ctx.db<typeof schema>();
+      const existing = (await db.select().from(schema.partnerWaitlist)
+        .where(eq(schema.partnerWaitlist.workspaceKey, identity.workspaceKey))
+        .orderBy(desc(schema.partnerWaitlist.id)))
+        .find((w) => w.status === "waiting" || w.status === "contacted");
+      if (existing) {
+        await db.update(schema.partnerWaitlist).set({
+          contactName: args.contactName, companyName: args.companyName,
+          contactEmail: args.contactEmail, explore: args.explore,
+          updatedAt: new Date(),
+        }).where(eq(schema.partnerWaitlist.id, existing.id));
+        await logActivity(ctx, null, "Partner waitlist entry updated", args.companyName,
+          "Waitlist details updated by the company; still founder-only, no email sent",
+          { division: "connect", entityType: "partner_waitlist", entityId: existing.id });
+        return {
+          id: existing.id,
+          message: `${args.companyName} is already on the partner waitlist — your details are updated. The founder follows up when the app is out; no email has been sent and your company is not listed as a partner.`,
+        };
+      }
+      const [row] = await db.insert(schema.partnerWaitlist).values({
+        workspaceKey: identity.workspaceKey, userId: identity.user.id,
+        contactName: args.contactName, companyName: args.companyName,
+        contactEmail: args.contactEmail, explore: args.explore,
+        status: "waiting",
+      }).returning();
+      if (!row) throw new Error("Couldn't join the waitlist. Try again.");
+      await logActivity(ctx, null, "Partner waitlist joined", row.companyName,
+        "Founder-only waitlist queue; no email sent, not listed as a partner",
+        { division: "connect", entityType: "partner_waitlist", entityId: row.id });
+      return {
+        id: row.id,
+        message: `${row.companyName} is on the partner waitlist. The founder will follow up when the app is out — no email has been sent, and joining does not list your company as a partner. When you are ready, the full partner application is below.`,
+      };
+    },
+  }),
+
+  withdrawPartnerWaitlist: defineAction({
+    description:
+      "Removes the caller's own company from the partner waitlist. The founder's queue no longer shows it; nothing else changes — no partnership was created by joining.",
+    request: z.object({}),
+    response: z.object({ message: z.string() }),
+    async handler(ctx) {
+      const identity = requireWorkspace(ctx);
+      if (identity.kind !== "user")
+        throw new Error("Only the company that joined can leave the waitlist from its own account.");
+      const db = ctx.db<typeof schema>();
+      const mine = (await db.select().from(schema.partnerWaitlist)
+        .where(eq(schema.partnerWaitlist.workspaceKey, identity.workspaceKey))
+        .orderBy(desc(schema.partnerWaitlist.id)))
+        .find((w) => w.status === "waiting" || w.status === "contacted");
+      if (!mine) throw new Error("Your company is not on the partner waitlist.");
+      await db.update(schema.partnerWaitlist).set({
+        status: "withdrawn", updatedAt: new Date(),
+      }).where(eq(schema.partnerWaitlist.id, mine.id));
+      await logActivity(ctx, null, "Partner waitlist left", mine.companyName,
+        "Removed from the founder-only waitlist queue by the company",
+        { division: "connect", entityType: "partner_waitlist", entityId: mine.id });
+      return { message: `${mine.companyName} has left the partner waitlist. You can join again any time.` };
+    },
+  }),
+
+  setPartnerWaitlistStatus: defineAction({
+    description:
+      "Founder-only partner waitlist follow-up: mark a waiting company contacted, archive it, or reopen it to waiting. This records the founder's follow-up only — the app sends the company no email and lists it nowhere; partnership still needs a full application and founder approval.",
+    request: z.object({
+      id: z.number().int().positive(),
+      status: z.enum(["waiting", "contacted", "archived"]),
+    }),
+    response: z.object({ message: z.string() }),
+    async handler(ctx, args) {
+      const identity = requireWorkspace(ctx);
+      if (identity.kind !== "owner")
+        throw new Error("Only the founder manages the partner waitlist queue. Your own entry can be updated or withdrawn from the Partner Hub.");
+      const db = ctx.db<typeof schema>();
+      const [row] = await db.select().from(schema.partnerWaitlist)
+        .where(eq(schema.partnerWaitlist.id, args.id));
+      if (!row || row.status === "withdrawn")
+        throw new Error("That waitlist entry no longer exists.");
+      await db.update(schema.partnerWaitlist).set({
+        status: args.status,
+        decidedBy: actorName(ctx),
+        decidedAt: new Date().toISOString(),
+        updatedAt: new Date(),
+      }).where(eq(schema.partnerWaitlist.id, row.id));
+      await logActivity(ctx, null, `Partner waitlist ${args.status}`, row.companyName,
+        "Founder follow-up recorded; no email sent by the app",
+        { division: "connect", entityType: "partner_waitlist", entityId: row.id,
+          previousValue: row.status, newValue: args.status });
+      return {
+        message: args.status === "contacted"
+          ? `${row.companyName} is marked contacted. The app sent no email — follow-up stays with you, and partnership still needs their full application and your approval.`
+          : args.status === "archived"
+            ? `${row.companyName} is archived from the waitlist queue. It was never listed as a partner.`
+            : `${row.companyName} is back on the waiting list for follow-up.`,
       };
     },
   }),
@@ -7189,6 +7390,8 @@ const RawActions = {
       await requireCapability(ctx, "supplier_catalogue");
       await guardEntity(ctx, "products", args.id);
       await guardEntity(ctx, "directoryEntries", args.supplierId);
+      if (args.price > 0 && !args.sourceDate)
+        throw new Error("A priced catalogue line needs the effective date of its price. Add the quotation date, or save it unpriced at price 0.");
       const db = ctx.db<typeof schema>();
       const { id, ...fields } = args;
       if (id) {
@@ -10212,14 +10415,14 @@ const RawActions = {
         await db.insert(schema.boqItems)
           .values(args.lines.map((l) => ({
             ...l, projectId: args.projectId, source: "Material model",
-            sourceDate: todayStr(), confidence: "medium" as const, updatedAt: new Date(),
+            sourceDate: todayStr(), confidence: "unknown" as const, updatedAt: new Date(),
           })));
       await logActivity(ctx, args.projectId, "Material quantities synced to the BOQ",
         `${args.lines.length} lines`, `${mine.length} previous material lines replaced`);
       await recordImpact(ctx, args.projectId, {
         origin: "build", entityType: "boq",
         title: `Material quantities re-synced to the BOQ — ${args.lines.length} lines written, ${mine.length} replaced`,
-        detail: "Quantities measured from the current model; rates are the user's, dated today, medium confidence. Hand-entered and variation lines were not touched.",
+        detail: "Quantities measured from the current model; rates are user-applied, dated today, confidence unknown until a sourced quotation is recorded. Hand-entered and variation lines were not touched.",
         items: [
           { division: "build", area: "BOQ total, budget & cashflow", state: "updated",
             effect: "Every money view already carries the re-measured quantities." },
@@ -14732,12 +14935,6 @@ const RawActions = {
       const config = rows.find((r) => r.provider === args.provider);
       if (!config || !config.enabled || !config.publicKey)
         throw new Error(`${PROVIDERS[args.provider].name} is not connected yet. The founder connects it in Billing / Administration with the provider publishable key — until then this invoice is paid by the method on the invoice and confirmed by the founder. No pretend checkout is shown.`);
-      if (config.mode === "live") {
-        const attempts = await db.select().from(schema.paymentAttempts)
-          .where(eq(schema.paymentAttempts.provider, args.provider));
-        if (!attempts.some((a) => a.status === "verified" && a.mode === "test"))
-          throw new Error(`${PROVIDERS[args.provider].name} is in live mode but no test checkout has been verified yet. The test-checkout checklist in Billing must pass — a test payment verified server-to-server — before paid plans are payable online. Until then this invoice is invoice-first.`);
-      }
       const currencies = config.currencies.split(",").map((c) => c.trim()).filter(Boolean);
       if (!currencies.includes(inv.currency))
         throw new Error(`${PROVIDERS[args.provider].name} is connected for ${currencies.join(", ")}, not ${inv.currency}. Try the other provider, or the founder can enable ${inv.currency} for this provider.`);
@@ -14952,6 +15149,7 @@ const RawActions = {
         unitMatchedLines: z.number(), estimatedExpenditure: z.number().nullable(),
         deliveryCharge: z.number().nullable(), costDelta: z.number().nullable(),
         supplier: z.string(), supplierLocation: z.string(),
+        source: z.string(), location: z.string(),
         verificationStatus: z.string(), stale: z.boolean(),
         lastConfirmedDate: z.string().nullable(), priceCurrency: z.string(),
         currencyMatches: z.boolean(),
@@ -15031,7 +15229,8 @@ const RawActions = {
         priceDate: string; sourceType: string; note: string;
         unitMatchedLines: number; estimatedExpenditure: number | null;
         deliveryCharge: number | null; costDelta: number | null;
-        supplier: string; supplierLocation: string; verificationStatus: string;
+        supplier: string; supplierLocation: string; source: string; location: string;
+        verificationStatus: string;
         stale: boolean; lastConfirmedDate: string | null;
         priceCurrency: string; currencyMatches: boolean;
       }[] = [];
@@ -15080,6 +15279,9 @@ const RawActions = {
             costDelta: estimated == null ? null
               : estimated - unitMatched.reduce((sum, b) => sum + b.quantity * b.rate, 0),
             supplier: latest.supplier, supplierLocation: latest.supplierLocation,
+            source: latest.source,
+            location: [latest.city, latest.region, latest.country].filter(Boolean).join(", ")
+              || latest.supplierLocation || "Location not recorded",
             verificationStatus: latest.verificationStatus,
             stale: daysBetween(latest.lastConfirmedDate ?? latest.priceDate, today) > 30,
             lastConfirmedDate: latest.lastConfirmedDate,
@@ -15160,7 +15362,7 @@ const RawActions = {
       priceLow: z.number().nonnegative().max(1e12).nullable().default(null),
       priceHigh: z.number().nonnegative().max(1e12).nullable().default(null),
       currency: z.string().trim().min(1).max(8).default("NGN"),
-      country: z.string().trim().max(100).default(""),
+      country: z.string().trim().min(1, "Name the country this price applies to — prices are location-specific.").max(100),
       countryCode: z.string().trim().max(3).default(""),
       region: z.string().trim().max(100).default(""),
       city: z.string().trim().max(100).default(""),
@@ -15403,7 +15605,7 @@ const RawActions = {
           title: `Re-price ${args.material}: ${line.description}`.slice(0, 240),
           reason: `Latest recorded market price ${latest.currency} ${latest.price}/${latest.unit} `
             + `dated ${latest.priceDate} (${latest.sourceType.replace(/_/g, " ")}, `
-            + `verification ${latest.verificationStatus}${latest.supplier ? `, supplier ${latest.supplier}` : ""}). `
+            + `verification ${latest.verificationStatus}, location ${[latest.city, latest.region, latest.country].filter(Boolean).join(", ") || latest.supplierLocation || "not recorded"}${latest.supplier ? `, supplier ${latest.supplier}` : ""}). `
             + "Delivery, where recorded, is assessed separately and is not folded into the rate.",
           oldQuantity: line.quantity, newQuantity: line.quantity,
           oldRate: line.rate, newRate: latest.price,
@@ -16139,7 +16341,7 @@ const RawActions = {
       unit: z.string().trim().min(1).max(30).default("item"),
       price: z.number().nonnegative().max(1e12),
       currency: z.string().trim().min(1).max(8).default("NGN"),
-      country: z.string().trim().max(100).default(""),
+      country: z.string().trim().min(1, "Name the country this price applies to — prices are location-specific.").max(100),
       countryCode: z.string().trim().max(3).default(""),
       region: z.string().trim().max(100).default(""),
       city: z.string().trim().max(100).default(""),
@@ -16214,6 +16416,9 @@ const RawActions = {
         throw new Error("You submitted this, so you cannot verify it — not even under another name. Verification must come from the founder or an appointed independent verifier.");
       if (sub.status === "verified")
         throw new Error("That submission is already verified and in the ledger. Submit a fresh price instead of re-deciding history.");
+      if (args.decision === "verified" && !sub.country.trim() && !sub.countryCode.trim()
+        && !sub.region.trim() && !sub.city.trim() && !sub.supplierLocation.trim())
+        throw new Error("This submission has no location, so it cannot be verified into the ledger. Request more information and have the submitter add the country and local market first.");
       let materialPriceId: number | null = sub.materialPriceId;
       let productId: number | null = sub.productId;
       if (args.decision === "verified" && sub.kind === "price" && !materialPriceId) {

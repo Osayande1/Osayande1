@@ -128,8 +128,8 @@ export function generateLayout(req: Requirements): RoomBox[] {
 }
 
 const KIND_FILL: Record<string, string> = {
-  Living: "var(--accent)", Kitchen: "var(--bronze)", Bedroom: "var(--dim)", Bathroom: "var(--accent-soft)",
-  Circulation: "var(--faint)", Utility: "var(--border-strong)", Other: "var(--success)", Garage: "var(--graphite-2)",
+  Living: "var(--accent)", Kitchen: "var(--success)", Bedroom: "var(--dim)", Bathroom: "var(--border-strong)",
+  Circulation: "var(--faint)", Utility: "var(--border-strong)", Other: "var(--success)", Garage: "var(--ink-2)",
 };
 
 export function DesignStudio({ onOpenProject }: { onOpenProject: (id: number) => void }) {
@@ -282,7 +282,7 @@ export function DesignStudio({ onOpenProject }: { onOpenProject: (id: number) =>
                 {([["dining", "Dining"], ["study", "Study"], ["laundry", "Laundry"]] as ["dining" | "study" | "laundry", string][]).map(([k, label]) => (
                   <button key={k} type="button" aria-pressed={req[k] > 0}
                     onClick={() => set(k, req[k] > 0 ? 0 : 1)}
-                    className={`min-h-10 rounded-full px-3 text-xs font-semibold ${req[k] > 0 ? "bg-[var(--bronze)] text-[var(--on-bronze)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+                    className={`min-h-10 rounded-full px-3 text-xs font-semibold ${req[k] > 0 ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
                     {req[k] > 0 ? "✓ " : "+ "}{label}
                   </button>
                 ))}
@@ -484,10 +484,10 @@ function PlanSvg({ req, rooms, editable, selected, onSelect, onMove }: {
                 </text>
               </g>
             ))}
-            <text x={W / 2} y={-0.7} textAnchor="middle" fill="var(--bronze-bright)" fontSize={0.55} fontFamily="IBM Plex Mono, monospace">
+            <text x={W / 2} y={-0.7} textAnchor="middle" fill="var(--accent)" fontSize={0.55} fontFamily="IBM Plex Mono, monospace">
               {W.toFixed(1)} m
             </text>
-            <text x={-0.7} y={L / 2} textAnchor="middle" fill="var(--bronze-bright)" fontSize={0.55}
+            <text x={-0.7} y={L / 2} textAnchor="middle" fill="var(--accent)" fontSize={0.55}
               fontFamily="IBM Plex Mono, monospace" transform={`rotate(-90 -0.7 ${L / 2})`}>
               {L.toFixed(1)} m
             </text>
@@ -520,8 +520,8 @@ function ElevationSvg({ req, label, rear, side }: {
             ))}
           </g>
         ))}
-        {!rear && <rect x={W / 2 - 0.55} y={H - 2.2} width={1.1} height={2.2} fill="var(--bronze)" />}
-        {rear && <rect x={W - 1.8} y={H - 2.2} width={1.0} height={2.2} fill="var(--bronze)" />}
+        {!rear && <rect x={W / 2 - 0.55} y={H - 2.2} width={1.1} height={2.2} fill="var(--accent)" />}
+        {rear && <rect x={W - 1.8} y={H - 2.2} width={1.0} height={2.2} fill="var(--accent)" />}
         <line x1={-0.8} y1={H} x2={W + 0.8} y2={H} stroke="var(--faint)" strokeWidth={0.08} />
       </svg>
       <figcaption className="mt-1 font-mono text-[11px] tracking-wide text-[var(--dim)]">
@@ -582,8 +582,8 @@ function SiteLayoutSvg({ req }: { req: Requirements }) {
           ACCESS / FRONTAGE — CONFIRM ON SURVEY
         </text>
         <g transform={`translate(${pw - 0.8},${-0.6})`}>
-          <polygon points="0,-0.9 0.35,0.5 0,0.15 -0.35,0.5" fill="var(--bronze-bright)" />
-          <text x={0.55} y={0.35} fill="var(--bronze-bright)" fontSize={0.9} fontWeight="bold">N?</text>
+          <polygon points="0,-0.9 0.35,0.5 0,0.15 -0.35,0.5" fill="var(--accent)" />
+          <text x={0.55} y={0.35} fill="var(--accent)" fontSize={0.9} fontWeight="bold">N?</text>
         </g>
       </svg>
       <figcaption className="mt-1 font-mono text-[11px] tracking-wide text-[var(--dim)]">
@@ -669,8 +669,8 @@ function MissingInfo({ req, set, placePicked }: {
   ];
   const open = questions.filter((x) => !x.done).length;
   return (
-    <div className="rounded-md border border-[color-mix(in_srgb,var(--bronze)_35%,transparent)] bg-[var(--bronze)]/[0.05] px-3 py-3">
-      <p className="text-xs font-semibold text-[var(--bronze-bright)]">
+    <div className="rounded-md border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[var(--accent)]/[0.05] px-3 py-3">
+      <p className="text-xs font-semibold text-[var(--accent-soft)]">
         MISSING INFORMATION · {open} OPEN
       </p>
       <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
@@ -772,7 +772,7 @@ function SectionSvg({ req, rooms }: { req: Requirements; rooms: RoomBox[] }) {
           </g>
         ))}
         <line x1={-0.8} y1={H} x2={W + 0.8} y2={H} stroke="var(--faint)" strokeWidth={0.08} />
-        <text x={W + 0.7} y={H - 1.4} fill="var(--bronze-bright)" fontSize={0.45} fontFamily="IBM Plex Mono, monospace"
+        <text x={W + 0.7} y={H - 1.4} fill="var(--accent)" fontSize={0.45} fontFamily="IBM Plex Mono, monospace"
           transform={`rotate(-90 ${W + 0.7} ${H - 1.4})`}>3.1 m floor-to-floor assumed</text>
       </svg>
       <figcaption className="mt-1 font-mono text-[11px] tracking-wide text-[var(--dim)]">
@@ -854,7 +854,7 @@ function downloadPack(
     "professional design team, not an assumption this pack has made for you.",
     104, 11, 16, 0.25);
   y = pdf.paragraph(56, y + 10,
-    "Legend: deep teal = living/parlour, grey = bedroom, teal = bathroom, bronze = kitchen, " +
+    "Legend: precision blue = living/parlour, steel blue = bedroom, soft blue = bathroom, green = kitchen, " +
     "grey = circulation/garage, green = study/other. Furniture is indicative only.",
     104, 10.5, 15, 0.3);
   y = pdf.paragraph(56, y + 14,
