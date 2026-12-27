@@ -80,7 +80,7 @@ export function StudioDivision({ data, invalidate, goTab }: {
     showWalls: boolean; showRooms: boolean; showElements: boolean; showDims: boolean;
     displayStyle: "shaded" | "wireframe" | "xray"; revisionFilter: "all" | "current" | "superseded" };
   const serverSavedView = (() => {
-    const row = (tools.data?.savedViews ?? []).find((v) => v.surface === "studio");
+    const row = (tools.data?.savedViews ?? []).find((v) => v.surface === "studio" && v.name === "Studio view");
     if (!row) return null;
     try { return JSON.parse(row.config) as SavedView; } catch { return null; }
   })();
@@ -1072,8 +1072,8 @@ export function StudioDivision({ data, invalidate, goTab }: {
         </div>
       </Panel>
 
-      <Panel id="studio-render" title="Shaded render"
-        sub="The real model — rooms, drawn walls and placed elements — shaded in WebGL with the sun placed from the project's real solar position for the date and time you pick, and geometric ground shadows. This is a shaded preview render, not path-traced photoreal: export the OBJ and render it in Blender Cycles for that.">
+      <Panel id="studio-render" title="Beautiful pictures & 3D visualisation"
+        sub="The real model — rooms, drawn walls and placed elements — in day, dusk and night light with real materials (wood grain, marble veining, reflective glass) and geometric shadows. One tap on Make a beautiful picture renders a 2048px PNG to show a client or share on WhatsApp, recorded in Pictures made. Every picture is a visualisation of the design — never a photograph of a real built house and never approved construction work. For path-traced photoreal, export the OBJ and render it in Blender Cycles.">
         <div className="mt-4">
           <RenderView data={data} elements={elements} />
         </div>

@@ -267,6 +267,13 @@
       "when": 1798185346809,
       "tag": "0038_founder_test_project_seed_marker",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1798396342105,
+      "tag": "0039_client_journey_mood_board_review_comments",
+      "breakpoints": true
     }
   ]
 }

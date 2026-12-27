@@ -8,7 +8,8 @@ import {
   InspectorPanel, InspectorRows, KpiStrip, RailPanel, RailSection, TreeButton,
   ViewerStatusBar, Workbench, jumpTo,
 } from "../DivisionChrome";
-import { Model3D } from "../tools";
+import { Model3D, useTools } from "../tools";
+import { RenderView } from "../RenderView";
 
 type Asset = Detail["assets"][number];
 const CONDITION: Record<Asset["condition"], string> = {
@@ -23,6 +24,8 @@ export function TwinDivision({ data, invalidate, goTab }: {
 }) {
   const p = data.project!;
   const assets = data.assets;
+  const tools = useTools(p.id);
+  const elements = tools.data?.elements ?? [];
   const [editing, setEditing] = useState<Asset | "new" | null>(null);
   const [queryText, setQueryText] = useState("");
   const [system, setSystem] = useState("all");
@@ -78,9 +81,9 @@ export function TwinDivision({ data, invalidate, goTab }: {
       {/* The building model is Twin's central visual: the same real model
           Studio drew, read here as the operating asset. An empty model
           stays honestly empty and points at where to build it. */}
-      <Panel id="twin-model" title="Building model — the twin"
+      <Panel id="twin-model" title="Building model — the twin, in real light"
         sub={data.rooms.length
-          ? `${p.name} as modelled in Studio, with ${assets.length} registered asset${assets.length === 1 ? "" : "s"}${overdue.length ? ` and ${overdue.length} service${overdue.length === 1 ? "" : "s"} overdue` : ""}. Orbit it, then work the register and tree below.`
+          ? `${p.name} as modelled in Studio, with ${assets.length} registered asset${assets.length === 1 ? "" : "s"}${overdue.length ? ` and ${overdue.length} service${overdue.length === 1 ? "" : "s"} overdue` : ""}. See it in day, dusk and night light with real materials and shadows, walk through it at eye height, or play the guided video tour — then work the register and tree below.`
           : "No model has been brought across yet, so there is no twin to show — it is never drawn from imagination. Model the building in Studio, register its assets below, and the twin stands here."}
         action={goTab ? (
           <button type="button" onClick={() => goTab("studio")} className={ghostBtn}>
@@ -88,10 +91,14 @@ export function TwinDivision({ data, invalidate, goTab }: {
           </button>
         ) : undefined}>
         <div className="mt-3">
-          <Model3D rooms={data.rooms} height="h-[min(48dvh,420px)] sm:h-[460px]" interactive
-            status={data.rooms.length ? `DIGITAL TWIN · ${assets.length} ASSETS · ${overdue.length} OVERDUE` : "DIGITAL TWIN · NO MODEL YET"}
-            label={`Digital twin model of ${p.name}`}
-            emptyAction={goTab ? { label: "Model it in Studio →", onClick: () => goTab("studio") } : undefined} />
+          {data.rooms.length ? (
+            <RenderView data={data} elements={elements} heightClass="h-[min(54dvh,480px)]" />
+          ) : (
+            <Model3D rooms={data.rooms} height="h-[min(48dvh,420px)] sm:h-[460px]" interactive
+              status="DIGITAL TWIN · NO MODEL YET"
+              label={`Digital twin model of ${p.name}`}
+              emptyAction={goTab ? { label: "Model it in Studio →", onClick: () => goTab("studio") } : undefined} />
+          )}
         </div>
       </Panel>
 

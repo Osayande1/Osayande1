@@ -8,6 +8,7 @@ import { DivisionHeader } from "./DivisionHeader";
 import { DivisionGuide } from "./Guidance";
 import { Monogram, SegmentedTabs, VerificationBadge } from "./DivisionChrome";
 import { PartnerHub } from "./PartnerHub";
+import { ClientReviewPanel } from "./Experience";
 
 type ConnectData = ApiResponse<typeof api, "getConnect">;
 type Entry = ConnectData["directory"][number];
@@ -996,6 +997,7 @@ export function ProjectConnect({ data, invalidate, goTab, openConnect }: {
 
   return (
     <div className="space-y-6">
+      <ClientReviewPanel data={data} invalidate={invalidate} />
       <Panel id="connect-team" title="Project team" sub="Who's responsible for what, and what each person may do: viewer (read), contributor (edit records), approver (approve BOQ proposals and sign-offs), admin (manage the team). Team members become assignees on tasks in every division.">
         {data.team.length === 0 ? (
           <Empty title="Nobody on the team yet">Add the architect, engineers, QS and contractor — or pull firms straight from your directory below.</Empty>

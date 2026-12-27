@@ -31,6 +31,7 @@ import { LocationWeatherCard, WeatherPanel, WeatherStrip } from "./Weather";
 import { profileHeadline } from "./global";
 import { DivisionEmpty, DivisionHeader } from "./DivisionHeader";
 import { DivisionGuide } from "./Guidance";
+import { JourneyPanel, JourneyStrip, ProjectHero } from "./Experience";
 import { DivisionControlRoom } from "./FeaturePanels";
 
 function TabLoading() {
@@ -196,6 +197,7 @@ export function Workspace({ projectId, tab, onTabChange, onBack, openConnect }: 
         </div>
       </header>
 
+      <JourneyStrip data={data} onStep={(_step, tab) => goTab(tab)} />
 
       {isFounderTestProject && (
         <p className="mt-3 rounded-md border border-[color-mix(in_srgb,var(--accent)_55%,transparent)] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] px-4 py-3 text-sm leading-relaxed" role="status">
@@ -617,6 +619,8 @@ function Overview({ data, invalidate, goTab, onEditDetails }: { data: Detail; in
           model with tree and inspector, material quantity, schedule, BIM
           explorer, documents and site records — all from this record. It
           comes first, before any summary, so the model is what greets you. */}
+      <ProjectHero data={data} goTab={goTab} />
+      <JourneyPanel data={data} invalidate={invalidate} goTab={goTab} />
       <ProjectStructure data={data} invalidate={invalidate} goTab={goTab} />
       <AdditionalInfo data={data} goTab={goTab} onEditDetails={onEditDetails} />
       <SystemSummary projectId={p.id} goTab={goTab} />
