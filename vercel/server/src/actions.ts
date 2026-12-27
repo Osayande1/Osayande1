@@ -704,6 +704,8 @@ const ENTITY_TABLES = {
   documentReviews: schema.documentReviews, changeProposals: schema.changeProposals,
   walls: schema.walls, gisSnapshots: schema.gisSnapshots,
   clashRuns: schema.clashRuns, structuralRuns: schema.structuralRuns,
+  moodBoardItems: schema.moodBoardItems, clientReviewComments: schema.clientReviewComments,
+  journeyDecisions: schema.journeyDecisions,
 } as const;
 type EntityName = keyof typeof ENTITY_TABLES;
 
@@ -5103,6 +5105,9 @@ const RawActions = {
         db.delete(schema.gisSnapshots).where(eq(schema.gisSnapshots.projectId, args.id)),
         db.delete(schema.clashRuns).where(eq(schema.clashRuns.projectId, args.id)),
         db.delete(schema.structuralRuns).where(eq(schema.structuralRuns.projectId, args.id)),
+        db.delete(schema.moodBoardItems).where(eq(schema.moodBoardItems.projectId, args.id)),
+        db.delete(schema.clientReviewComments).where(eq(schema.clientReviewComments.projectId, args.id)),
+        db.delete(schema.journeyDecisions).where(eq(schema.journeyDecisions.projectId, args.id)),
         db.update(schema.designRequests).set({ projectId: null }).where(eq(schema.designRequests.projectId, args.id)),
         db.update(schema.organisationMembers).set({ projectId: null }).where(eq(schema.organisationMembers.projectId, args.id)),
         // Parcels outlive projects — a deleted scheme returns its land to the pool.
@@ -5227,6 +5232,21 @@ const RawActions = {
         kind: z.enum(["service", "repair", "inspection"]),
         status: z.enum(["scheduled", "done"]), cost: z.number().nullable(), notes: z.string(),
       })),
+      moodBoard: z.array(z.object({
+        id: z.number(), kind: z.enum(["colour", "material", "style", "note"]),
+        title: z.string(), detail: z.string(), swatch: z.string(),
+        addedBy: z.string(), createdAt: z.string(),
+      })),
+      reviewComments: z.array(z.object({
+        id: z.number(), roomId: z.number().nullable(), roomName: z.string(),
+        viewLabel: z.string(), authorName: z.string(), body: z.string(),
+        status: z.enum(["open", "addressed", "closed"]), createdAt: z.string(),
+      })),
+      journey: z.array(z.object({
+        id: z.number(), step: z.number(),
+        decision: z.enum(["in_progress", "approved", "changes_requested", "complete"]),
+        decidedBy: z.string(), notes: z.string(), createdAt: z.string(),
+      })),
     }),
     async handler(ctx, args) {
       requireWorkspace(ctx);
@@ -5246,9 +5266,10 @@ const RawActions = {
         site: null, rooms: [], walls: [], gis: null, clashRun: null, structuralRuns: [],
         checks: [], schedule: [], procurement: [], documents: [],
         team: [], assets: [], maintenance: [],
+        moodBoard: [], reviewComments: [], journey: [],
       };
       if (!p) return empty;
-      const [stages, tasks, notes, boq, siteRows, rooms, walls, gisRows, clashRows, structuralRows, checks, schedule, proc, docs, team, assets, maintenance] =
+      const [stages, tasks, notes, boq, siteRows, rooms, walls, gisRows, clashRows, structuralRows, checks, schedule, proc, docs, team, assets, maintenance, moodBoard, reviewComments, journey] =
         await Promise.all([
           db.select().from(schema.stageStatus).where(eq(schema.stageStatus.projectId, p.id)).orderBy(asc(schema.stageStatus.stage)),
           db.select().from(schema.tasks).where(eq(schema.tasks.projectId, p.id)).orderBy(asc(schema.tasks.done), desc(schema.tasks.id)),
@@ -5267,6 +5288,9 @@ const RawActions = {
           db.select().from(schema.teamMembers).where(eq(schema.teamMembers.projectId, p.id)).orderBy(asc(schema.teamMembers.id)),
           db.select().from(schema.assets).where(eq(schema.assets.projectId, p.id)).orderBy(asc(schema.assets.id)),
           db.select().from(schema.maintenanceLogs).where(eq(schema.maintenanceLogs.projectId, p.id)).orderBy(desc(schema.maintenanceLogs.date)),
+          db.select().from(schema.moodBoardItems).where(eq(schema.moodBoardItems.projectId, p.id)).orderBy(asc(schema.moodBoardItems.id)),
+          db.select().from(schema.clientReviewComments).where(eq(schema.clientReviewComments.projectId, p.id)).orderBy(desc(schema.clientReviewComments.id)),
+          db.select().from(schema.journeyDecisions).where(eq(schema.journeyDecisions.projectId, p.id)).orderBy(asc(schema.journeyDecisions.id)),
         ]);
       const site = siteRows[0];
       return {
@@ -5370,6 +5394,19 @@ const RawActions = {
         maintenance: maintenance.map((m) => ({
           id: m.id, assetId: m.assetId, date: m.date, kind: m.kind, status: m.status,
           cost: m.cost, notes: m.notes,
+        })),
+        moodBoard: moodBoard.map((m) => ({
+          id: m.id, kind: m.kind, title: m.title, detail: m.detail, swatch: m.swatch,
+          addedBy: m.addedBy, createdAt: m.createdAt.toISOString(),
+        })),
+        reviewComments: reviewComments.map((c) => ({
+          id: c.id, roomId: c.roomId, roomName: c.roomName, viewLabel: c.viewLabel,
+          authorName: c.authorName, body: c.body, status: c.status,
+          createdAt: c.createdAt.toISOString(),
+        })),
+        journey: journey.map((j) => ({
+          id: j.id, step: j.step, decision: j.decision, decidedBy: j.decidedBy,
+          notes: j.notes, createdAt: j.createdAt.toISOString(),
         })),
       };
     },
@@ -7972,6 +8009,144 @@ const RawActions = {
       if (a) await logActivity(ctx, a.projectId, "Deleted approval record", a.title);
       ctx.invalidateQueries();
       return { ok: true };
+    },
+  }),
+
+
+  /* ---- Client journey (7 steps over the 14-stage lifecycle) ---- */
+
+  addMoodBoardItem: defineAction({
+    description: "Adds a colour, material, style or note to a project's Step 01 Concept mood board.",
+    request: z.object({
+      projectId: z.number().int(),
+      kind: z.enum(["colour", "material", "style", "note"]).default("style"),
+      title: z.string().trim().min(1).max(160),
+      detail: z.string().trim().max(600).default(""),
+      swatch: z.string().trim().max(7).default(""),
+      addedBy: z.string().trim().max(160).default(""),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      if (args.swatch && !/^#[0-9a-fA-F]{6}$/.test(args.swatch))
+        throw new Error("A swatch colour must look like #2563EB.");
+      const db = ctx.db<typeof schema>();
+      const [row] = await db.insert(schema.moodBoardItems).values(args).returning();
+      if (!row) throw new Error("Couldn't add that to the mood board.");
+      await logActivity(ctx, args.projectId, "Added to mood board", args.title,
+        args.addedBy ? `By ${args.addedBy}` : "");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  deleteMoodBoardItem: defineAction({
+    description: "Removes one item from a project's mood board.",
+    request: idOnly,
+    response: ok,
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardEntity(ctx, "moodBoardItems", args.id);
+      requireWriteAccess(ctx, { allowApprover: true });
+      await ctx.db<typeof schema>().delete(schema.moodBoardItems)
+        .where(eq(schema.moodBoardItems.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  addReviewComment: defineAction({
+    description: "Records a client review comment pinned to a room or view as a saved record, so the team sees it in Connect after a refresh (not live in real time).",
+    request: z.object({
+      projectId: z.number().int(),
+      roomId: z.number().int().nullable().default(null),
+      roomName: z.string().trim().max(160).default(""),
+      viewLabel: z.string().trim().max(160).default(""),
+      authorName: z.string().trim().min(1).max(160),
+      body: z.string().trim().min(1).max(1000),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      const db = ctx.db<typeof schema>();
+      if (args.roomId != null) {
+        const [room] = await db.select().from(schema.rooms)
+          .where(eq(schema.rooms.id, args.roomId));
+        if (!room || room.projectId !== args.projectId)
+          throw new Error("That room isn't part of this project.");
+      }
+      const [row] = await db.insert(schema.clientReviewComments).values(args).returning();
+      if (!row) throw new Error("Couldn't save that comment.");
+      await logActivity(ctx, args.projectId, "Client review comment",
+        args.roomName || args.viewLabel || "Project view",
+        `${args.authorName}: ${args.body.slice(0, 140)}`);
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  setReviewCommentStatus: defineAction({
+    description: "Marks a client review comment open, addressed or closed.",
+    request: z.object({
+      id: z.number().int(),
+      status: z.enum(["open", "addressed", "closed"]),
+    }),
+    response: ok,
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardEntity(ctx, "clientReviewComments", args.id);
+      requireWriteAccess(ctx, { allowApprover: true });
+      await ctx.db<typeof schema>().update(schema.clientReviewComments)
+        .set({ status: args.status })
+        .where(eq(schema.clientReviewComments.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteReviewComment: defineAction({
+    description: "Deletes a client review comment.",
+    request: idOnly,
+    response: ok,
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardEntity(ctx, "clientReviewComments", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
+      await ctx.db<typeof schema>().delete(schema.clientReviewComments)
+        .where(eq(schema.clientReviewComments.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  recordJourneyDecision: defineAction({
+    description: "Records a decision on one of the 7 client-journey steps — in progress, approved, changes requested or complete — with who decided and why.",
+    request: z.object({
+      projectId: z.number().int(),
+      step: z.number().int().min(1).max(7),
+      decision: z.enum(["in_progress", "approved", "changes_requested", "complete"]),
+      decidedBy: z.string().trim().max(160).default(""),
+      notes: z.string().trim().max(1000).default(""),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      if ((args.decision === "approved" || args.decision === "changes_requested") && !args.decidedBy)
+        throw new Error("A green light or a change request needs a named person. Who decided this?");
+      const db = ctx.db<typeof schema>();
+      const [row] = await db.insert(schema.journeyDecisions).values(args).returning();
+      if (!row) throw new Error("Couldn't record that journey decision.");
+      await logActivity(ctx, args.projectId,
+        `Journey step ${args.step} ${args.decision.replace("_", " ")}`,
+        args.decidedBy ? `Decided by ${args.decidedBy}` : "", args.notes.slice(0, 200));
+      ctx.invalidateQueries();
+      return { id: row.id };
     },
   }),
 

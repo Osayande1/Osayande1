@@ -2305,3 +2305,51 @@ export const founderTestProjectSeeds = sqliteTable("founder_test_project_seeds",
   seededAt: integer("seeded_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
   deletedAt: integer("deleted_at", { mode: "timestamp_ms" }),
 });
+
+/**
+ * STYLARC-inspired client journey records (27 Dec 2026): a per-project
+ * mood board (Step 01 Concept), client review comments pinned to a
+ * room/view (Step 04 Client Review Walkthrough), and journey step
+ * decisions (the 7-step client journey over the 14-stage lifecycle).
+ * All three are real user-entered records — never seeded or invented.
+ */
+export const moodBoardItems = sqliteTable("mood_board_items", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  kind: text("kind", { enum: ["colour", "material", "style", "note"] })
+    .notNull().default("style"),
+  title: text("title").notNull(),
+  detail: text("detail").notNull().default(""),
+  /** Swatch colour as #RRGGBB when the item is a colour; blank otherwise. */
+  swatch: text("swatch").notNull().default(""),
+  addedBy: text("added_by").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+export const clientReviewComments = sqliteTable("client_review_comments", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  /** Room/space the comment is pinned to, by recorded room id when known. */
+  roomId: integer("room_id"),
+  roomName: text("room_name").notNull().default(""),
+  /** View the client was looking at: orbit, walkthrough, tour stop, picture. */
+  viewLabel: text("view_label").notNull().default(""),
+  authorName: text("author_name").notNull(),
+  body: text("body").notNull(),
+  status: text("status", { enum: ["open", "addressed", "closed"] })
+    .notNull().default("open"),
+  createdAt: createdAt(),
+});
+
+export const journeyDecisions = sqliteTable("journey_decisions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  /** 1..7 on the client journey strip. */
+  step: integer("step").notNull(),
+  decision: text("decision", {
+    enum: ["in_progress", "approved", "changes_requested", "complete"],
+  }).notNull().default("in_progress"),
+  decidedBy: text("decided_by").notNull().default(""),
+  notes: text("notes").notNull().default(""),
+  createdAt: createdAt(),
+});
