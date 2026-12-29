@@ -4,7 +4,7 @@ import { api, setSessionToken } from "./api";
 import type { AppUser, InitialMfaStep } from "./Auth";
 import { oauthCallbackParams } from "./Auth";
 import { Shell } from "./Shell";
-import { DIVISIONS, STAGES, divisionById } from "./data";
+import { DIVISIONS, STAGES, divisionById, placeLabel } from "./data";
 import { AppIcon, BrandMark, divisionIcon } from "./AppIcons";
 import { DIVISION_ART, DIVISION_ENV } from "./DivisionHeader";
 import { DivisionSignature, divisionGuide } from "./Guidance";
@@ -61,9 +61,9 @@ class ScreenBoundary extends Component<
   { label: string; onHome: () => void; onProjects: () => void; children: ReactNode },
   { failed: boolean }
 > {
-  state = { failed: false };
+  override state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
-  render() {
+  override render() {
     if (!this.state.failed) return this.props.children;
     return (
       <div className="mx-auto max-w-3xl px-3 pb-8 pt-3 sm:px-4">
@@ -89,6 +89,17 @@ class ScreenBoundary extends Component<
   }
 }
 
+export type SettingsCategory =
+  | "account" | "workspace" | "team" | "notifications"
+  | "security" | "integrations" | "billing" | "preferences";
+export const SETTINGS_CATEGORY_LABELS: Record<SettingsCategory, string> = {
+  account: "My Account", workspace: "Workspace", team: "Team and Access",
+  notifications: "Notifications", security: "Security",
+  integrations: "Integrations", billing: "Billing", preferences: "Preferences",
+};
+const isSettingsCategory = (v: string | undefined): v is SettingsCategory =>
+  v != null && v in SETTINGS_CATEGORY_LABELS;
+
 type View =
   | { kind: "boot" }
   | { kind: "landing" }
@@ -105,7 +116,7 @@ type View =
   | { kind: "design" }
   | { kind: "standards" }
   | { kind: "integrations" }
-  | { kind: "settings" }
+  | { kind: "settings"; category?: SettingsCategory | null }
   | { kind: "create" }
   | { kind: "workspace" }
   | { kind: "needsProject"; division: string }
@@ -170,7 +181,7 @@ export function hashForView(view: View): string {
     case "design": return "#/design-studio";
     case "standards": return "#/standards";
     case "integrations": return "#/integrations";
-    case "settings": return "#/settings";
+    case "settings": return view.category ? `#/settings/${view.category}` : "#/settings";
     case "create": return "#/projects/new";
     case "workspace": return "#/workspace";
     case "needsProject": return `#/division/${view.division}`;
@@ -202,7 +213,7 @@ export function viewFromHash(hash: string): View | null {
     case "design-studio": case "design": return { kind: "design" };
     case "standards": return { kind: "standards" };
     case "integrations": return { kind: "integrations" };
-    case "settings": return { kind: "settings" };
+    case "settings": return { kind: "settings", category: isSettingsCategory(a) ? a : null };
     case "workspace": return { kind: "workspace" };
     case "division":
       return a && DIVISIONS.some((d) => d.id === a) ? { kind: "needsProject", division: a } : null;
@@ -705,7 +716,7 @@ export function App() {
     : view.kind;
 
   const viewLabel =
-    view.kind === "dashboard" ? (view.focus === "projects" ? "Projects" : "Command Centre")
+    view.kind === "dashboard" ? (view.focus === "projects" ? "Projects" : "Home")
     : view.kind === "project"
       ? view.tab === "overview" ? "Project structure"
         : view.tab === "record" ? "Project record"
@@ -722,7 +733,7 @@ export function App() {
     : view.kind === "design" ? "Design Studio"
     : view.kind === "standards" ? "Global Standards Library"
     : view.kind === "integrations" ? "Integrations"
-    : view.kind === "settings" ? "Settings"
+    : view.kind === "settings" ? (view.category ? `Settings — ${SETTINGS_CATEGORY_LABELS[view.category]}` : "Settings")
     : view.kind === "create" ? "New project"
     : view.kind === "workspace" ? "Workspace"
     : view.kind === "connect" ? "Connect"
@@ -781,7 +792,11 @@ export function App() {
     if (target === "design") return go({ kind: "design" });
     if (target === "standards") return go({ kind: "standards" });
     if (target === "integrations") return go({ kind: "integrations" });
-    if (target === "settings") return go({ kind: "settings" });
+    if (target === "settings") return go({ kind: "settings", category: null });
+    if (target.startsWith("settings:")) {
+      const category = target.slice("settings:".length);
+      return go({ kind: "settings", category: isSettingsCategory(category) ? category : null });
+    }
     // Division targets ("division:site" from the rail, the More drawer
     // and the project tree) open that division inside the current
     // project — including Intelligence, whose plain "intelligence"
@@ -813,12 +828,13 @@ export function App() {
       onLanding={() => go({ kind: "landing" })}
       user={user}
       isOwner={isOwner}
+      ownerAccount={access.data?.ownerAccount ?? null}
       onAuth={(mode) => go({ kind: "auth", mode })}
       onSignOut={onSignOut}
       onOpenProjectTab={openProjectTab}
       inWorkspace={view.kind === "project" || view.kind === "workspace"}
     >
-      <ScreenBoundary key={hashForView(view)} label={viewLabel}
+      <ScreenBoundary key={view.kind === "settings" ? "settings" : hashForView(view)} label={viewLabel}
         onHome={() => go({ kind: "dashboard", focus: "home" })}
         onProjects={() => go({ kind: "dashboard", focus: "projects" })}>
       <Suspense fallback={<ViewLoading label={viewLabel} />}>
@@ -1029,6 +1045,8 @@ export function App() {
           onNavigate={navigate}
           onSignOut={onSignOut}
           onUser={setUserOverride}
+          initialCategory={view.category ?? null}
+          onCategoryChange={(category) => go({ kind: "settings", category })}
         />
       )}
 
@@ -1097,6 +1115,7 @@ export function App() {
  */
 const DIVISION_PREVIEW: Record<string, { title: string; detail: string }[]> = {
   intelligence: [
+    { title: "Shared Intelligence Foundation", detail: "Building Intelligence Engine, Design-to-Cost, Change Impact Engine and AI Project Director — one record read by all seven divisions, with a strip in every division." },
     { title: "Specialised agents", detail: "Architecture, engineering, site, regulations, cost and construction agents reading the same project record — not one generic chatbot." },
     { title: "Intelligence brief", detail: "Facts, assumptions and estimates kept apart, with sources, confidence and what still needs human review." },
     { title: "Suggested next tasks", detail: "Next actions drawn from what is actually recorded on this project, not generic advice." },
@@ -1270,7 +1289,7 @@ function NeedsProject({ division, projects, loading, error, onRetry, onPick, onC
                 <span className="min-w-0 flex-1">
                   <span className="block font-bold tracking-tight">{p.name}</span>
                   <span className="block text-sm text-[var(--dim)]">
-                    {p.type}{[p.location, p.country].filter(Boolean).length ? ` · ${[p.location, p.country].filter(Boolean).join(", ")}` : ""}
+                    {p.type}{placeLabel(p.location, p.country) ? ` · ${placeLabel(p.location, p.country)}` : ""}
                   </span>
                 </span>
                 <span className="text-sm font-bold text-[var(--accent-soft)]">Open {d.name} →</span>

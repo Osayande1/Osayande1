@@ -251,6 +251,27 @@ function isJunction(a: Solid, b: Solid, poly: Pt[]): boolean {
 
 const OPENING_TYPES = /door|window/i;
 
+/**
+ * Horizontal plates — floor slab, roof, foundation — are what other
+ * elements stand on or hang under. A bed on a slab, a wardrobe under
+ * a roof and a wall rising from a foundation share volume with the
+ * plate by construction, exactly as wall corners share a junction;
+ * reporting each as a clash would bury real clashes in noise. Plate
+ * pairs are therefore not clash-checked (Master Directive Phase 1:
+ * furniture placed in the model must coordinate cleanly).
+ */
+const PLATE_TYPES = /^(slab|roof|foundation)/i;
+
+/**
+ * Structural elements cast into or bearing on walls — columns in a
+ * spine wall, beams bearing on partitions, a stair flight against
+ * its enclosing walls — share volume with the wall by construction,
+ * like a door opening but structural. Wall pairs with these types
+ * are not clashes; the same elements against services or furniture
+ * still are.
+ */
+const WALL_EMBEDDED_TYPES = /^(column|beam|stair)/i;
+
 export type ClashRunResult = {
   findings: ClashFinding[];
   solidsChecked: number;
@@ -282,6 +303,9 @@ export function runSolidClash(
       const a = solids[i]!, b = solids[j]!;
       if (a.level !== b.level) continue;
       if (a.kind === "element" && b.kind === "element" && a.discipline === b.discipline) continue;
+      if (PLATE_TYPES.test(a.elementType) || PLATE_TYPES.test(b.elementType)) continue;
+      if ((a.kind === "wall" && WALL_EMBEDDED_TYPES.test(b.elementType))
+        || (b.kind === "wall" && WALL_EMBEDDED_TYPES.test(a.elementType))) continue;
       if (a.kind === "wall" && b.kind === "wall" && a.id === b.id) continue;
       const zOverlap = Math.min(a.z1, b.z1) - Math.max(a.z0, b.z0);
       if (zOverlap <= 0.01) continue;
@@ -331,6 +355,7 @@ export function runSolidClash(
       ? "MEP solids are placed, so duct/pipe clashes were checked in 3D."
       : "No MEP solids with a recorded height are placed, so MEP solid clash could not be checked — place ducts, pipes and plant with heights in Studio/BIM Explorer to check them. MEP routing clash stays roadmap until then.",
     "Rooms are spaces, not solids, and are not clash-checked as solids; the 2D plan clash still covers their footprints.",
+    "Horizontal plates (slab, roof, foundation) are not clash-checked against the elements standing on or under them — that shared volume is construction, not a clash.",
     "Linear runs (pipe/duct recorded with a start point, length and diameter) are checked as oriented solids along their run.",
   ].join(" ");
   return { findings: findings.slice(0, 200), solidsChecked: solids.length, clashesFound, openingsFound, coverageNote };

@@ -412,7 +412,7 @@ function DocumentRow({ doc, reviews, previewing, onPreview, onNewVersion, refres
   return (
     <div className={historical ? "opacity-80" : ""}>
       <div className="flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 grow basis-full sm:basis-0">
           <p className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-[11px] font-bold tracking-wide text-[var(--accent-soft)]">{doc.docNumber}</span>
             <span className="font-bold leading-snug">{doc.name}</span>

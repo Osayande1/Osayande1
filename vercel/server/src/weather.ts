@@ -592,6 +592,7 @@ export async function getProjectWeather(ctx: Ctx, project: Project, site: Site |
       countryCode: project.countryCode,
       jurisdiction: project.jurisdiction,
       timezone: project.timezone,
+      unitSystem: project.unitSystem,
       latitude,
       longitude,
     },

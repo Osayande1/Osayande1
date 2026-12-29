@@ -4,6 +4,7 @@ import { api } from "./api";
 import { AGENT_LIST, AgentAnswer, FirstTakeCard, useAskAgent } from "./Agents";
 import { divisionById } from "./data";
 import { DeleteBtn, ErrorLine, FIELDS } from "./ui";
+import { takePendingQuestion } from "./pendingQuestion";
 import { AiTestSuite } from "./AiTests";
 import { DivisionHeader } from "./DivisionHeader";
 import { DivisionGuide } from "./Guidance";
@@ -28,7 +29,9 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
   const qc = useQueryClient();
   const [agentId, setAgentId] = useState<string>("coordinator");
   const [conversationId, setConversationId] = useState<number | null>(null);
-  const [message, setMessage] = useState("");
+  // A question tapped on Home arrives here as a draft in the input —
+  // prefilled, never sent automatically.
+  const [message, setMessage] = useState(() => takePendingQuestion() ?? "");
   const [error, setError] = useState("");
   const agent = AGENT_LIST.find((a) => a.id === agentId) ?? AGENT_LIST[0]!;
   const project = projects.find((p) => p.id === currentProjectId) ?? null;
@@ -76,6 +79,37 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
     onSelectProject(id); setConversationId(null); setError("");
   };
 
+  /* Building brief → structured requirements (six-phase workflow, Phase 1):
+     a plain-language brief is read into the editable requirements record
+     on the selected project. The chat also answers about it, but the
+     record is what the design is built from — and the owner corrects it
+     in Studio → Workflow before anything is designed from it. */
+  const [briefText, setBriefText] = useState("");
+  const [briefDone, setBriefDone] = useState("");
+  const [briefError, setBriefError] = useState("");
+  const sendBrief = useMutation({
+    mutationFn: async (text: string) => {
+      const draft = await api.parseBrief({ text });
+      if (!projectId) throw new Error("Choose a project first — the requirements belong to a project.");
+      await api.saveRequirements({
+        projectId, briefText: text, buildingType: draft.buildingType, location: draft.location,
+        plot: draft.plot, bedrooms: draft.bedrooms, bathrooms: draft.bathrooms,
+        livingRooms: draft.livingRooms, diningRooms: draft.diningRooms, kitchens: draft.kitchens,
+        studies: draft.studies, storageRooms: draft.storageRooms, utilityRooms: draft.utilityRooms,
+        parkingSpaces: draft.parkingSpaces, outdoor: draft.outdoor, floors: draft.floors,
+        style: draft.style, accessibility: draft.accessibility, lifestyle: draft.lifestyle,
+        budget: draft.budget, budgetText: draft.budgetText,
+        detailsJson: JSON.stringify({ extras: draft.extras }),
+      });
+      return draft;
+    },
+    onSuccess: () => {
+      setBriefDone("Brief saved as structured requirements on this project — open Studio → Workflow to check and correct every line.");
+      setBriefError(""); setBriefText(""); refresh();
+    },
+    onError: (e) => { setBriefError(e instanceof Error ? e.message : "That brief couldn't be saved."); setBriefDone(""); },
+  });
+
   return (
     <div className="mx-auto max-w-6xl px-3 pb-6 pt-3 sm:px-4">
       <div className="mb-3">
@@ -98,6 +132,33 @@ export function IntelligenceChat({ projects, currentProjectId, onSelectProject, 
 
       <div className="mb-3">
         <DivisionGuide divisionId="intelligence" context="standalone" />
+      </div>
+
+      <div className="mb-3 rounded-md border border-[var(--border)] bg-[var(--surface)] px-4 py-3">
+        <p className="text-sm font-bold">Start from a building brief</p>
+        <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--dim)]">
+          Say what you want to build in plain words — “a modern seven-bedroom duplex with two living rooms…” — and ARCHSPHERE reads it into structured requirements on {project ? "this project" : "the project you choose above"}. Check and correct them in Studio → Workflow before designing from them.
+        </p>
+        <form className="mt-2 flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); if (briefText.trim()) sendBrief.mutate(briefText); }}>
+          <textarea value={briefText} onChange={(e) => setBriefText(e.target.value)} rows={2} {...FIELDS.parseBrief.text}
+            className="min-h-11 w-full rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)]"
+            placeholder="I want a modern seven-bedroom duplex with two living rooms…" />
+          <span className="flex flex-wrap gap-2">
+            <button type="submit" disabled={!briefText.trim() || sendBrief.isPending || !projectId}
+              className="min-h-11 rounded-md bg-[var(--accent)] px-4 text-sm font-bold text-[var(--on-accent)] disabled:opacity-40">
+              {sendBrief.isPending ? "Reading the brief…" : "Save brief as requirements"}
+            </button>
+            {projectId && briefDone && (
+              <button type="button" onClick={() => onOpenProjectTab(projectId, "studio")}
+                className="min-h-11 rounded-md border border-[var(--border)] px-4 text-sm font-bold">
+                Open requirements in Studio
+              </button>
+            )}
+          </span>
+        </form>
+        {!projectId && <p className="mt-2 text-xs text-[var(--dim)]">Choose a project above first — requirements belong to a project.</p>}
+        {briefDone && <p role="status" className="mt-2 text-sm font-medium">{briefDone}</p>}
+        {briefError && <ErrorLine error={briefError} />}
       </div>
 
       <button type="button"

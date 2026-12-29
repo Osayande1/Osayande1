@@ -12,8 +12,10 @@ export const inputCls =
   "w-full rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2.5 text-base text-[var(--text)] outline-none transition-colors placeholder:text-[var(--dim)] focus:border-[var(--accent)] focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_14%,transparent)] sm:text-sm";
 /* Sentence-case form label (Phase 6) — mono is for codes/figures. */
 export const labelCls = "block text-[13px] font-semibold text-[var(--dim)]";
+/* Phase 5 — flat primary action: no glow/shadow. Precision Blue is
+   the only accent; the button reads by colour and weight alone. */
 export const primaryBtn =
-  "min-h-11 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)] shadow-[0_8px_22px_color-mix(in_srgb,var(--accent)_18%,transparent)] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-60";
+  "min-h-11 rounded-md bg-[var(--accent)] px-5 text-sm font-bold text-[var(--on-accent)] transition-colors hover:bg-[var(--accent-strong)] disabled:opacity-60";
 export const ghostBtn =
   "min-h-11 rounded-md border border-[var(--border-strong)] bg-[var(--surface-3)] px-4 text-sm font-semibold text-[var(--text)] transition-colors hover:border-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] disabled:opacity-60";
 
@@ -27,7 +29,7 @@ export function Panel({ id, title, sub, action, children, className = "", headCl
     <section id={id} data-panel className={`app-panel scroll-mt-3 ${className}`}>
       <div className={`app-panel-head flex flex-wrap items-start justify-between gap-3 px-4 py-3 ${headClassName}`}>
         <div className="min-w-0">
-          <h3 className="text-base font-bold leading-tight tracking-tight">{title}</h3>
+          <h3 className="text-lg font-bold leading-tight tracking-tight">{title}</h3>
           {sub && <p className="mt-0.5 max-w-3xl text-[13.5px] leading-relaxed text-[var(--dim)]">{sub}</p>}
         </div>
         {action}
@@ -252,7 +254,7 @@ export function Tasks({ divisionId, data, invalidate, starter }: {
   const doneCount = tasks.filter((t) => t.done).length;
 
   return (
-    <div>
+    <div id={`tasks-${divisionId}`}>
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="text-lg font-bold tracking-tight">Tasks</h3>
         {tasks.length > 0 && (

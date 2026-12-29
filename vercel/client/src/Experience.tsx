@@ -6,10 +6,10 @@
  * project record; mood board items, review comments and journey
  * decisions are real saved records, never pre-filled.
  */
-import { useState, type FormEvent } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "./api";
-import { STAGES, fmtDate } from "./data";
+import { STAGES, fmtDate, placeLabel } from "./data";
 import type { Detail } from "./analysis";
 import { DeleteBtn, Empty, ErrorLine, FIELDS, Field, Panel, errMsg, ghostBtn, inputCls, primaryBtn } from "./ui";
 import { RenderView } from "./RenderView";
@@ -24,7 +24,7 @@ export const JOURNEY_STEPS = [
   { step: 3, name: "First Renders", short: "Renders", tab: "studio", stages: [5],
     what: "First 3D renders of the design — day, dusk and night pictures made from the real model, shown for review." },
   { step: 4, name: "Real-time Collaboration", short: "Review", tab: "connect", stages: [5, 6, 7],
-    what: "Walk through the design together in client review and leave comments pinned to rooms. Comments are saved records — the team sees them after a refresh, not live in real time." },
+    what: "Walk through the design together in client review and leave comments pinned to rooms. Comments are saved records — open sessions re-read them automatically every few seconds (near-live by polling, not instant real-time sync)." },
   { step: 5, name: "The Big Reveal", short: "Reveal", tab: "documents", stages: [5, 6, 7],
     what: "The final approved design, translated into blueprints and detailed drawings." },
   { step: 6, name: "Plans / Architectural Phase", short: "Plans", tab: "documents", stages: [6, 7, 8],
@@ -65,8 +65,8 @@ export function currentJourneyStep(data: Detail): number {
 export function JourneyStrip({ data, onStep }: { data: Detail; onStep: (step: number, tab: string) => void }) {
   const current = currentJourneyStep(data);
   return (
-    <nav aria-label="Client journey, 7 steps" className="app-ribbon mt-2 px-2 py-2 sm:px-3">
-      <ol className="grid grid-cols-7 gap-1">
+    <nav aria-label="Client journey, 7 steps" className="app-ribbon mt-2 px-1 py-2 sm:px-3">
+      <ol className="grid grid-cols-7 gap-0.5 sm:gap-1">
         {JOURNEY_STEPS.map((s) => {
           const done = stepDone(data, s.step);
           const isCurrent = s.step === current;
@@ -76,7 +76,7 @@ export function JourneyStrip({ data, onStep }: { data: Detail; onStep: (step: nu
                 aria-current={isCurrent ? "step" : undefined}
                 aria-label={`Step ${s.step}, ${s.name}${done ? ", approved" : isCurrent ? ", current step" : ""}`}
                 style={{ minHeight: "4.25rem" }}
-                className={`flex w-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-md px-1 py-1.5 text-center ${
+                className={`flex w-full min-w-0 flex-col items-center justify-center gap-0.5 rounded-md px-0.5 py-1.5 text-center ${
                   isCurrent
                     ? "bg-[var(--accent)] text-[var(--on-accent)]"
                     : done
@@ -84,7 +84,7 @@ export function JourneyStrip({ data, onStep }: { data: Detail; onStep: (step: nu
                       : "bg-[var(--surface)] text-[var(--dim)] hover:text-[var(--text)]"}`}>
                 <span className="font-mono text-[11px] font-bold">{done ? "✓" : `0${s.step}`}</span>
                 <span className="hidden w-full min-w-0 whitespace-normal break-words text-[10.5px] font-bold leading-tight sm:block">{s.name}</span>
-                <span className="w-full min-w-0 whitespace-normal break-words text-[10px] font-bold leading-tight sm:hidden">{s.short}</span>
+                <span className="w-full min-w-0 whitespace-normal break-words text-[9px] font-bold leading-[1.15] sm:hidden">{s.short}</span>
               </button>
             </li>
           );
@@ -93,6 +93,9 @@ export function JourneyStrip({ data, onStep }: { data: Detail; onStep: (step: nu
       <p className="mt-1.5 px-1 text-xs text-[var(--dim)]">
         Client journey — Step 0{current} of 7: <span className="font-bold text-[var(--text)]">{JOURNEY_STEPS[current - 1]?.name}</span>.
         Tap a step to open its workbench. The 14 professional stages run underneath.
+      </p>
+      <p className="mt-1 px-1 text-xs leading-relaxed text-[var(--dim)]">
+        One journey, not two: the professional stages sit under the same steps — Understand + Align under Concept, Explore under First Renders, Experience under Real-time Collaboration, Consider under The Big Reveal, Connect under Plans, Develop under Handoff. See the full mapping in Studio → Workflow.
       </p>
     </nav>
   );
@@ -324,7 +327,7 @@ export function MoodBoard({ data, invalidate }: { data: Detail; invalidate: () =
       </div>
       <form onSubmit={submit} className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,0.7fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_auto]">
         <Field label="Kind">
-          <select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)} className={inputCls} aria-label="Mood board kind">
+          <select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)} className={`${inputCls} min-h-11`} aria-label="Mood board kind">
             <option value="colour">Colour</option>
             <option value="material">Material</option>
             <option value="style">Style</option>
@@ -383,7 +386,7 @@ export function ReviewComments({ data, invalidate, compact = false }: {
         <p className="mt-1.5 text-sm leading-relaxed text-[var(--dim)]">
           No comments yet. In client review the client walks through the design and taps a
           room to say “I like this kitchen” or “Change this window” — the comment is saved
-          here for the team to see after a refresh, not live in real time.
+          here for the team — open sessions pick it up automatically within a few seconds, near-live by polling rather than instant real-time sync.
         </p>
       ) : (
         <ul className="mt-2 space-y-2">
@@ -430,6 +433,26 @@ export function ReviewComments({ data, invalidate, compact = false }: {
 /** Client review: walk the real model, pin a saved comment to a room. */
 export function ClientReviewPanel({ data, invalidate }: { data: Detail; invalidate: () => void }) {
   const p = data.project!;
+  /* Phase 5 near-live: re-read the LIVE state every few seconds and
+     refresh this panel when a new comment lands, so Connect shows
+     session comments automatically — polling, not instant sync. */
+  const livePoll = useQuery({
+    queryKey: ["live-state", p.id],
+    queryFn: () => api.getLiveState({ projectId: p.id }),
+    refetchInterval: 5000,
+  });
+  const knownCommentIds = useRef<Set<number> | null>(null);
+  useEffect(() => {
+    const ids = new Set((livePoll.data?.comments ?? []).map((c) => c.id));
+    if (knownCommentIds.current === null) {
+      knownCommentIds.current = new Set(data.reviewComments.map((c) => c.id));
+      return;
+    }
+    const hasNew = [...ids].some((id) => !knownCommentIds.current!.has(id));
+    knownCommentIds.current = new Set([...knownCommentIds.current, ...ids]);
+    if (hasNew) invalidate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [livePoll.data]);
   const tools = useTools(p.id);
   const elements = tools.data?.elements ?? [];
   const [roomId, setRoomId] = useState<string>("");
@@ -448,7 +471,7 @@ export function ClientReviewPanel({ data, invalidate }: { data: Detail; invalida
         viewLabel, authorName: author.trim(), body: body.trim(),
       });
     },
-    onSuccess: () => { setBody(""); setError(""); setDone("Comment saved as a record — the architect and team will see it here in Connect after they refresh. Comments are not delivered live in real time."); },
+    onSuccess: () => { setBody(""); setError(""); setDone("Comment saved as a record — open sessions see it within a few seconds by automatic refresh (near-live by polling, not instant real-time sync)."); },
     onError: (e) => { setDone(""); setError(errMsg(e, "That comment couldn't be saved.")); },
     onSettled: invalidate,
   });
@@ -462,7 +485,7 @@ export function ClientReviewPanel({ data, invalidate }: { data: Detail; invalida
 
   return (
     <Panel id="connect-client-review" title="Client review"
-      sub="The client opens the project, walks through it in day, dusk or night light, plays the guided in-app video tour, and leaves comments pinned to rooms. Comments are saved records, not live in real time — the team sees each one here after a refresh.">
+      sub="The client opens the project, walks through it in day, dusk or night light, plays the guided in-app tour (interactive — not a video file), and leaves comments pinned to rooms. Comments are saved records — open sessions re-read them automatically every few seconds, near-live by polling rather than instant real-time sync.">
       <div className="mt-3">
         {data.rooms.length ? (
           <RenderView data={data} elements={elements} heightClass="h-[min(52dvh,440px)]" />
@@ -475,15 +498,15 @@ export function ClientReviewPanel({ data, invalidate }: { data: Detail; invalida
       </div>
       <form onSubmit={submit} className="mt-4 grid gap-2 sm:grid-cols-2">
         <Field label="Pin the comment to">
-          <select value={roomId} onChange={(e) => setRoomId(e.target.value)} className={inputCls} aria-label="Room for this comment">
+          <select value={roomId} onChange={(e) => setRoomId(e.target.value)} className={`${inputCls} min-h-11`} aria-label="Room for this comment">
             <option value="">Whole project / this view</option>
             {data.rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
           </select>
         </Field>
         <Field label="View">
-          <select value={viewLabel} onChange={(e) => setViewLabel(e.target.value)} className={inputCls} aria-label="View for this comment">
+          <select value={viewLabel} onChange={(e) => setViewLabel(e.target.value)} className={`${inputCls} min-h-11`} aria-label="View for this comment">
             <option>Walkthrough</option>
-            <option>Guided video tour (in-app)</option>
+            <option>Guided tour (interactive, in-app)</option>
             <option>Day picture</option>
             <option>Dusk picture</option>
             <option>Night picture</option>
@@ -522,12 +545,12 @@ export function ProjectHero({ data, goTab }: { data: Detail; goTab: (t: string) 
   const p = data.project!;
   const tools = useTools(p.id);
   const elements = tools.data?.elements ?? [];
-  const place = [p.location, p.jurisdiction, p.country].filter(Boolean).join(", ");
+  const place = placeLabel(p.location, p.country);
   const story = [
     `A ${p.type.toLowerCase()}${place ? ` in ${place}` : ""}${p.client ? `, for ${p.client}` : ""}.`,
     p.description && !p.description.startsWith("TEST PROJECT") ? p.description : "",
     data.rooms.length
-      ? `The design is modelled with ${data.rooms.length} spaces${p.floors ? ` over ${p.floors} floor${p.floors === 1 ? "" : "s"}` : ""} — walk through it below, see it at dusk and at night, or play the guided video tour.`
+      ? `The design is modelled with ${data.rooms.length} spaces${p.floors ? ` over ${p.floors} floor${p.floors === 1 ? "" : "s"}` : ""} — walk through it below, see it at dusk and at night, or play the guided tour.`
       : "The design has not been modelled yet — open Studio to draw the first spaces, and this page becomes its picture-led home.",
   ].filter(Boolean).join(" ");
 
@@ -565,7 +588,7 @@ export function ProjectHero({ data, goTab }: { data: Detail; goTab: (t: string) 
             <ProjectCover project={p} className="h-56 sm:h-72" rounded="rounded-xl" />
             <p className="mt-2 text-[13px] text-[var(--dim)]">
               Concept visual for this project type — an illustration, not a photograph. Model the
-              design in Studio and the real 3D hero, gallery and guided in-app video tour appear here.
+              design in Studio and the real 3D hero, gallery and guided in-app tour appear here.
             </p>
           </>
         )}

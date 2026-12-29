@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
-import { STAGES, compactMoney, daysFrom, dueLabel, floorName, fmtDate, money } from "./data";
+import { STAGES, compactMoney, daysFrom, dueLabel, floorName, fmtDate, money, placeLabel } from "./data";
 import { boqSummary, coordinationFlags, gfaOf, type Detail } from "./analysis";
 import { HealthChip, type Rag } from "./ui";
 import { Model3D, useTools } from "./tools";
@@ -125,7 +125,7 @@ export function ProjectStructure({ data, invalidate, goTab }: {
             <p className="text-xs font-semibold text-[var(--accent-soft)]">
               Project structure · {p.type}
               {[p.location, p.country].filter(Boolean).length
-                ? ` · ${[p.location, p.country].filter(Boolean).join(", ")}` : ""}
+                ? ` · ${placeLabel(p.location, p.country)}` : ""}
             </p>
             <h2 className="break-words text-lg font-bold leading-tight tracking-tight">{p.name}</h2>
             <p className="mt-0.5 hidden text-[13px] leading-relaxed text-[var(--dim)] xl:block">
@@ -199,7 +199,7 @@ export function ProjectStructure({ data, invalidate, goTab }: {
               <h3 className="font-bold tracking-tight">{p.name}</h3>
               <input aria-label="Find a space in the model tree" value={treeQuery}
                 onChange={(e) => setTreeQuery(e.target.value)} placeholder="Find a space…"
-                className="mt-2.5 min-h-10 w-full rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm outline-none placeholder:text-[var(--dim)] focus:border-[var(--accent)]" />
+                className="mt-2.5 min-h-11 w-full rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-sm outline-none placeholder:text-[var(--dim)] focus:border-[var(--accent)]" />
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
               {data.rooms.length === 0 ? (
@@ -402,7 +402,7 @@ export function ProjectStructure({ data, invalidate, goTab }: {
                 <dl className="divide-y divide-[var(--border)] px-4 text-sm">
                   {([
                     ["Type", p.type],
-                    ["Location", [p.location, p.jurisdiction, p.country].filter(Boolean).join(", ") || "Not set"],
+                    ["Location", placeLabel(p.location, p.country) || "Not set"],
                     ["Coordinates", p.latitude != null && p.longitude != null
                       ? `${p.latitude.toFixed(4)}, ${p.longitude.toFixed(4)}` : "Not recorded"],
                     ["Type profile", profileHeadline(p.type, p.profileData, p.floors) || "Not recorded"],

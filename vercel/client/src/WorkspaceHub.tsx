@@ -1,4 +1,4 @@
-import { DIVISIONS, STAGES, fmtDate } from "./data";
+import { DIVISIONS, STAGES, fmtDate, placeLabel } from "./data";
 import { AppIcon, divisionIcon } from "./AppIcons";
 import { DIVISION_ART } from "./DivisionHeader";
 import { divisionGuide } from "./Guidance";
@@ -66,7 +66,7 @@ export function WorkspaceHub({
     if (current) onOpenTab(current.id, division);
     else onOpenDivision(division);
   };
-  const place = (p: HubProject) => [p.location, p.country].filter(Boolean).join(", ") || "Place not set";
+  const place = (p: HubProject) => placeLabel(p.location, p.country) || "Place not set";
   const stageName = (p: HubProject) =>
     p.currentStage != null && STAGES[p.currentStage] ? STAGES[p.currentStage]!.name : null;
 

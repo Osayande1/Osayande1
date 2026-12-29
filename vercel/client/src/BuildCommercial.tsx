@@ -1,7 +1,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { api } from "./api";
-import { boqSectionsForType, compactMoney, fmtDate, money } from "./data";
+import { boqSectionsForType, compactMoney, fmtDate, money, placeLabel } from "./data";
 import { boqSummary, type Detail } from "./analysis";
 import {
   DeleteBtn, Empty, ErrorLine, Field, Panel, ProgressBar, Stats, errMsg, ghostBtn, inputCls, primaryBtn, FIELDS,
@@ -440,7 +440,7 @@ function SiteReport({ data, o, contract, field, rfis, changes }: {
   const overdue = openTasks.filter((t) => t.dueDate && t.dueDate < data.today);
   const report = [
     `SITE REPORT — ${p.name.toUpperCase()}`,
-    `${[p.location, p.country].filter(Boolean).join(", ")}${p.client ? ` · Client: ${p.client}` : ""}`,
+    `${placeLabel(p.location, p.country)}${p.client ? ` · Client: ${p.client}` : ""}`,
     `Period ${fmtDate(since)} to ${fmtDate(data.today)}`,
     ``,
     `1. PROGRESS`,

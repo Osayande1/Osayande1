@@ -203,6 +203,12 @@ function ImpactTrail({ data, projectId, invalidate, goTab }: {
   return (
     <Panel title="Impact trail"
       sub="What changed, what it touched, who approved it, when — and what is still pending. Derived views update themselves; priced, issued and approved records wait for a named person.">
+      {/* Plain one-line summary of the trail, above the filters: what changed,
+          and the one thing to understand — nothing downstream has moved yet
+          until each named person below has checked their area. */}
+      <p className="mt-3 rounded-md border border-[color-mix(in_srgb,var(--accent)_35%,transparent)] bg-[color-mix(in_srgb,var(--accent)_7%,transparent)] px-3.5 py-2.5 text-[13px] font-bold leading-relaxed">
+        One window got wider. Nothing has changed yet — each area below must be checked by its named person first.
+      </p>
       <div className="mt-4 grid gap-2 sm:grid-cols-[minmax(0,1fr)_180px_180px]">
         <input aria-label="Search the impact trail" value={query} onChange={(e) => setQuery(e.target.value)}
           placeholder="Search changes, areas, people…" className={inputCls} />

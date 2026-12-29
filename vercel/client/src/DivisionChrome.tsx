@@ -63,15 +63,15 @@ export function RailSection({ label, children }: { label: string; children: Reac
   );
 }
 
-export function TreeButton({ label, meta, active, badge, dim, onClick, onDoubleClick, title }: {
-  label: string; meta?: string; active?: boolean; badge?: string; dim?: boolean;
+export function TreeButton({ label, meta, active, badge, dim, indent, onClick, onDoubleClick, title }: {
+  label: string; meta?: string; active?: boolean; badge?: string; dim?: boolean; indent?: boolean;
   onClick: () => void; onDoubleClick?: () => void; title?: string;
 }) {
   return (
     <li>
       <button type="button" onClick={onClick} onDoubleClick={onDoubleClick} aria-pressed={active}
         title={title ?? (onDoubleClick ? `${label} — double-click to open` : label)}
-        className={`flex min-h-9 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] leading-tight transition-colors ${
+        className={`flex min-h-9 w-full items-center gap-2 rounded-md ${indent ? "pl-6 pr-2" : "px-2"} py-1.5 text-left text-[13px] leading-tight transition-colors ${
           active
             ? "bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] font-bold text-[var(--text)] shadow-[inset_2px_0_0_var(--accent)]"
             : dim ? "text-[var(--dim)] hover:bg-[var(--surface-3)] hover:text-[var(--text)]"

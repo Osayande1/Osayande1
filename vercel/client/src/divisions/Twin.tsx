@@ -5,11 +5,12 @@ import { assetSystemsForType, compactMoney, daysFrom, dueLabel, fmtDate, money }
 import type { Detail } from "../analysis";
 import { DeleteBtn, Empty, ErrorLine, FIELDS, Field, Panel, errMsg, ghostBtn, inputCls, primaryBtn } from "../ui";
 import {
-  InspectorPanel, InspectorRows, KpiStrip, RailPanel, RailSection, TreeButton,
+  InspectorPanel, InspectorRows, KpiStrip, RailPanel, RailSection, SegmentedTabs, TreeButton,
   ViewerStatusBar, Workbench, jumpTo,
 } from "../DivisionChrome";
 import { Model3D, useTools } from "../tools";
 import { RenderView } from "../RenderView";
+import { BuildingPassportPanel, PerformancePanel } from "../Lifecycle";
 
 type Asset = Detail["assets"][number];
 const CONDITION: Record<Asset["condition"], string> = {
@@ -34,6 +35,7 @@ export function TwinDivision({ data, invalidate, goTab }: {
   const [focusInstance, setFocusInstance] = useState(false);
   const [asOf, setAsOf] = useState(data.today);
   const [widgets, setWidgets] = useState<Set<string>>(new Set(["tree"]));
+  const [section, setSection] = useState("model");
 
   const overdue = assets.filter((a) => a.nextService && a.nextService < data.today);
   const dueSoon = assets.filter((a) => a.nextService && a.nextService >= data.today && daysFrom(data.today, a.nextService) <= 30);
@@ -78,13 +80,32 @@ export function TwinDivision({ data, invalidate, goTab }: {
         { label: "Maintenance spend", value: spend ? compactMoney(p.currency, spend) : "—", note: scheduled.length ? `${scheduled.length} visit${scheduled.length === 1 ? "" : "s"} scheduled` : "Recorded cost to date" },
       ]} />
 
+      {/* Phase 4 — Twin is operations-after-construction, kept separate
+          from Build and Engineering: the building as it runs, its assets
+          and their service rhythm, then the passport and the performance
+          lessons. Secondary panels collapse; nothing here schedules
+          construction work. */}
+      <SegmentedTabs label="Twin sections" active={section}
+        tabs={[
+          { id: "model", label: "Building model" },
+          { id: "assets", label: "Assets", badge: String(assets.length) },
+          { id: "maintenance", label: "Maintenance history" },
+          { id: "passport", label: "Building passport" },
+          { id: "performance", label: "Performance" },
+        ]}
+        onPick={(id) => {
+          setSection(id);
+          jumpTo(id === "model" ? "twin-model" : id === "assets" ? "twin-assets"
+            : id === "maintenance" ? "twin-maintenance" : id === "passport" ? "twin-passport" : "twin-performance");
+        }} />
+
       {/* The building model is Twin's central visual: the same real model
           Studio drew, read here as the operating asset. An empty model
           stays honestly empty and points at where to build it. */}
       <Panel id="twin-model" title="Building model — the twin, in real light"
         sub={data.rooms.length
-          ? `${p.name} as modelled in Studio, with ${assets.length} registered asset${assets.length === 1 ? "" : "s"}${overdue.length ? ` and ${overdue.length} service${overdue.length === 1 ? "" : "s"} overdue` : ""}. See it in day, dusk and night light with real materials and shadows, walk through it at eye height, or play the guided video tour — then work the register and tree below.`
-          : "No model has been brought across yet, so there is no twin to show — it is never drawn from imagination. Model the building in Studio, register its assets below, and the twin stands here."}
+          ? "The twin in day, dusk and night light. Walk through it, play the guided tour, or make a picture."
+          : "No model yet — model the building in Studio and the twin stands here."}
         action={goTab ? (
           <button type="button" onClick={() => goTab("studio")} className={ghostBtn}>
             {data.rooms.length ? "Open in Studio →" : "Model it in Studio →"}
@@ -297,12 +318,12 @@ export function TwinDivision({ data, invalidate, goTab }: {
         </>} />
 
       {data.maintenance.length > 0 && (
-        <Panel title="Maintenance history" sub="Every service, repair and inspection across the building, newest first.">
+        <Panel id="twin-maintenance" title="Maintenance history" sub="Every service, repair and inspection across the building, newest first.">
           <ul className="mt-3 divide-y divide-[var(--border)]">
             {data.maintenance.slice(0, 15).map((m) => (
               <li key={m.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2.5 text-sm">
                 <span className="font-mono text-xs text-[var(--dim)]">{fmtDate(m.date).toUpperCase()}</span>
-                <span className="min-w-0 flex-1">
+                <span className="min-w-0 grow basis-full sm:basis-0">
                   <span className="font-semibold">{assets.find((a) => a.id === m.assetId)?.name ?? "Removed asset"}</span>
                   <span className="text-[var(--dim)]"> · {m.kind}{m.status === "scheduled" ? " (scheduled)" : ""}{m.notes ? ` — ${m.notes}` : ""}</span>
                 </span>
@@ -312,6 +333,33 @@ export function TwinDivision({ data, invalidate, goTab }: {
           </ul>
         </Panel>
       )}
+
+      {/* Global Directive Phase 6 — Building Lifecycle Intelligence:
+          the Building Passport (the building's secure digital record
+          into operation) and Building Performance Intelligence (the
+          Design → Occupancy → Performance → Lessons loop), both drawn
+          from the same project record. Secondary to the assets above,
+          so each collapses without hiding anything. */}
+      <div id="twin-passport" className="scroll-mt-3">
+        <details className="app-panel px-4 py-3" open aria-label="Building passport">
+          <summary className="cursor-pointer text-sm font-bold leading-snug">
+            Building passport — the building's digital record into operation
+          </summary>
+          <div className="mt-3">
+            <BuildingPassportPanel projectId={p.id} invalidate={invalidate} />
+          </div>
+        </details>
+      </div>
+      <div id="twin-performance" className="scroll-mt-3">
+        <details className="app-panel px-4 py-3" open aria-label="Building performance">
+          <summary className="cursor-pointer text-sm font-bold leading-snug">
+            Building performance — what the occupied building teaches the next design
+          </summary>
+          <div className="mt-3">
+            <PerformancePanel projectId={p.id} invalidate={invalidate} />
+          </div>
+        </details>
+      </div>
     </div>
   );
 }
@@ -354,7 +402,7 @@ function AssetCard({ asset: a, data, invalidate, onEdit }: {
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-semibold text-[var(--accent)]">{a.system}</span>
         <span className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${CONDITION[a.condition]}`}>{a.condition.toUpperCase()}</span>
-        <span className="min-w-0 flex-1 font-semibold">{a.name}</span>
+        <span className="min-w-0 grow basis-full font-semibold sm:basis-0">{a.name}</span>
         <button type="button" onClick={onEdit} className="min-h-9 px-2 font-mono text-xs text-[var(--accent)]">Edit</button>
         <DeleteBtn label={`Delete asset ${a.name}`} onClick={() => removeAsset.mutate()} />
       </div>
@@ -408,8 +456,8 @@ function AssetCard({ asset: a, data, invalidate, onEdit }: {
               {history.map((m) => (
                 <li key={m.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
                   <span className="font-mono text-xs text-[var(--dim)]">{fmtDate(m.date).toUpperCase()}</span>
-                  <span className="min-w-0 flex-1">{m.kind}{m.notes ? ` — ${m.notes}` : ""}</span>
-                  {m.cost != null && <span className="font-mono text-xs">{money(p.currency, m.cost)}</span>}
+                  <span className="min-w-0 grow basis-full sm:basis-0">{m.kind}{m.notes ? ` — ${m.notes}` : ""}</span>
+                  {m.cost != null && <span className="shrink-0 whitespace-nowrap font-mono text-xs">{money(p.currency, m.cost)}</span>}
                   <button type="button" onClick={() => toggleLog.mutate(m)}
                     className={`min-h-8 rounded-full px-2.5 font-mono text-[11px] font-bold ${m.status === "done" ? "bg-[color-mix(in_srgb,var(--success)_15%,transparent)] text-[var(--success)]" : "bg-[color-mix(in_srgb,var(--amber)_15%,transparent)] text-[var(--warning-text)]"}`}>
                     {m.status.toUpperCase()}

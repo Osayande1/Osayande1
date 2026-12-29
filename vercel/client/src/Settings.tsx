@@ -4,7 +4,7 @@ import { api } from "./api";
 import {
   EmailVerificationPanel, MfaAccountPanel, PROFESSIONS, ProviderLinksPanel, type AppUser,
 } from "./Auth";
-import type { ThemeChoice, ThemePref } from "./App";
+import type { SettingsCategory, ThemeChoice, ThemePref } from "./App";
 import { AppIcon, type AppIconName } from "./AppIcons";
 import { blueWhiteVars } from "./brand";
 import { COUNTRIES, CURRENCIES, currencyName } from "./global";
@@ -34,9 +34,7 @@ import { ErrorLine, FIELDS, errMsg, inputCls, labelCls } from "./ui";
  * labelled on the roadmap, never shown as a working control.
  */
 
-type CategoryId =
-  | "account" | "workspace" | "team" | "notifications"
-  | "security" | "integrations" | "billing" | "preferences";
+type CategoryId = SettingsCategory;
 
 const CATEGORIES: { id: CategoryId; label: string; detail: string; icon: AppIconName }[] = [
   { id: "account", label: "My Account", icon: "user",
@@ -59,6 +57,7 @@ const CATEGORIES: { id: CategoryId; label: string; detail: string; icon: AppIcon
 
 export function SettingsPage({
   choice, resolved, onChoose, prefs, onPrefs, user, isOwner, onNavigate, onSignOut, onUser,
+  initialCategory = null, onCategoryChange,
 }: {
   choice: ThemeChoice;
   resolved: ThemePref;
@@ -70,8 +69,21 @@ export function SettingsPage({
   onNavigate: (target: string) => void;
   onSignOut: () => void;
   onUser: (user: AppUser) => void;
+  /** Deep link / direct tap target (e.g. Security from the profile menu
+      or More sheet): that category opens as its own screen at once. */
+  initialCategory?: CategoryId | null;
+  onCategoryChange?: (category: CategoryId | null) => void;
 }) {
-  const [category, setCategory] = useState<CategoryId>("account");
+  const [category, setCategory] = useState<CategoryId>(initialCategory ?? "account");
+  /* Phone/tablet (<lg): Settings is a list first; tapping an item opens
+     that item as its OWN screen (list hidden, its own heading, Back to
+     the list). It never leaves the list on top with the content buried
+     below the fold — the 2026-12-29 report. Desktop keeps list + panel. */
+  const [open, setOpen] = useState<boolean>(initialCategory != null);
+  useEffect(() => {
+    if (initialCategory) { setCategory(initialCategory); setOpen(true); }
+    else setOpen(false);
+  }, [initialCategory]);
   const [savedNote, setSavedNote] = useState("");
 
   const savePrefs = async (next: UserPrefs, what: string) => {
@@ -85,20 +97,23 @@ export function SettingsPage({
 
   const pick = (id: CategoryId) => {
     setCategory(id);
-    // On phone the cards sit above the content — bring the chosen
-    // category into view so the tap visibly lands somewhere.
-    if (window.innerWidth < 1024) {
-      window.setTimeout(() => {
-        document.getElementById("settings-category-content")
-          ?.scrollIntoView({ behavior: "smooth", block: "start" });
-      }, 30);
-    }
+    setOpen(true);
+    onCategoryChange?.(id);
+    document.getElementById("app-scroll")?.scrollTo({ top: 0 });
   };
+  const backToList = () => {
+    setOpen(false);
+    onCategoryChange?.(null);
+    document.getElementById("app-scroll")?.scrollTo({ top: 0 });
+  };
+  const current = CATEGORIES.find((c) => c.id === category) ?? CATEGORIES[0]!;
 
   return (
     <div style={blueWhiteVars(resolved)} className="min-h-full bg-[var(--bg)] text-[var(--text)]">
       <div className="mx-auto max-w-6xl px-3 pb-10 pt-3 sm:px-4">
-        <header className="overflow-hidden rounded-xl bg-[linear-gradient(135deg,#102A56_0%,#16335F_70%,#1D4076_100%)] px-5 py-5 text-[#F7FAFF] shadow-[0_4px_24px_rgba(16,42,86,0.28)] sm:px-6">
+        {/* Phase 5 — flat Deep Architectural Blue header: no gradient,
+            no heavy shadow. The colour itself is the brand surface. */}
+        <header className={`overflow-hidden rounded-xl bg-[#102A56] px-5 py-5 text-[#F7FAFF] sm:px-6 ${open ? "hidden lg:block" : ""}`}>
           <p className="text-xs font-bold tracking-[0.14em] text-[#8FB6FF]">ARCHSPHERE</p>
           <h1 className="mt-1 text-[26px] font-bold leading-tight tracking-tight sm:text-3xl">Settings</h1>
           <p className="mt-1 max-w-2xl text-[15px] leading-relaxed text-[#F7FAFF]/85">
@@ -114,17 +129,17 @@ export function SettingsPage({
         </header>
 
         <div className="mt-3 grid items-start gap-3 lg:grid-cols-[300px_minmax(0,1fr)]">
-          <nav aria-label="Settings categories">
-            <ul className="grid grid-cols-2 gap-2 lg:flex lg:flex-col">
+          <nav aria-label="Settings categories" className={open ? "hidden lg:block" : ""}>
+            <ul className="flex flex-col gap-2">
               {CATEGORIES.map((c) => {
                 const selected = category === c.id;
                 return (
                   <li key={c.id}>
                     <button type="button" onClick={() => pick(c.id)} aria-pressed={selected}
                       aria-label={`${c.label}. ${c.detail}`}
-                      className={`flex min-h-16 w-full flex-col items-start gap-2.5 rounded-xl border p-3.5 text-left transition-colors lg:flex-row lg:gap-3 ${
+                      className={`flex min-h-16 w-full flex-row items-start gap-3 rounded-xl border p-3.5 text-left transition-colors ${
                         selected
-                          ? "border-[#2563EB] bg-[var(--surface-2)] shadow-[0_2px_12px_rgba(37,99,235,0.18)]"
+                          ? "border-[#2563EB] bg-[var(--surface-2)]"
                           : "border-[var(--border)] bg-[var(--surface)] hover:border-[#2563EB]"
                       }`}>
                       <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${
@@ -136,7 +151,7 @@ export function SettingsPage({
                         <span className="block text-sm font-bold leading-tight">{c.label}</span>
                         <span className="mt-0.5 block whitespace-normal break-words text-[12.5px] leading-snug text-[var(--dim)]">{c.detail}</span>
                       </span>
-                      <AppIcon name="chevron" className={`ml-auto mt-1 hidden h-4 w-4 shrink-0 lg:block ${selected ? "text-[#2563EB]" : "text-[var(--faint)]"}`} />
+                      <AppIcon name="chevron" className={`ml-auto mt-1 h-4 w-4 shrink-0 ${selected ? "text-[#2563EB]" : "text-[var(--faint)]"}`} />
                     </button>
                   </li>
                 );
@@ -144,7 +159,23 @@ export function SettingsPage({
             </ul>
           </nav>
 
-          <div id="settings-category-content" className="min-w-0 scroll-mt-3 space-y-3">
+          <div id="settings-category-content" className={`min-w-0 scroll-mt-3 space-y-3 ${open ? "" : "hidden lg:block"}`}>
+            <div className="app-panel px-4 py-4 sm:px-5">
+              <button type="button" onClick={backToList} aria-label="Back to Settings list"
+                className="mb-3 flex min-h-11 items-center gap-1.5 rounded-md border border-[var(--border)] px-3.5 text-sm font-bold text-[var(--accent-soft)] lg:hidden">
+                <AppIcon name="chevron" className="h-4 w-4 rotate-180" /> Back to Settings
+              </button>
+              <div className="flex items-start gap-3">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-[#2563EB] text-white" aria-hidden>
+                  <AppIcon name={current.icon} className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold tracking-[0.12em] text-[var(--accent-soft)]">SETTINGS</p>
+                  <h2 className="page-title">{current.label}</h2>
+                  <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--dim)]">{current.detail}</p>
+                </div>
+              </div>
+            </div>
             {category === "account" && (
               <MyAccountSection user={user} isOwner={isOwner} onUser={onUser}
                 onSignOut={onSignOut} onNavigate={onNavigate} />
@@ -761,6 +792,26 @@ function NotificationsSection({ prefs, user, onChange }: {
             ? `${counts.length} notification${counts.length === 1 ? "" : "s"} currently reach you in the next 30 days with these settings. Turn a kind off and its items leave the bell immediately.`
             : "Nothing currently reaches you in the next 30 days with these settings — an empty list means nothing dated or pending, never a hidden backlog."}
       </p>
+      {!dashboard.isPending && counts.length > 0 && (
+        <div className="mt-4">
+          <h3 className="font-bold">Your notifications now</h3>
+          <ul className="mt-2 divide-y divide-[var(--border)]">
+            {counts.slice(0, 10).map((n) => (
+              <li key={n.key} className="py-2.5">
+                <p className="font-semibold leading-snug">{n.title}</p>
+                <p className="mt-0.5 text-[13px] leading-snug text-[var(--dim)]">
+                  {n.projectName}{n.date ? ` · ${fmtDate(n.date)}` : ""}
+                  {n.severity === "overdue" ? " · overdue" : n.severity === "soon" ? " · due soon" : ""}
+                  {n.test ? " · TEST PROJECT" : ""}
+                </p>
+              </li>
+            ))}
+          </ul>
+          {counts.length > 10 && (
+            <p className="mt-1 text-[13px] text-[var(--dim)]">Showing the first 10 of {counts.length} — the bell holds the full list.</p>
+          )}
+        </div>
+      )}
       <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
         These toggles govern in-app notifications. Email is used for
         verification and password-reset codes when a provider is connected;

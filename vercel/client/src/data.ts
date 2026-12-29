@@ -187,6 +187,23 @@ export function setFormatPrefs(prefs: { language: string; units: "metric" | "imp
 }
 export function currentUnits(): "metric" | "imperial" { return formatUnits; }
 
+/** One clean "City, Country" display from the recorded place fields.
+    The record keeps location ("Lagos, Nigeria"), jurisdiction ("Lagos State,
+    Nigeria") and country ("Nigeria") separately, and joining all three
+    repeated the country — "Lagos, Nigeria, Lagos State, Nigeria, Nigeria".
+    The display uses location + country only, dropping any comma-part that
+    already appears (case-insensitive), so it reads "Lagos, Nigeria". The
+    jurisdiction stays in the record; it is detail, not the display name. */
+export function placeLabel(location?: string | null, country?: string | null): string {
+  const parts: string[] = [];
+  for (const raw of [location ?? "", country ?? ""]) {
+    for (const part of raw.split(",").map((p) => p.trim()).filter(Boolean)) {
+      if (!parts.some((p) => p.toLowerCase() === part.toLowerCase())) parts.push(part);
+    }
+  }
+  return parts.join(", ");
+}
+
 export function money(currency: string, value: number): string {
   try {
     return new Intl.NumberFormat(formatLocale, {

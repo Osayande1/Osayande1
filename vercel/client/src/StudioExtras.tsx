@@ -615,6 +615,16 @@ export function MassingAndLibrary({ data, invalidate }: { data: Detail; invalida
       <DarkPanel kicker="Quick massing · before the plan"
         title="How big can this be?"
         sub="TestFit's first question, answered with your setbacks and caps. Nothing here writes to the model until you draw it.">
+        {/* Unmistakable on-screen label, attached to the top of the model
+            itself: the badges inside the view say CONCEPT MASSING and
+            REALISTIC, and the blue block with a flat brown roof can still be
+            read as the house. This strip sits directly on the model view, so
+            it is seen before any scrolling — it is a plain strip above the
+            viewport (not an overlay), so it never covers the view's own
+            badges or controls. */}
+        <p className="rounded-t-lg border border-[color-mix(in_srgb,var(--amber)_55%,transparent)] border-b-0 bg-[color-mix(in_srgb,var(--amber)_22%,var(--surface))] px-3 py-2 text-center text-[13px] font-bold leading-snug text-[var(--warning-text)]">
+          Concept massing only — size and shape, not the real house.
+        </p>
         <Model3D rooms={massRooms} height="h-64" floorHeight={m.floorHeight} interactive status="CONCEPT MASSING"
           label={`Massing study, ${m.width} by ${m.length} metres, ${m.floors} floors`} />
         <div className="mt-4 grid gap-3 sm:grid-cols-2">

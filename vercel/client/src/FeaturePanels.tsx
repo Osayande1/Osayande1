@@ -340,8 +340,9 @@ export function StudioControlRoom({ data, goTab }: Props) {
       code: `A-${101 + Math.max(0, f)}`, name: `Floor plan — ${floorName(f)}`,
       ready: true, note: `${data.rooms.filter((r) => r.floor === f).length} spaces at true scale`,
     })),
-    { code: "A-201–203", name: "Elevations", ready: data.rooms.length > 0, note: data.rooms.length ? "From modelled heights and footprint" : "Needs a model first" },
-    { code: "A-301", name: "Section", ready: data.rooms.length > 0, note: data.rooms.length ? "Cut through the modelled spaces" : "Needs a model first" },
+    { code: "A-110", name: "Roof plan", ready: data.rooms.length > 0, note: data.rooms.length ? "Ridge, eaves and falls from the recorded roof form" : "Needs a model first" },
+    { code: "A-201–203", name: "Elevations", ready: data.rooms.length > 0, note: data.rooms.length ? "Recorded windows/doors drawn on their own face, with dimensions" : "Needs a model first" },
+    { code: "A-301", name: "Section", ready: data.rooms.length > 0, note: data.rooms.length ? "Ceiling heights, furniture and person scale at the cut" : "Needs a model first" },
   ];
 
   return (

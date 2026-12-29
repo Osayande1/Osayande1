@@ -341,6 +341,26 @@ export function AuthScreen({ mode, theme, themeChoice, onToggleTheme, onMode, on
               ))}
             </div>
             )}
+            {/* No Google/Apple button here means neither provider is set
+                up on this host — say so plainly, with the live app where
+                Google sign-in works, instead of leaving the user hunting
+                for a button that cannot work in this workspace copy.
+                Only once the provider status has actually loaded, so the
+                live app never flashes this note. */}
+            {!forgot && !mfaStep && !signupNotice && authProviders.data
+              && !authProviders.data.googleConfigured
+              && !authProviders.data.appleConfigured && (
+              <p role="note"
+                className="mt-3 rounded-md border border-[color-mix(in_srgb,var(--accent)_45%,transparent)] bg-[var(--surface-2)] px-3.5 py-3 text-sm font-semibold leading-relaxed text-[var(--text)]">
+                Google sign-in is not set up in this workspace copy. It works on
+                the live app:
+                <a href="https://archsphere-odj2.vercel.app" target="_blank" rel="noreferrer"
+                  className="my-0.5 block break-all font-bold text-[var(--accent-soft)] underline underline-offset-2">
+                  https://archsphere-odj2.vercel.app
+                </a>
+                — sign in there with Google. Here, sign in with your email and password.
+              </p>
+            )}
           </div>
 
           <form className="space-y-4 px-4 py-5 sm:px-5" onSubmit={onSubmit} noValidate>

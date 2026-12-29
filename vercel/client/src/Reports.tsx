@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
-import { STAGES, fmtDate, money } from "./data";
+import { STAGES, fmtDate, money, placeLabel } from "./data";
 import { boqSummary, coordinationFlags, gfaOf, type Detail } from "./analysis";
 import { PdfBuilder } from "./pdf";
 import { Panel } from "./ui";
@@ -124,7 +124,7 @@ function downloadReport(kind: ReportKind, data: Detail, connected: Connected, op
   if (kind === "summary") {
     w.heading("Project identity");
     w.line(`${p.name} — ${p.type}`, true);
-    w.line(`Location: ${[p.location, p.country].filter(Boolean).join(", ") || "not recorded"} · Jurisdiction: ${p.jurisdiction || "not recorded"}`);
+    w.line(`Location: ${placeLabel(p.location, p.country) || "not recorded"} · Jurisdiction: ${p.jurisdiction || "not recorded"}`);
     w.line(`Client: ${p.client || "not recorded"} · Status: ${p.status} · Currency: ${p.currency}`);
     w.line(`Budget: ${p.budget ? m(p.budget) : "not recorded"} · Start: ${p.startDate ? fmtDate(p.startDate) : "not recorded"} · Target: ${p.targetDate ? fmtDate(p.targetDate) : "not recorded"}`);
     if (p.description) w.para(p.description);
@@ -226,7 +226,7 @@ function downloadReport(kind: ReportKind, data: Detail, connected: Connected, op
   if (kind === "site") {
     const site = data.site;
     w.heading("Place");
-    w.line(`Location: ${[p.location, p.country].filter(Boolean).join(", ") || "not recorded"}`);
+    w.line(`Location: ${placeLabel(p.location, p.country) || "not recorded"}`);
     w.line(`Coordinates: ${p.latitude != null && p.longitude != null ? `${p.latitude}, ${p.longitude}` : "not recorded — weather and climate cannot load without them"}`);
     w.line(`Jurisdiction: ${p.jurisdiction || "not recorded"} · Regulatory context: ${p.regulatoryContext || "not recorded"}`);
     w.heading("Plot and constraints");

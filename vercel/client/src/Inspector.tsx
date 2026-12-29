@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { api } from "./api";
-import { floorName, money } from "./data";
+import { floorName, money, placeLabel } from "./data";
 import { coordinationFlags, siteMetrics, type Detail } from "./analysis";
 import { SeverityChip } from "./ui";
 import { useProjectRecord } from "./ProjectRecord";
@@ -214,7 +214,7 @@ function buildElements(data: Detail, rec: ReturnType<typeof useProjectRecord>["d
         site.sourceName
           ? `${site.sourceName}${site.sourceDate ? `, dated ${site.sourceDate}` : " — no source date recorded"}`
           : "No source recorded for the site data. Add the survey or authority it came from, with its date.",
-        `Site analysis last edited ${site.updatedAt.slice(0, 10)} · jurisdiction ${[p.location, p.country].filter(Boolean).join(", ") || "not recorded"}`,
+        `Site analysis last edited ${site.updatedAt.slice(0, 10)} · jurisdiction ${placeLabel(p.location, p.country) || "not recorded"}`,
       ],
       findings: flags.filter((f) => ["Site", "Regulations", "Civil & drainage"].includes(f.system) && !f.roomIds?.length)
         .map((f) => ({ severity: f.severity, title: f.title, detail: f.detail })),

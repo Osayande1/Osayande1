@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { api } from "./api";
-import { money } from "./data";
+import { money, placeLabel } from "./data";
 import { takeoff, type Detail } from "./analysis";
 import { ErrorLine, FIELDS, Field, Panel, errMsg, ghostBtn, inputCls, primaryBtn } from "./ui";
 import { useOps, useOpsInvalidate } from "./ops";
@@ -347,7 +347,7 @@ export function downloadBoqPdf(data: Detail) {
   pdf.frame();
   pdf.text(48, 70, "ARCHSPHERE — BILL OF QUANTITIES", 10, true, 0.4);
   pdf.text(48, 98, p.name.slice(0, 52), 20, true, 0.08);
-  pdf.text(48, 120, `${p.type} · ${[p.location, p.country].filter(Boolean).join(", ") || "place not recorded"} · ${p.currency} · ${date}`, 11, false, 0.35);
+  pdf.text(48, 120, `${p.type} · ${placeLabel(p.location, p.country) || "place not recorded"} · ${p.currency} · ${date}`, 11, false, 0.35);
   let y = 152;
   const sections = [...new Set(data.boq.map((b) => b.section))];
   let subtotal = 0;

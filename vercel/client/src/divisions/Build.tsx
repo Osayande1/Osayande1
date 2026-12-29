@@ -5,11 +5,14 @@ import { PROC_STATUSES, UNITS, boqSectionsForType, compactMoney, daysFrom, dueLa
 import { boqSummary, costPerM2, gfaOf, type Detail } from "../analysis";
 import { DeleteBtn, Empty, ErrorLine, FIELDS, Field, Panel, ProgressBar, errMsg, ghostBtn, inputCls, primaryBtn } from "../ui";
 import { MaterialQuantity } from "../Materials";
+import { ProcurementIntelligencePanel } from "../ProcurementIntelligence";
 import { CommonDataEnvironment, FourDProgramme } from "../BuildCde";
 import { FieldLoop, RfiChain } from "../BuildField";
+import { OfflinePanel } from "../Coordination";
 import { BoqControlPanel, downloadBoqPdf } from "../BuildBoqTools";
 import { useTools } from "../tools";
 import { KpiStrip, SegmentedTabs, SummaryStrip, jumpTo } from "../DivisionChrome";
+import { ChangeImpactPanel } from "../ChangeImpact";
 // VERCEL PORT ONLY: the construction cover comes from ./cover-images
 // (base64 data URI) instead of the sync COVERS map in ./covers, which
 // the port cannot export — its grouped covers load lazily from
@@ -213,7 +216,7 @@ export function BuildDivision({ data, invalidate, goTab }: {
                     <span className="shrink-0 rounded bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] px-2 py-0.5 font-mono text-[11px] font-bold tracking-wide text-[var(--accent-soft)]">
                       {item.kind.toUpperCase()}
                     </span>
-                    <span className="min-w-40 flex-1 break-words text-sm font-semibold" title={item.title}>{item.title}</span>
+                    <span className="min-w-40 grow basis-full break-words text-sm font-semibold sm:basis-0" title={item.title}>{item.title}</span>
                     <span className="text-xs text-[var(--dim)]">With: <span className="font-bold text-[var(--text)]">{item.withWhom}</span></span>
                     <span className={`font-mono text-[11px] font-bold ${st.cls}`}>{st.label}</span>
                   </button>
@@ -342,12 +345,23 @@ export function BuildDivision({ data, invalidate, goTab }: {
       <MaterialQuantity data={data} invalidate={invalidate} goTab={goTab} />
       <Boq data={data} invalidate={invalidate} goTab={goTab} />
       <BoqControlPanel data={data} invalidate={invalidate} />
+      {/* Phase 4 — Build reads in its working order: progress → BOQ →
+          budget (BuildCommercial, below in the workspace) → procurement →
+          schedule → site reports. Procurement used to sit last, after the
+          programme and the field loop; it now follows the BOQ it prices. */}
+      <Procurement data={data} invalidate={invalidate} goTab={goTab} />
+      <ProcurementIntelligencePanel data={data} invalidate={invalidate} goTab={goTab} />
+      {/* Phase 6 — the change-impact workflow where the money is: a
+          proposed change shows its cost effect from recorded rates and
+          its named reviewers (Studio, Engineering, Build) before any
+          BOQ line, order or programme item moves. */}
+      <ChangeImpactPanel id="build-change-impact" data={data} invalidate={invalidate} goTab={goTab} />
       <FourDProgramme data={data} invalidate={invalidate} goTab={goTab} />
       <Programme data={data} invalidate={invalidate} />
       <CommonDataEnvironment data={data} invalidate={invalidate} />
       <RfiChain data={data} invalidate={invalidate} />
       <FieldLoop data={data} invalidate={invalidate} />
-      <Procurement data={data} invalidate={invalidate} goTab={goTab} />
+      <OfflinePanel data={data} invalidate={invalidate} goTab={goTab} />
     </div>
   );
 }
@@ -496,7 +510,7 @@ function Boq({ data, invalidate, goTab }: { data: Detail; invalidate: () => void
                 <div key={s}>
                   <div className="flex flex-wrap items-baseline justify-between gap-2 border-b-2 border-[var(--ink)] pb-1.5">
                     <h4 className="font-bold tracking-tight">{s}</h4>
-                    <p className="font-mono text-sm">
+                    <p className="shrink-0 whitespace-nowrap font-mono text-sm">
                       {money(p.currency, subtotal)}
                       {sum.subtotal > 0 && <span className="text-[var(--dim)]"> · {((subtotal / sum.subtotal) * 100).toFixed(0)}%</span>}
                     </p>
@@ -506,7 +520,7 @@ function Boq({ data, invalidate, goTab }: { data: Detail; invalidate: () => void
                       <BoqEditor key={b.id} line={b} currency={p.currency} projectType={p.type} invalidate={invalidate} onDone={() => setEditingId(null)} />
                     ) : (
                       <div key={b.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2.5">
-                        <span className="min-w-0 flex-1">
+                        <span className="min-w-0 grow basis-full sm:basis-0">
                           <span className="font-medium">{b.description}</span>
                           {b.source && <span className="ml-2 rounded-full bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--accent-soft)]">{b.source.toUpperCase()}</span>}
                           {b.rate === 0 && <span className="ml-2 font-mono text-[11px] font-bold text-[var(--warning-text)]">Unpriced</span>}
@@ -520,10 +534,10 @@ function Boq({ data, invalidate, goTab }: { data: Detail; invalidate: () => void
                             {b.updatedAt ? ` · last changed ${b.updatedAt.slice(0, 10)}` : ""}
                           </span>
                         </span>
-                        <span className="font-mono text-[12px] text-[var(--dim)]">
+                        <span className="shrink-0 whitespace-nowrap font-mono text-[12px] text-[var(--dim)]">
                           {b.quantity.toLocaleString()} {b.unit} × {money(p.currency, b.rate)}
                         </span>
-                        <span className="w-36 text-right font-mono text-sm font-semibold">{money(p.currency, b.quantity * b.rate)}</span>
+                        <span className="w-36 shrink-0 whitespace-nowrap text-right font-mono text-sm font-semibold">{money(p.currency, b.quantity * b.rate)}</span>
                         <button type="button" onClick={() => setEditingId(b.id)} className="min-h-9 px-2 font-mono text-xs text-[var(--accent)]">Edit</button>
                         <DeleteBtn label={`Delete BOQ line ${b.description}`} onClick={() => remove.mutate(b.id)} />
                       </div>
@@ -536,11 +550,11 @@ function Boq({ data, invalidate, goTab }: { data: Detail; invalidate: () => void
 
           <div className="mt-6 rounded-xl bg-[var(--bg)] p-4">
             <div className="space-y-1.5 text-sm">
-              <div className="flex justify-between"><span className="text-[var(--dim)]">Subtotal</span><span className="font-mono">{money(p.currency, sum.subtotal)}</span></div>
-              <div className="flex justify-between"><span className="text-[var(--dim)]">Contingency {p.contingencyPct}%</span><span className="font-mono">{money(p.currency, sum.contingency)}</span></div>
-              <div className="flex justify-between"><span className="text-[var(--dim)]">Tax / VAT {p.taxPct}%</span><span className="font-mono">{money(p.currency, sum.tax)}</span></div>
+              <div className="flex justify-between"><span className="text-[var(--dim)]">Subtotal</span><span className="shrink-0 whitespace-nowrap font-mono">{money(p.currency, sum.subtotal)}</span></div>
+              <div className="flex justify-between"><span className="text-[var(--dim)]">Contingency {p.contingencyPct}%</span><span className="shrink-0 whitespace-nowrap font-mono">{money(p.currency, sum.contingency)}</span></div>
+              <div className="flex justify-between"><span className="text-[var(--dim)]">Tax / VAT {p.taxPct}%</span><span className="shrink-0 whitespace-nowrap font-mono">{money(p.currency, sum.tax)}</span></div>
               <div className="flex justify-between border-t border-[var(--border)] pt-2 text-base font-bold">
-                <span>Total</span><span className="font-mono">{money(p.currency, sum.total)}</span>
+                <span>Total</span><span className="shrink-0 whitespace-nowrap font-mono">{money(p.currency, sum.total)}</span>
               </div>
             </div>
             <form className="mt-4 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); settings.mutate(); }}>
@@ -947,14 +961,14 @@ function Procurement({ data, invalidate, goTab }: { data: Detail; invalidate: ()
               return (
                 <li key={o.id} className={`rounded-xl border px-4 py-3 ${isLate ? "border-[color-mix(in_srgb,var(--danger)_60%,transparent)] bg-[color-mix(in_srgb,var(--danger)_4%,transparent)]" : "border-[var(--border)]"}`}>
                   <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                    <span className="min-w-0 flex-1">
+                    <span className="min-w-0 grow basis-full sm:basis-0">
                       <span className="font-semibold">{o.item}</span>
                       {o.supplier && <span className="text-sm text-[var(--dim)]"> · {o.supplier}</span>}
                     </span>
-                    <span className="font-mono text-[12px] text-[var(--dim)]">
+                    <span className="shrink-0 whitespace-nowrap font-mono text-[12px] text-[var(--dim)]">
                       {o.quantity.toLocaleString()} {o.unit} × {money(p.currency, o.unitCost)}
                     </span>
-                    <span className="font-mono text-sm font-bold">{money(p.currency, o.quantity * o.unitCost)}</span>
+                    <span className="shrink-0 whitespace-nowrap font-mono text-sm font-bold">{money(p.currency, o.quantity * o.unitCost)}</span>
                     <DeleteBtn label={`Delete order ${o.item}`} onClick={() => remove.mutate(o.id)} />
                   </div>
                   <p className="mt-0.5 font-mono text-[11px] text-[var(--dim)]">
@@ -983,7 +997,10 @@ function Procurement({ data, invalidate, goTab }: { data: Detail; invalidate: ()
                     {PROC_STATUSES.map((s, i) => (
                       <button key={s.id} type="button" aria-pressed={o.status === s.id} disabled={update.isPending}
                         onClick={() => update.mutate({ ...o, status: s.id })}
-                        className={`min-h-9 flex-1 rounded-md px-1 text-[11px] font-bold ${
+                        /* Phase 5 — five steps share one phone row: no
+                           wrapping mid-word, tighter phone padding and
+                           type so "Delivered" / "In transit" fit whole. */
+                        className={`min-h-9 min-w-0 flex-1 whitespace-nowrap rounded-md px-0.5 text-[10px] font-bold sm:px-1 sm:text-[11px] ${
                           i < step ? "bg-[color-mix(in_srgb,var(--accent)_30%,transparent)] text-[var(--accent-soft)]"
                           : i === step ? (s.id === "installed" ? "bg-[var(--success)] text-white" : "bg-[var(--accent)] text-[var(--on-accent)]")
                           : "border border-[var(--border)] text-[var(--dim)]"

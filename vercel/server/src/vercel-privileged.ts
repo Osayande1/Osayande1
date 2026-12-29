@@ -14,6 +14,8 @@
  * - Sign in with Apple (APPLE_SERVICE_ID / APPLE_TEAM_ID / APPLE_KEY_ID /
  *   APPLE_PRIVATE_KEY / APPLE_REDIRECT_URI): authorization URL, ES256
  *   client-secret JWT, code exchange and ID-token verification.
+ * - Turso readiness (TURSO_DATABASE_URL / TURSO_AUTH_TOKEN): booleans
+ *   and the URL host prefix only, for the database-status surface.
  * - Payment/email/OAuth API base overrides, which exist ONLY so provider
  *   verification can be tested in the sandbox against a local mock.
  *   Never set them in production; unset, every call goes to the real
@@ -26,6 +28,7 @@
  * sending are not implemented and say so rather than pretending.
  */
 import { z } from "zod";
+import { tursoConfig } from "./turso.js";
 
 // VERCEL PORT ONLY: the Hatch runtime provides privileged contracts/handlers
 // through @hatch/space-sdk. On Vercel the same contract shapes and the same
@@ -37,7 +40,6 @@ export type PrivilegedContract<Req extends z.ZodType = z.ZodType, Res extends z.
   request: Req;
   response: Res;
 };
-
 
 export const hostContracts = {
   hostEmailStatus: {
@@ -124,6 +126,18 @@ export const hostContracts = {
     response: z.object({
       paystack: z.string(),
       flutterwave: z.string(),
+    }),
+  },
+  // Turso readiness: booleans and the URL host prefix only. The
+  // TURSO_DATABASE_URL / TURSO_AUTH_TOKEN values never leave this file.
+  hostTursoStatus: {
+    id: "hostTursoStatus" as const,
+    request: z.object({}),
+    response: z.object({
+      urlConfigured: z.boolean(),
+      tokenConfigured: z.boolean(),
+      configured: z.boolean(),
+      urlHostPrefix: z.string().nullable(),
     }),
   },
 } as const;
@@ -615,4 +629,6 @@ export const hostHandlers: Record<string, (args: any) => unknown | Promise<unkno
       flutterwave: clean(process.env.ARCHSPHERE_FLUTTERWAVE_API_BASE, "https://api.flutterwave.com"),
     };
   },
+
+  hostTursoStatus: () => tursoConfig(process.env),
 };

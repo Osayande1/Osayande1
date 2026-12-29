@@ -7,6 +7,7 @@ import { ApprovalsPanel, useProjectRecord, useRecordInvalidate } from "../Projec
 import { BimExplorer, CoordinationTopics, FederatedModels } from "../BimExplorer";
 import { DeleteBtn, Empty, ErrorLine, FIELDS, Panel, ProgressBar, SeverityChip, errMsg, ghostBtn, inputCls, primaryBtn } from "../ui";
 import { InspectorPanel, InspectorRows, KpiStrip, RailPanel, RailSection, SummaryStrip, ToolRibbon, TreeButton, Workbench, jumpTo } from "../DivisionChrome";
+import { ChangeImpactPanel } from "../ChangeImpact";
 
 type Check = Detail["checks"][number];
 const STATUS: { id: Check["status"]; label: string; cls: string }[] = [
@@ -389,11 +390,27 @@ export function EngineeringDivision({ data, invalidate, goTab }: {
       />
 
       <BimExplorer data={data} invalidate={invalidate} goTab={goTab} />
-      <FederatedModels data={data} invalidate={invalidate} />
+      {/* Phase 4 — progressive disclosure: the federated-models register
+          is secondary to the checks and clashes above, so it collapses
+          without hiding anything. BIM Explorer and coordination topics
+          stay open — the tool ribbon jumps straight to them. */}
+      <details className="app-panel px-4 py-3" open aria-label="Federated models">
+        <summary className="cursor-pointer text-sm font-bold leading-snug">
+          Federated models — other models coordinated against this one
+        </summary>
+        <div className="mt-3">
+          <FederatedModels data={data} invalidate={invalidate} />
+        </div>
+      </details>
       <CoordinationTopics data={data} invalidate={invalidate} goTab={goTab} />
       <div id="engineering-approvals" className="scroll-mt-3">
         <ApprovalsPanel data={data} invalidate={invalidate} division="engineering" title="Engineering approval records" />
       </div>
+      {/* Phase 6 — the change-impact workflow lives where the checking
+          happens, not only in Impact & Graph: simulate a component
+          change, propose it, and see its named reviewers — Studio,
+          Engineering and Build alike — beside the impact report. */}
+      <ChangeImpactPanel id="engineering-change-impact" data={data} invalidate={invalidate} goTab={goTab} />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
+import { placeLabel } from "./data";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 const FIELDS = actionFields<typeof Actions>();
@@ -10,6 +11,18 @@ export type WeatherData = ApiResponse<typeof api, "getProjectWeather">;
 
 const fmt = (value: number | null | undefined, digits = 0, suffix = "") =>
   value == null ? "Not reported" : `${value.toFixed(digits)}${suffix}`;
+/* Imperial equivalents, shown only for imperial-unit projects (US, Liberia,
+   Myanmar). The source data stays metric; these are conversions of it. */
+const toF = (c: number | null | undefined) => c == null ? null : (c * 9) / 5 + 32;
+const toMph = (kmh: number | null | undefined) => kmh == null ? null : kmh * 0.621371;
+const toIn = (mm: number | null | undefined) => mm == null ? null : mm / 25.4;
+const isImperial = (data: WeatherData) => data.project.unitSystem === "imperial";
+const impTemp = (data: WeatherData, c: number | null | undefined, digits = 1) =>
+  isImperial(data) && c != null ? ` (${fmt(toF(c), digits, "°F")})` : "";
+const impSpeed = (data: WeatherData, kmh: number | null | undefined, digits = 0) =>
+  isImperial(data) && kmh != null ? ` (${fmt(toMph(kmh), digits, " mph")})` : "";
+const impRain = (data: WeatherData, mm: number | null | undefined, digits = 2) =>
+  isImperial(data) && mm != null ? ` (${fmt(toIn(mm), digits, " in")})` : "";
 const dateTime = (value: string | null | undefined) => {
   if (!value) return "not recorded";
   const date = new Date(value);
@@ -230,7 +243,7 @@ export function LocationWeatherCard({ projectId, onOpenSite }: {
     );
   }
   const data = weather.data;
-  const place = [data.project.location, data.project.jurisdiction, data.project.country].filter(Boolean).join(", ");
+  const place = placeLabel(data.project.location, data.project.country);
   const coords = data.project.latitude != null && data.project.longitude != null
     ? `${data.project.latitude.toFixed(4)}, ${data.project.longitude.toFixed(4)}` : "coordinates not recorded";
   return (
@@ -358,10 +371,10 @@ function CurrentCards({ data }: { data: WeatherData }) {
   const c = data.current;
   if (!c) return null;
   const cards: [string, string, string][] = [
-    ["Temperature", fmt(c.temperatureC, 1, "°C"), `Feels ${fmt(c.apparentTemperatureC, 1, "°C")} · ${c.condition}`],
+    ["Temperature", `${fmt(c.temperatureC, 1, "°C")}${impTemp(data, c.temperatureC)}`, `Feels ${fmt(c.apparentTemperatureC, 1, "°C")}${impTemp(data, c.apparentTemperatureC)} · ${c.condition}`],
     ["Humidity", fmt(c.humidityPct, 0, "%"), `Cloud ${fmt(c.cloudCoverPct, 0, "%")} · pressure ${fmt(c.pressureHpa, 0, " hPa")}`],
-    ["Precipitation now", fmt(c.precipitationMm, 2, " mm"), `Rain ${fmt(c.rainMm, 2, " mm")} · showers ${fmt(c.showersMm, 2, " mm")} · snow ${fmt(c.snowfallCm, 2, " cm")}`],
-    ["Wind", `${fmt(c.windSpeedKmh, 1, " km/h")} ${c.windDirection}`, `From ${fmt(c.windDirectionDeg, 0, "°")} · gusts ${fmt(c.windGustKmh, 1, " km/h")}`],
+    ["Precipitation now", `${fmt(c.precipitationMm, 2, " mm")}${impRain(data, c.precipitationMm)}`, `Rain ${fmt(c.rainMm, 2, " mm")}${impRain(data, c.rainMm)} · showers ${fmt(c.showersMm, 2, " mm")} · snow ${fmt(c.snowfallCm, 2, " cm")}`],
+    ["Wind", `${fmt(c.windSpeedKmh, 1, " km/h")}${impSpeed(data, c.windSpeedKmh, 1)} ${c.windDirection}`, `From ${fmt(c.windDirectionDeg, 0, "°")} · gusts ${fmt(c.windGustKmh, 1, " km/h")}${impSpeed(data, c.windGustKmh, 1)}`],
   ];
   return (
     <div className="mt-4 grid gap-px overflow-hidden rounded-md bg-[var(--surface-3)] sm:grid-cols-2 xl:grid-cols-4">
@@ -389,11 +402,11 @@ function ForecastTable({ data }: { data: WeatherData }) {
               <p className="font-bold">{new Date(`${day.date}T00:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })}</p>
               <span className="text-xs font-semibold">{day.workability}</span>
             </div>
-            <p className="mt-1 text-sm">{day.condition} · {fmt(day.tempMin, 0, "°")}–{fmt(day.tempMax, 0, "°C")} (feels to {fmt(day.apparentMax, 0, "°C")})</p>
+            <p className="mt-1 text-sm">{day.condition} · {fmt(day.tempMin, 0, "°")}–{fmt(day.tempMax, 0, "°C")}{isImperial(data) && day.tempMin != null && day.tempMax != null ? ` (${fmt(toF(day.tempMin), 0, "°")}–${fmt(toF(day.tempMax), 0, "°F")})` : ""} (feels to {fmt(day.apparentMax, 0, "°C")}{impTemp(data, day.apparentMax, 0)})</p>
             <p className="mt-1 text-[13px] leading-relaxed text-[var(--dim)]">
-              Rain {fmt(day.precipitationMm, 1, " mm")} · chance {fmt(day.precipitationProbability, 0, "%")} · {fmt(day.precipitationHours, 1, " h")}
+              Rain {fmt(day.precipitationMm, 1, " mm")}{impRain(data, day.precipitationMm, 1)} · chance {fmt(day.precipitationProbability, 0, "%")} · {fmt(day.precipitationHours, 1, " h")}
               {day.snowfallCm ? ` · snow ${fmt(day.snowfallCm, 1, " cm")}` : ""}<br />
-              Wind to {fmt(day.windMaxKmh, 0, " km/h")} {day.windDirection}, gusts {fmt(day.gustMaxKmh, 0, " km/h")}<br />
+              Wind to {fmt(day.windMaxKmh, 0, " km/h")}{impSpeed(data, day.windMaxKmh)} {day.windDirection}, gusts {fmt(day.gustMaxKmh, 0, " km/h")}{impSpeed(data, day.gustMaxKmh)}<br />
               Solar {fmt(day.solarMjM2, 1, " MJ/m²")} · sunshine {fmt(day.sunshineHours, 1, " h")} · UV {fmt(day.uvMax, 1)} · daylight {fmt(day.daylightHours, 1, " h")}
             </p>
             <p className="mt-2 text-[13px] leading-relaxed">{day.workabilityNote}</p>
@@ -627,7 +640,7 @@ export function WeatherPanel({ projectId }: { projectId: number }) {
     );
   }
   const data = weather.data;
-  const place = [data.project.location, data.project.jurisdiction, data.project.country].filter(Boolean).join(", ");
+  const place = placeLabel(data.project.location, data.project.country);
   return (
     <Panel
       title="Weather & climate for building here"
@@ -696,7 +709,7 @@ export function WeatherStrip({
   return (
     <Panel
       title={title}
-      sub={`${[data.project.location, data.project.country].filter(Boolean).join(", ") || "Place not recorded"} · ${data.status === "needs_location" ? "coordinates needed before weather can load" : data.current ? `${data.current.condition}, ${fmt(data.current.temperatureC, 1, "°C")}, humidity ${fmt(data.current.humidityPct, 0, "%")}, wind ${fmt(data.current.windSpeedKmh, 0, " km/h")} ${data.current.windDirection}` : data.message}`}
+      sub={`${placeLabel(data.project.location, data.project.country) || "Place not recorded"} · ${data.status === "needs_location" ? "coordinates needed before weather can load" : data.current ? `${data.current.condition}, ${fmt(data.current.temperatureC, 1, "°C")}, humidity ${fmt(data.current.humidityPct, 0, "%")}, wind ${fmt(data.current.windSpeedKmh, 0, " km/h")} ${data.current.windDirection}` : data.message}`}
       action={<RefreshButton projectId={projectId} compact />}
     >
       <VerdictBanner data={data} />

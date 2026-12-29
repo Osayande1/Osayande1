@@ -40,9 +40,9 @@ export function ConnectOps({ data, invalidate, goTab }: {
         ]} />
       </div>
       <div className="mt-6 space-y-6">
-        <Quotations data={data} o={o} refresh={refresh} goTab={goTab} />
-        <Invitations data={data} o={o} refresh={refresh} />
-        <Discussions data={data} o={o} refresh={refresh} />
+        <div id="connect-quotes" className="scroll-mt-3"><Quotations data={data} o={o} refresh={refresh} goTab={goTab} /></div>
+        <div id="connect-invitations" className="scroll-mt-3"><Invitations data={data} o={o} refresh={refresh} /></div>
+        <div id="connect-discussion" className="scroll-mt-3"><Discussions data={data} o={o} refresh={refresh} /></div>
       </div>
     </div>
   );

@@ -6,6 +6,7 @@ import type { Actions } from "../../server/src/actions";
 
 const FIELDS = actionFields<typeof Actions>();
 import { fmtDate } from "./data";
+import { DatabaseStatusPanel } from "./DatabaseStatus";
 import { Empty, ErrorLine, Field, Panel, errMsg, ghostBtn, inputCls, primaryBtn } from "./ui";
 
 export type ProviderInfo = ApiResponse<typeof api, "getPaymentProviders">["providers"][number];
@@ -62,6 +63,30 @@ export function usePaymentProviders() {
     queryKey: ["payment-providers"],
     queryFn: () => api.getPaymentProviders({}),
   });
+}
+
+/** True on the live app (Vercel). Any other host is a workspace copy
+    with its own database — payment keys saved in one copy never appear
+    in the other, so a workspace copy honestly shows NOT CONNECTED while
+    the live app is connected. */
+export function isLiveAppHost(): boolean {
+  try {
+    return window.location.hostname.endsWith("vercel.app");
+  } catch {
+    return false;
+  }
+}
+
+export function WorkspaceCopyPaymentsNote() {
+  if (isLiveAppHost()) return null;
+  return (
+    <p role="note" className="rounded-md border border-[color-mix(in_srgb,var(--accent)_60%,transparent)] bg-[color-mix(in_srgb,var(--accent)_10%,transparent)] px-4 py-3 text-sm leading-relaxed text-[var(--accent-soft)]">
+      <strong>Workspace copy — payment keys live in the live app, not here.</strong>{" "}
+      This copy has its own fresh database, so it shows NOT CONNECTED below even though Paystack
+      is connected in the live app (live key saved 25 Dec 2026). Do not paste a live key into
+      this copy — keys saved here stay here, and keys saved in the live app stay there.
+    </p>
+  );
 }
 
 export function ProviderStatusBanner({ providers, isOwner }: { providers: ProviderInfo[]; isOwner: boolean }) {
@@ -132,6 +157,7 @@ export function ConnectProviderPanel() {
       title="Connect a payment provider"
       sub="Paystack is the primary provider for NGN payments; Flutterwave is the supported alternative where Paystack does not cover a currency. Only the publishable key is stored — a secret key pasted here is rejected, never saved."
     >
+      <div className="mt-3"><WorkspaceCopyPaymentsNote /></div>
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
         {(providers.data?.providers ?? []).map((p) => (
           <button key={p.provider} type="button" aria-pressed={provider === p.provider}
@@ -156,6 +182,8 @@ export function ConnectProviderPanel() {
         ))}
       </div>
       {providers.isError && <ErrorLine error={errMsg(providers.error, "Provider status couldn't load.")} />}
+
+      <div className="mt-3"><DatabaseStatusPanel /></div>
 
       {current && (
         <ol className="mt-4 list-decimal space-y-1.5 pl-5 text-sm leading-relaxed text-[var(--dim)]">

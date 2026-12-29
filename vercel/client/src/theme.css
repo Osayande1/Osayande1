@@ -386,6 +386,16 @@
   border-radius: 8px;
   background: var(--surface-2);
 }
+/* The sticky tab bar must read as a solid bar over scrolled content:
+   fully opaque, with a hairline and shadow underneath so no line of
+   text ever shows through or is cut off behind it. */
+.app-ribbon.sticky {
+  box-shadow: 0 1px 0 var(--border), 0 4px 12px color-mix(in srgb, var(--bg) 20%, transparent);
+}
+/* Anchored sections never park under the sticky tab bar (or the landing
+   header): every jump target stops below it, so its first line is
+   always fully visible after a jump. */
+.archsphere-app [id], .archsphere-theme [id] { scroll-margin-top: 4.5rem; }
 .app-tool {
   display: inline-flex;
   min-height: 2.5rem;
