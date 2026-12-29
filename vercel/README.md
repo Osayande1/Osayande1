@@ -114,16 +114,35 @@ Cutover steps, in order — do not skip the verification step:
    value in chat, email or code.
 2. From the port root, run `node scripts/migrate-turso.mjs` — it
    applies migrations 0001–0050 to the empty Turso database
-   (idempotent; a re-run is a no-op).
-3. Run `node scripts/copy-blob-to-turso.mjs` — it downloads the live
-   Blob file (read-only, after writing a timestamped backup to the
-   Blob store), refuses unless Turso is migrated and empty, copies
+   (idempotent; a re-run is a no-op). Note: migration 0031 seeds 2
+   rows into `acceptance_records`, so a freshly migrated Turso
+   database is not literally empty — the copy treats those seed
+   rows as empty (see `MIGRATION_SEEDED_TABLES` in
+   `scripts/copy-blob-to-turso.mjs`).
+3. Copy the live data. The deploy does this automatically: the
+   build step (`scripts/build-db.mjs`) runs
+   `scripts/copy-blob-to-turso.mjs --skip-if-nonempty` after the
+   migration, whenever `BLOB_READ_WRITE_TOKEN` is set (Vercel
+   injects it when the Blob store is linked). On the first deploy
+   Turso holds only the migration seeds, so the live rows move
+   over; on every later deploy Turso already has data, the copy
+   logs `Turso already has data — skipping copy` and exits 0, so a
+   redeploy never duplicates or wipes data. A failed copy aborts
+   the build. To run the copy by hand instead, run
+   `node scripts/copy-blob-to-turso.mjs` — it checks Turso is
+   migrated and empty *before* downloading the live Blob file
+   (read-only, after writing a timestamped backup to the Blob
+   store), refuses unless Turso is migrated and empty, copies
    every table (shared columns only — migrations 0040–0050 only add
    columns), then verifies per-table row counts and foreign keys.
    Document files stay in the Blob store; only their rows move.
-   `--dry-run` counts without copying.
+   `--dry-run` counts without copying; `--skip-if-nonempty`
+   exits 0 when Turso already has data instead of refusing.
 4. Deploy (the build step now runs `scripts/build-db.mjs`, which
-   migrates Turso when the variables are set and leaves Blob alone).
+   migrates Turso and copies the Blob data when the variables are
+   set, and leaves Blob alone). If `BLOB_READ_WRITE_TOKEN` is
+   absent the build only migrates and warns — Turso then holds no
+   live data until a deploy with the token runs the copy.
 5. Verify on the live app before announcing it: sign up a test
    account, then fire at least 10 simultaneous sign-ins — all must
    survive, with the account still present afterwards. Sign-in is
