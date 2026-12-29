@@ -51,9 +51,9 @@ const OWNER = "Osayande1";
 const REPO = "Osayande1";
 // Pinned commit: the port as pushed to main. Update this SHA whenever
 // the client is rebuilt or actions.ts changes, then redeploy.
-// Pinned to the post-0039 resync commit (29 Dec 2026): every file
+// Pinned to the build-time Blob->Turso copy commit (29 Dec 2026): every file
 // this script fetches is present at that SHA.
-const COMMIT = process.env.ARCHSPHERE_GITHUB_COMMIT || "c4f7210cba7237b09678b8621df16fc99adb03bd";
+const COMMIT = process.env.ARCHSPHERE_GITHUB_COMMIT || "6227c27e09ff64ffad9743804df0b508960e0512";
 
 const FILES = [
   "server/src/actions.ts",
