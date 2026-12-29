@@ -9,6 +9,10 @@
 //   server/src/actions.ts            (269 actions)
 //   server/src/schema.ts             (110 KB — over the connector's ~128 KB
 //                                      per-argument upload cap, like actions.ts)
+//   server/src/testProject.ts        (144 KB — also over the cap since the
+//                                      Home Redesign Phase 2 deletion code
+//                                      landed; fetched at build like the
+//                                      other large files)
 //   client/src/cover-images.ts       (base64 covers, ~484 KB — also too
 //                                      large for the connector's ~128 KB
 //                                      per-argument cap; nothing in the
@@ -58,6 +62,7 @@ const COMMIT = process.env.ARCHSPHERE_GITHUB_COMMIT || "6227c27e09ff64ffad974380
 const FILES = [
   "server/src/actions.ts",
   "server/src/schema.ts",
+  "server/src/testProject.ts",
   "client/src/cover-images.ts",
   "client/src/example-images.ts",
   "client/src/logo-images.ts",
