@@ -5,7 +5,7 @@ import { fmtDate } from "./data";
 import { PLANS, planAmount, planByKey, ngn, type PlanInfo } from "./plans";
 import { PdfBuilder } from "./pdf";
 import { Empty, ErrorLine, FIELDS, Field, Panel, Stats, errMsg, ghostBtn, inputCls, primaryBtn } from "./ui";
-import { ConnectProviderPanel, PayInvoiceButtons, PaymentAttemptsPanel, ProviderStatusBanner } from "./Payments";
+import { ConnectProviderPanel, PayInvoiceButtons, PaymentAttemptsPanel, ProviderStatusBanner, WorkspaceCopyPaymentsNote } from "./Payments";
 import { PaymentStatusPanel } from "./Production";
 
 type Billing = ApiResponse<typeof api, "getBilling">;
@@ -92,6 +92,7 @@ export function BillingPage({ isOwner }: { isOwner: boolean }) {
         </p>
       )}
 
+      <WorkspaceCopyPaymentsNote />
       <ProviderStatusBanner providers={b.paymentProviders} isOwner={isOwner} />
       <PaymentStatusPanel />
       {isOwner && <ConnectProviderPanel />}
@@ -732,45 +733,54 @@ function RegionalPricingPanel({ isOwner }: { isOwner: boolean }) {
       {regional.isError && <ErrorLine error="Exchange rates couldn't be loaded. Billing stays in NGN." />}
       {regional.data && (
         <div className="mt-3">
-          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Currency">
-            {regional.data.currencies.map((c) => (
-              <button key={c.currency} type="button" onClick={() => setCurrency(c.currency)}
-                className={`min-h-9 rounded-full border px-3 text-sm font-bold ${currency === c.currency ? "border-[var(--accent)] bg-[var(--accent)]/[0.12] text-[var(--accent-soft)]" : "border-[var(--border)] text-[var(--dim)]"}`}>
-                {c.currency}{c.published ? "" : " · not published"}
-              </button>
-            ))}
-          </div>
-          {selected && (
+          {regional.data.currencies.some((c) => c.published) ? (
+            <>
+              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Currency">
+                {regional.data.currencies.filter((c) => c.published).map((c) => (
+                  <button key={c.currency} type="button" onClick={() => setCurrency(c.currency)}
+                    className={`min-h-9 rounded-full border px-3 text-sm font-bold ${currency === c.currency ? "border-[var(--accent)] bg-[var(--accent)]/[0.12] text-[var(--accent-soft)]" : "border-[var(--border)] text-[var(--dim)]"}`}>
+                    {c.currency}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
+                Other currencies are not published yet — billing stays in NGN until a fresh rate exists for them.
+              </p>
+            </>
+          ) : (
+            <p className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3.5 py-3 text-sm leading-relaxed">
+              <span className="font-bold">Billing stays in NGN.</span>{" "}
+              No other currency is published yet — a price in USD or any other currency appears
+              only when a fresh exchange rate exists. Nothing is converted at an invented rate.
+            </p>
+          )}
+          {selected && selected.published && (
             <div className="mt-3">
-              {selected.published ? (
-                <>
-                  <p className="text-[13px] leading-relaxed text-[var(--dim)]">{selected.note}</p>
-                  <table className="mt-2 w-full text-sm">
-                    <thead>
-                      <tr className="text-left text-xs text-[var(--dim)]">
-                        <th className="py-1 pr-2 font-semibold">Plan</th>
-                        <th className="py-1 pr-2 font-semibold">Monthly (indicative)</th>
-                        <th className="py-1 font-semibold">Annual, 15% off (indicative)</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {selected.plans.map((p) => (
-                        <tr key={p.key} className="border-t border-[var(--border)]">
-                          <td className="py-1.5 pr-2 font-bold">{p.name}</td>
-                          <td className="py-1.5 pr-2">{p.monthly == null ? "Custom quotation" : `${selected.currency} ${fmtConverted(p.monthly)}`}</td>
-                          <td className="py-1.5">{p.annual == null ? "Custom quotation" : `${selected.currency} ${fmtConverted(p.annual)}`}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
-                    Indicative only: the NGN catalogue price is the price. You are billed in NGN; a converted
-                    figure is shown so you can see roughly what it means in {selected.currency}.
-                  </p>
-                </>
-              ) : (
-                <p className="mt-2 text-sm leading-relaxed text-[var(--dim)]">{selected.note}</p>
-              )}
+              <p className="text-[13px] leading-relaxed text-[var(--dim)]">{selected.note}</p>
+              <div className="overflow-x-auto">
+              <table className="mt-2 w-full min-w-[480px] text-sm">
+                <thead>
+                  <tr className="text-left text-xs text-[var(--dim)]">
+                    <th className="py-1 pr-2 font-semibold">Plan</th>
+                    <th className="py-1 pr-2 font-semibold">Monthly (indicative)</th>
+                    <th className="py-1 font-semibold">Annual, 15% off (indicative)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {selected.plans.map((p) => (
+                    <tr key={p.key} className="border-t border-[var(--border)]">
+                      <td className="py-1.5 pr-2 font-bold">{p.name}</td>
+                      <td className="py-1.5 pr-2">{p.monthly == null ? "Custom quotation" : `${selected.currency} ${fmtConverted(p.monthly)}`}</td>
+                      <td className="py-1.5">{p.annual == null ? "Custom quotation" : `${selected.currency} ${fmtConverted(p.annual)}`}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              </div>
+              <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
+                Indicative only: the NGN catalogue price is the price. You are billed in NGN; a converted
+                figure is shown so you can see roughly what it means in {selected.currency}.
+              </p>
             </div>
           )}
           <p className="mt-3 text-[13px] leading-relaxed text-[var(--dim)]">

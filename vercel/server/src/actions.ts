@@ -1,6 +1,6 @@
 import { defineAction as baseDefineAction, z, type ActionDefinition, type ActionsModule, type Ctx, type PrivilegedContract } from "./vercel-shim.js";
 import { hostContracts } from "./vercel-privileged.js";
-import { and, asc, desc, eq, inArray, isNull, lt } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import * as schema from "./schema.js";
 import { FAMILY_LABELS, profileSummary, projectFamily } from "./projectTypes.js";
 import { getProjectWeather, searchPlaces, weatherContextSummary } from "./weather.js";
@@ -34,12 +34,25 @@ import {
   generateBackupCodes, generateNumericCode, generateTotpSecret,
   normaliseBackupCode, otpauthUrl, verifyTotp,
 } from "./mfa.js";
-import { cleanupFounderTestProject, ensureFounderTestProject } from "./testProject.js";
+import { FOUNDER_EMAIL, cleanupFounderTestProject, ensureFounderTestProject, tombstoneFounderTestProject } from "./testProject.js";
+import {
+  altFocus, alternativeShape, buildStudioGates, evaluateAlternatives,
+  studioGateShape,
+} from "./studioIntelligence.js";
 import {
   exchangeOAuthCode, getAuthProviderConfig, getEmailConfig,
   oauthAuthorizationUrl, sendEmail, sendPasswordResetEmail,
   sendVerificationEmail, emailDeliveryTestEmail,
 } from "./email.js";
+import {
+  R2C_STEP_COUNT, computeCoordination, computePackageSummary,
+  r2cApprovalSchema, r2cBriefSchema, r2cBuildingTypeSchema, r2cCoordinationSchema,
+  r2cDocumentSchema, r2cIssueSchema, r2cPackageReadinessSchema, r2cReferenceDetailSchema,
+  r2cReferenceSchema, r2cSiteReportSchema, r2cStageSchema,
+  r2cWorkflowSchema, shapeApproval, shapeBrief, shapeDocument, shapeIssue,
+  shapeReference, shapeSiteReport, shapeStage, shapeWorkflow,
+} from "./r2c.js";
+import { databaseBackend, tursoCutoverChecklist } from "./turso.js";
 
 export const STAGE_NAMES = [
   "Land", "Site", "Feasibility", "Regulations", "Concept", "Design",
@@ -52,6 +65,18 @@ export const DIVISION_IDS = [
 ] as const;
 
 const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a real date.");
+
+/**
+ * A directory contact counts as a phone number only when it looks
+ * like one — digits with an optional +, spaces, brackets or dashes.
+ * Placeholder text ("Test record — no contact details") is not a
+ * number: it must never reach a buyer as a dead "Call …" button,
+ * and hasContact must not claim a call-back is possible.
+ */
+function isPlausiblePhone(contact: string): boolean {
+  const trimmed = contact.trim();
+  return /^\+?[\d\s()-]+$/.test(trimmed) && trimmed.replace(/\D/g, "").length >= 7;
+}
 
 /** Parse stored JSON, falling back when the row is corrupt or empty. */
 function safeJson<T>(json: string, fallback: T): T {
@@ -702,10 +727,36 @@ const ENTITY_TABLES = {
   planSnapshots: schema.planSnapshots, boqChangeProposals: schema.boqChangeProposals,
   boqRevisions: schema.boqRevisions, elementLinks: schema.elementLinks,
   documentReviews: schema.documentReviews, changeProposals: schema.changeProposals,
+  directorBriefings: schema.directorBriefings, costOptions: schema.costOptions,
   walls: schema.walls, gisSnapshots: schema.gisSnapshots,
   clashRuns: schema.clashRuns, structuralRuns: schema.structuralRuns,
   moodBoardItems: schema.moodBoardItems, clientReviewComments: schema.clientReviewComments,
   journeyDecisions: schema.journeyDecisions,
+  projectRequirements: schema.projectRequirements, designConcepts: schema.designConcepts,
+  modelVersions: schema.modelVersions, validationRuns: schema.validationRuns,
+  liveSessions: schema.liveSessions, liveSessionParticipants: schema.liveSessionParticipants,
+  renderJobs: schema.renderJobs, walkthroughViewpoints: schema.walkthroughViewpoints,
+  liveDesignChanges: schema.liveDesignChanges,
+  reviewCommentTasks: schema.reviewCommentTasks,
+  procurementChains: schema.procurementChains,
+  r2cWorkflows: schema.r2cWorkflows, r2cReferences: schema.r2cReferences,
+  r2cBriefs: schema.r2cBriefs, r2cSiteReports: schema.r2cSiteReports,
+  r2cStageOutputs: schema.r2cStageOutputs, r2cIssues: schema.r2cIssues,
+  r2cDocuments: schema.r2cDocuments, r2cApprovals: schema.r2cApprovals,
+  procurementChainStages: schema.procurementChainStages,
+  procurementOutcomes: schema.procurementOutcomes,
+  directorPriorityTasks: schema.directorPriorityTasks,
+  offlinePacks: schema.offlinePacks,
+  offlineChanges: schema.offlineChanges,
+  buildingPassports: schema.buildingPassports,
+  passportDocuments: schema.passportDocuments,
+  passportAccessGrants: schema.passportAccessGrants,
+  designExpectations: schema.designExpectations,
+  performanceReadings: schema.performanceReadings,
+  performanceLessons: schema.performanceLessons,
+  urbanObservations: schema.urbanObservations,
+  whatIfScenarios: schema.whatIfScenarios,
+  autonomousRuns: schema.autonomousRuns,
 } as const;
 type EntityName = keyof typeof ENTITY_TABLES;
 
@@ -1450,6 +1501,7 @@ async function loadProjectRecords(ctx: Ctx, projectId: number) {
     assets, revs, appr, iss, elements, rfis, changes, field, calcs, vals, costs,
     rfqs, quotes, hand, readings, events, items, maintenance,
     decisionRows, riskRows, submittalRows, linkRows, proposalRows, reviewRows, activityRows,
+    lessonRows, runRows,
   ] = await Promise.all([
     db.select().from(schema.stageStatus).where(eq(schema.stageStatus.projectId, pid)).orderBy(asc(schema.stageStatus.stage)),
     db.select().from(schema.tasks).where(eq(schema.tasks.projectId, pid)),
@@ -1487,6 +1539,8 @@ async function loadProjectRecords(ctx: Ctx, projectId: number) {
     db.select().from(schema.changeProposals).where(eq(schema.changeProposals.projectId, pid)).orderBy(desc(schema.changeProposals.id)),
     db.select().from(schema.documentReviews).where(eq(schema.documentReviews.projectId, pid)).orderBy(desc(schema.documentReviews.id)),
     db.select().from(schema.activityLog).where(eq(schema.activityLog.projectId, pid)).orderBy(desc(schema.activityLog.id)),
+    db.select().from(schema.performanceLessons).where(eq(schema.performanceLessons.projectId, pid)).orderBy(desc(schema.performanceLessons.id)),
+    db.select().from(schema.autonomousRuns).where(eq(schema.autonomousRuns.projectId, pid)).orderBy(desc(schema.autonomousRuns.id)),
   ]);
   return {
     stages, tasks, notes, boq, site: siteRows[0] ?? null, rooms, checks, schedule,
@@ -1494,6 +1548,7 @@ async function loadProjectRecords(ctx: Ctx, projectId: number) {
     calcs, vals, costs, rfqs, quotes, hand, readings, events, items, maintenance,
     decisions: decisionRows, risks: riskRows, submittals: submittalRows,
     links: linkRows, proposals: proposalRows, docReviews: reviewRows, activity: activityRows,
+    lessons: lessonRows, runs: runRows,
   };
 }
 type ProjectRecords = Awaited<ReturnType<typeof loadProjectRecords>>;
@@ -2386,14 +2441,36 @@ function simulateChange(
         costLines.push(`${chosen.description}: ${sign(qtyDelta)} ${qtyUnit} × ${money(chosen.rate)}/${chosen.unit} = ${money(costImpact)} (rate source: ${chosen.source || "not recorded"}${chosen.sourceDate ? `, ${chosen.sourceDate}` : ""}, confidence ${chosen.confidence}).`);
         if (candidates.length > 1)
           costLines.push(`Priced against ${linkedBoq.length ? "the linked line" : "the closest matching line"} only. Other matching lines (${candidates.slice(1, 4).map((b) => b.description).join("; ")}) are named, not added — that would double-count.`);
+      } else if (
+        element?.unitCost != null && qtyUnit === "m²" &&
+        element.widthM && element.heightM
+      ) {
+        /* Phase 6: an item-allowance BOQ line cannot price an area
+           delta, but the element's own recorded unit cost can — scaled
+           by its recorded area, derivation stated, QS to confirm. */
+        const currentArea = element.widthM * element.heightM;
+        const perM2 = element.unitCost / currentArea;
+        costImpact = qtyDelta * perM2;
+        costState = "calculated";
+        costLines.push(
+          `${chosen.description} is measured in ${chosen.unit} at ${money(chosen.rate)}, which does not convert directly from ${qtyUnit}, so the delta is priced from this element's recorded unit cost instead: ${money(element.unitCost)} for the recorded ${fmt(currentArea)} m² = ${money(perM2)}/m²; ${sign(qtyDelta)} m² = ${money(costImpact)}. A proportional comparison from recorded figures — the QS confirms the real rate before approval.`,
+        );
       } else {
         costState = "needs_review";
         costLines.push(`${chosen.description} is measured in ${chosen.unit} at ${money(chosen.rate)}, which does not convert directly from ${qtyUnit}. The QS re-measures and re-prices; no figure is invented here.`);
       }
     } else if (element?.unitCost != null) {
-      costImpact = qtyDelta * element.unitCost;
-      costState = "calculated";
-      costLines.push(`Recorded element unit cost ${money(element.unitCost)}/${element.unit}: ${sign(qtyDelta)} ${qtyUnit} = ${money(costImpact)}. Confirm the unit cost is current before approval.`);
+      if (qtyUnit === "m²" && element.widthM && element.heightM) {
+        const currentArea = element.widthM * element.heightM;
+        const perM2 = element.unitCost / currentArea;
+        costImpact = qtyDelta * perM2;
+        costState = "calculated";
+        costLines.push(`Recorded element unit cost ${money(element.unitCost)} for the recorded ${fmt(currentArea)} m² = ${money(perM2)}/m²; ${sign(qtyDelta)} m² = ${money(costImpact)}. Confirm the unit cost is current before approval.`);
+      } else {
+        costImpact = qtyDelta * element.unitCost;
+        costState = "calculated";
+        costLines.push(`Recorded element unit cost ${money(element.unitCost)}/${element.unit}: ${sign(qtyDelta)} ${qtyUnit} = ${money(costImpact)}. Confirm the unit cost is current before approval.`);
+      }
     }
     if (p.budget)
       costLines.push(`Budget headroom before this change: ${money(p.budget - boqTotals(r.boq, p.contingencyPct, p.taxPct).total)}.`);
@@ -2611,7 +2688,7 @@ async function projectContext(ctx: Ctx, p: Project) {
     assets, revs, appr, iss, elements, rfis, changes, field, calcs, vals, costs, rfqs: rfqRows,
     quotes: quoteRows, hand, readings, events: impactEvts, items: impactItms, maintenance: [],
     decisions: decisionRows, risks: riskRows, submittals: submittalRows,
-    links: linkRows, proposals: proposalRows, docReviews: [], activity: [],
+    links: linkRows, proposals: proposalRows, docReviews: [], activity: [], lessons: [], runs: [],
   }, today);
 
   const facts = [
@@ -2996,6 +3073,7 @@ const weatherResponseShape = z.object({
     id: z.number(), name: z.string(), type: z.string(), family: z.string(),
     location: z.string(), country: z.string(), countryCode: z.string(),
     jurisdiction: z.string(), timezone: z.string(),
+    unitSystem: z.enum(["metric", "imperial"]),
     latitude: nullableNumber, longitude: nullableNumber,
   }),
   source: z.object({
@@ -4359,6 +4437,18 @@ function shapeGisSnapshot(
   };
 }
 
+/** A GIS snapshot belongs to the coordinates it was fetched for. A project
+ * whose place moved must never be shown the old place's map, place name or
+ * nearby features — a snapshot more than ~50 m from the current coordinates
+ * is treated as if no snapshot exists, so Refresh GIS fetches the new place. */
+function gisSnapshotMatchesCoords(
+  row: { latitude: number; longitude: number },
+  lat: number | null, lon: number | null,
+): boolean {
+  if (lat == null || lon == null) return false;
+  return Math.abs(row.latitude - lat) < 0.0005 && Math.abs(row.longitude - lon) < 0.0005;
+}
+
 function shapeClashRun(row: typeof schema.clashRuns.$inferSelect) {
   return {
     id: row.id, findings: safeJson(row.findingsJson, []),
@@ -4478,6 +4568,1133 @@ function shapeWaitlist(row: WaitlistRow) {
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* Global Phase 2 — Shared Intelligence Foundation.                   */
+/*                                                                    */
+/* The four core capabilities are computed from the one project       */
+/* record (loadProjectRecords) — deterministic, no LLM, no invented    */
+/* facts. A briefing or cost option is only as good as the record:    */
+/* missing information is named, never filled in.                     */
+/* ------------------------------------------------------------------ */
+
+/** Specialist agent that owns a priority, per Opportunity 4. */
+const DIRECTOR_AGENT_FOR_DIVISION: Record<string, string> = {
+  intelligence: "Project Coordination",
+  site: "Civil Engineering",
+  studio: "Architectural",
+  engineering: "Structural",
+  build: "Construction Management",
+  connect: "Procurement",
+  twin: "Building Operations",
+};
+
+type DirectorPriority = {
+  title: string; division: string; agent: string; reason: string;
+  action: string; urgency: number; dependency: string;
+};
+
+type DirectorSection = { heading: string; lines: string[] };
+
+function directorPriority(
+  title: string, division: string, reason: string, action: string,
+  urgency: number, dependency = "",
+): DirectorPriority {
+  return {
+    title, division,
+    agent: DIRECTOR_AGENT_FOR_DIVISION[division] ?? "Project Coordination",
+    reason, action, urgency, dependency,
+  };
+}
+
+/** Ranked by urgency, dependencies and consequences — with the reason
+ * for each rank shown, so the ranking can be argued with. */
+function buildDirectorPriorities(p: Project, r: ProjectRecords, today: string): DirectorPriority[] {
+  const out: DirectorPriority[] = [];
+  const num = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 0 });
+  const totals = boqTotals(r.boq, p.contingencyPct, p.taxPct);
+  const failed = r.checks.filter((c) => c.status === "fail");
+  for (const c of failed)
+    out.push(directorPriority(
+      `Failed check: ${c.title}`, "engineering",
+      `${c.system} check failed${c.severity === "high" ? " at high severity" : ""}. Nothing downstream can be trusted until a named checker resolves it.`,
+      `Assign a named ${c.system} checker and re-run the check; record the outcome before any drawing that depends on it is issued.`,
+      c.severity === "high" ? 95 : 85,
+      "Blocks drawings, approvals and construction that depend on this system.",
+    ));
+  const overdueTasks = r.tasks.filter((t) => !t.done && t.dueDate && t.dueDate < today);
+  for (const t of overdueTasks.slice(0, 3))
+    out.push(directorPriority(
+      `Overdue task: ${t.title}`, t.division,
+      `Due ${t.dueDate} — ${daysBetween(t.dueDate!, today)} day${daysBetween(t.dueDate!, today) === 1 ? "" : "s"} overdue${t.assignee ? `, assigned to ${t.assignee}` : ", unassigned"}.`,
+      `Re-date it with a named owner, or close it — an overdue task with no owner blocks the next stage silently.`,
+      82, "Blocks the stage it belongs to until it is done or re-dated.",
+    ));
+  if (p.budget != null && totals.total > p.budget)
+    out.push(directorPriority(
+      "Budget overrun on the priced BOQ", "build",
+      `Priced total ${p.currency} ${num(totals.total)} is ${p.currency} ${num(totals.total - p.budget)} over the ${p.currency} ${num(p.budget)} budget (${((totals.total / p.budget) * 100).toFixed(0)}%).`,
+      "Open Design-to-Cost, compare a lower-cost material or façade option with a sourced rate, and take the trade-offs to the client — never cut scope silently.",
+      92, "Blocks procurement and construction commitments until the budget holds.",
+    ));
+  const pendingProposals = r.proposals.filter((c) => c.status === "pending");
+  for (const c of pendingProposals.slice(0, 2))
+    out.push(directorPriority(
+      `Change awaiting approval: ${c.title}`, "studio",
+      `Proposed by ${c.proposedBy || "the workspace"}${c.requestedFrom ? `, waiting on ${c.requestedFrom}` : ""}. The model has not been changed.`,
+      "A named approver decides — approve, reject, or apply — in Connect. Until then, no drawing, BOQ line or programme item should assume it.",
+      78, "Blocks the drawings, quantities and programme the change would touch.",
+    ));
+  const pendingApprovals = r.appr.filter((a) => a.status === "pending");
+  if (pendingApprovals.length)
+    out.push(directorPriority(
+      `${pendingApprovals.length} approval${pendingApprovals.length === 1 ? "" : "s"} still pending`, "connect",
+      pendingApprovals.slice(0, 3).map((a) => a.title).join("; ") + (pendingApprovals.length > 3 ? `; and ${pendingApprovals.length - 3} more` : ""),
+      "Chase each approval with a named person and a date. Nothing that needs approval moves to site while it is pending.",
+      74, "Blocks construction and handover steps that need the approval.",
+    ));
+  const unpriced = r.boq.filter((b) => b.rate === 0);
+  if (unpriced.length)
+    out.push(directorPriority(
+      `${unpriced.length} BOQ line${unpriced.length === 1 ? "" : "s"} unpriced`, "build",
+      "A BOQ total that includes unpriced lines is not a cost plan — the missing lines are named in Build, not averaged in.",
+      "Price each line from a recorded rate or a supplier quotation, with source and date. Until then the total is partial.",
+      70, "Blocks a trustworthy budget position and any procurement from those lines.",
+    ));
+  const lateSchedule = r.schedule.filter((s) => s.progress < 100 && s.endDate < today);
+  for (const s of lateSchedule.slice(0, 2))
+    out.push(directorPriority(
+      `Programme item past its finish date: ${s.name}`, "build",
+      `Due to finish ${s.endDate} at ${s.progress}% complete.`,
+      "Re-plan the item with the contractor — new finish date, what is blocking it, and what it pushes back.",
+      80, "Pushes every programme item that follows it.",
+    ));
+  const lateProc = r.proc.filter((o) => o.neededBy && o.neededBy < today && !["delivered", "installed"].includes(o.status));
+  if (lateProc.length)
+    out.push(directorPriority(
+      `${lateProc.length} procurement item${lateProc.length === 1 ? "" : "s"} needed already`, "connect",
+      lateProc.slice(0, 3).map((o) => `${o.item} (needed ${o.neededBy}, ${o.status.replace(/_/g, " ")})`).join("; "),
+      "Confirm delivery dates with the suppliers, or re-order — site work that needs these items cannot start without them.",
+      76, "Blocks the construction items that need the material on site.",
+    ));
+  const openRisks = r.risks.filter((x) => x.status === "open")
+    .sort((a, b) => b.likelihood * b.impact - a.likelihood * a.impact);
+  for (const risk of openRisks.slice(0, 2))
+    out.push(directorPriority(
+      `Open risk: ${risk.title}`, risk.division,
+      `Scored ${risk.likelihood} × ${risk.impact} = ${risk.likelihood * risk.impact}${risk.owner ? `, owned by ${risk.owner}` : ", no owner recorded"}. ${risk.explanation}`,
+      risk.mitigation || "Record a mitigation and an owner — an open risk with no mitigation is a decision waiting to happen.",
+      70 + Math.min(20, risk.likelihood * risk.impact),
+      "Can stop design, procurement or construction if it lands.",
+    ));
+  const pendingImpacts = r.items.filter((i) => i.state === "needs_review");
+  if (pendingImpacts.length)
+    out.push(directorPriority(
+      `${pendingImpacts.length} downstream review${pendingImpacts.length === 1 ? "" : "s"} pending a named person`, "intelligence",
+      "Changes have propagated through the Building Intelligence Graph; the affected areas are listed in Impact & Graph.",
+      "Each area's named reviewer confirms it has caught up — or marks it not applicable — in Impact & Graph.",
+      68, "Stale drawings, quantities or programme items stay stale until reviewed.",
+    ));
+  // Global Phase 6 — a lesson learned from this occupied building that
+  // nobody has yet carried into a future design. The lesson is a
+  // recorded lesson from real readings, not a prediction; the priority
+  // is to decide what it changes, with a named person.
+  const openLessons = r.lessons.filter((l) => l.status === "recorded");
+  for (const l of openLessons.slice(0, 2))
+    out.push(directorPriority(
+      `Lesson from the occupied building: ${l.title}`, "twin",
+      `Recorded by ${l.recordedBy || "the workspace"}${l.evidence ? ` — evidence: ${l.evidence}` : ""}. It has not yet been applied to a future design or dismissed with a reason.`,
+      "A named person decides what this lesson changes in the next design — in Studio, under Lessons from occupied buildings — and records the decision on the lesson.",
+      72, "The same mistake can be designed again while the lesson sits unapplied.",
+    ));
+  // Global Phase 7 — an autonomous workflow run whose report is
+  // waiting for a named human reviewer. The run approves nothing and
+  // changes nothing by itself; the priority is the review, not the
+  // findings — the findings become tasks only when a person approves.
+  const awaitingRuns = r.runs.filter((x) => x.status === "awaiting_review");
+  for (const run of awaitingRuns.slice(0, 2))
+    out.push(directorPriority(
+      `Autonomous workflow awaiting human review: ${AUTONOMOUS_TEMPLATE_LABELS[run.template] ?? run.template}`, "intelligence",
+      `Authorised by ${run.authoriser}. Its report is a proposal — it approves nothing and changes nothing until a named reviewer decides.`,
+      "A named reviewer approves or rejects the run in Intelligence, under Autonomous workflows, with a note saying why.",
+      70, "The prepared review tasks are not created until the run is approved.",
+    ));
+  if (!r.site)
+    out.push(directorPriority(
+      "No site analysis recorded", "site",
+      "Without plot, setbacks, orientation and feasibility inputs, the model has no boundary to respect and no cost basis.",
+      "Record the site in Site — length, width, setbacks, orientation, constraints and feasibility inputs.",
+      65, "Blocks a trustworthy model, feasibility appraisal and cost plan.",
+    ));
+  if (r.rooms.length === 0)
+    out.push(directorPriority(
+      "Nothing modelled yet", "studio",
+      "No spaces or components are modelled, so there is no plan, 3D model, takeoff or drawing pack.",
+      "Model the first spaces in Studio; the BOQ, drawings and programme build from those real rooms.",
+      60, "Blocks design, documentation, costing and procurement.",
+    ));
+  return out.sort((a, b) => b.urgency - a.urgency).slice(0, 8);
+}
+
+/** "Give me a complete update": stage, design, drawings, reviews,
+ * approvals, budget, procurement, construction, risks, deadlines,
+ * decisions — each from the record, each naming what is missing. */
+function buildDirectorUpdate(p: Project, r: ProjectRecords, today: string): { headline: string; sections: DirectorSection[] } {
+  const num = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 0 });
+  const totals = boqTotals(r.boq, p.contingencyPct, p.taxPct);
+  const gfa = r.rooms.reduce((s, x) => s + x.width * x.length, 0);
+  const current = r.stages.find((s) => s.status === "in_progress")
+    ?? r.stages.find((s) => s.status !== "done");
+  const doneStages = r.stages.filter((s) => s.status === "done").length;
+  const outstandingDrawings = r.revs.filter((v) => !["approved", "issued"].includes(v.status));
+  const pendingChecks = r.checks.filter((c) => c.status === "pending");
+  const failedChecks = r.checks.filter((c) => c.status === "fail");
+  const pendingApprovals = r.appr.filter((a) => a.status === "pending");
+  const pendingProposals = r.proposals.filter((c) => c.status === "pending");
+  const pendingImpacts = r.items.filter((i) => i.state === "needs_review");
+  const proposedDecisions = r.decisions.filter((d) => d.status === "proposed");
+  const actualSpent = r.costs.reduce((s, c) => s + c.amount, 0);
+  const programme = r.schedule.length
+    ? Math.round(r.schedule.reduce((s, x) => s + x.progress, 0) / r.schedule.length) : null;
+  const openRisks = r.risks.filter((x) => x.status === "open")
+    .sort((a, b) => b.likelihood * b.impact - a.likelihood * a.impact).slice(0, 3);
+  const upcoming = [
+    ...r.tasks.filter((t) => !t.done && t.dueDate && t.dueDate >= today && daysBetween(today, t.dueDate) <= 14)
+      .map((t) => ({ date: t.dueDate!, label: `Task: ${t.title}${t.assignee ? ` — ${t.assignee}` : ""}` })),
+    ...r.schedule.filter((s) => s.progress < 100 && s.endDate >= today && daysBetween(today, s.endDate) <= 14)
+      .map((s) => ({ date: s.endDate, label: `Programme finishes: ${s.name} (${s.progress}%)` })),
+  ].sort((a, b) => a.date.localeCompare(b.date)).slice(0, 5);
+  const headline = current
+    ? `${p.name} is at ${STAGE_NAMES[current.stage]} — ${doneStages} of 14 lifecycle stages done. ${r.boq.length ? `Priced at ${p.currency} ${num(totals.total)}${p.budget != null ? ` against a ${p.currency} ${num(p.budget)} budget` : ""}.` : " No BOQ priced yet."} ${pendingProposals.length + pendingApprovals.length + pendingImpacts.length ? `${pendingProposals.length + pendingApprovals.length} approval${pendingProposals.length + pendingApprovals.length === 1 ? "" : "s"} and ${pendingImpacts.length} downstream review${pendingImpacts.length === 1 ? "" : "s"} outstanding.` : " No approvals outstanding."}`
+    : `${p.name} — no lifecycle stage is in progress yet.`;
+  const sections: DirectorSection[] = [
+    { heading: "Stage", lines: [
+      current ? `Current stage: ${STAGE_NAMES[current.stage]} (${doneStages} of 14 done).` : "No stage is in progress — the lifecycle has not started.",
+      p.targetDate ? `Target completion: ${p.targetDate} (${daysBetween(today, p.targetDate)} days away).` : "Target completion: not set.",
+      p.status === "complete" ? "Project marked complete." : `Project status: ${p.status.replace(/_/g, " ")}.`,
+    ] },
+    { heading: "Design progress", lines: [
+      r.rooms.length
+        ? `${r.rooms.length} spaces modelled, ${gfa.toFixed(0)} m² gross floor area across floor${[...new Set(r.rooms.map((x) => x.floor))].length === 1 ? "" : "s"} ${[...new Set(r.rooms.map((x) => x.floor))].sort().join(", ")}.`
+        : "No spaces modelled yet.",
+      r.revs.length
+        ? `${r.revs.length} revision${r.revs.length === 1 ? "" : "s"} on record; ${r.revs.filter((v) => ["approved", "issued"].includes(v.status)).length} approved or issued.`
+        : "No drawing revisions on record.",
+      r.elements.length ? `${r.elements.length} model components recorded.` : "No model components recorded.",
+    ] },
+    { heading: "Outstanding drawings", lines: outstandingDrawings.length
+      ? outstandingDrawings.map((v) => `${v.reference || v.title} — ${v.status.replace(/_/g, " ")}${v.revision ? ` (rev ${v.revision})` : ""}`)
+      : ["No drawings outstanding — every revision on record is approved or issued."] },
+    { heading: "Pending engineering reviews", lines: [
+      r.checks.length
+        ? `${r.checks.filter((c) => c.status === "pass").length} of ${r.checks.filter((c) => c.status !== "na").length} checks passed; ${pendingChecks.length} pending; ${failedChecks.length} failed${failedChecks.length ? ` — ${failedChecks.map((c) => c.title).join("; ")}` : ""}.`
+        : "Engineering checks register is empty.",
+      `${r.iss.filter((i) => i.status !== "closed").length} coordination issues still open.`,
+      r.calcs.length ? `${r.calcs.length} preliminary calculation sheets on record — preliminary only, never certified design.` : "No calculation sheets on record.",
+    ] },
+    { heading: "Outstanding approvals", lines: [
+      pendingApprovals.length ? `${pendingApprovals.length} approval${pendingApprovals.length === 1 ? "" : "s"} pending: ${pendingApprovals.map((a) => a.title).join("; ")}` : "No approvals pending.",
+      pendingProposals.length ? `${pendingProposals.length} design change proposal${pendingProposals.length === 1 ? "" : "s"} awaiting a named approver: ${pendingProposals.map((c) => c.title).join("; ")}` : "No design change proposals pending.",
+      pendingImpacts.length ? `${pendingImpacts.length} downstream review${pendingImpacts.length === 1 ? "" : "s"} pending a named person in Impact & Graph.` : "No downstream reviews pending.",
+      proposedDecisions.length ? `${proposedDecisions.length} decision${proposedDecisions.length === 1 ? "" : "s"} proposed, awaiting a named decision: ${proposedDecisions.map((d) => d.title).join("; ")}` : "No decisions awaiting a decision.",
+    ] },
+    { heading: "Budget position", lines: [
+      r.boq.length
+        ? `BOQ: ${r.boq.length} lines, total ${p.currency} ${num(totals.total)} (subtotal ${p.currency} ${num(totals.subtotal)}, contingency ${p.contingencyPct}%, tax ${p.taxPct}%)${gfa ? ` — ${p.currency} ${num(totals.total / gfa)}/m² of modelled floor area` : ""}.`
+        : "BOQ: no lines yet — nothing priced.",
+      p.budget != null
+        ? totals.total > p.budget
+          ? `Budget ${p.currency} ${num(p.budget)} — over by ${p.currency} ${num(totals.total - p.budget)} (${((totals.total / p.budget) * 100).toFixed(0)}% of budget).`
+          : `Budget ${p.currency} ${num(p.budget)} — ${p.currency} ${num(p.budget - totals.total)} headroom (${((totals.total / p.budget) * 100).toFixed(0)}% of budget used).`
+        : "Budget: not set.",
+      r.boq.filter((b) => b.rate === 0).length
+        ? `${r.boq.filter((b) => b.rate === 0).length} BOQ line${r.boq.filter((b) => b.rate === 0).length === 1 ? "" : "s"} unpriced — the total above is partial.`
+        : r.boq.length ? "Every BOQ line is priced." : "",
+      r.costs.length ? `Actual spend recorded: ${p.currency} ${num(actualSpent)} across ${r.costs.length} cost entries.` : "No actual spend recorded yet.",
+    ].filter(Boolean) },
+    { heading: "Procurement status", lines: [
+      r.proc.length
+        ? `${r.proc.length} procurement items: ${["quoted", "ordered", "in_transit", "delivered", "installed"].map((s) => `${r.proc.filter((o) => o.status === s).length} ${s.replace(/_/g, " ")}`).filter((x) => !x.startsWith("0 ")).join("; ") || "none in any stage"}.`
+        : "Procurement: nothing ordered.",
+      r.rfqs.length ? `${r.rfqs.length} quotation rounds on record; ${r.quotes.length} quotations received.` : "No quotation rounds on record.",
+      r.proc.filter((o) => o.neededBy && o.neededBy < today && !["delivered", "installed"].includes(o.status)).length
+        ? `${r.proc.filter((o) => o.neededBy && o.neededBy < today && !["delivered", "installed"].includes(o.status)).length} item${r.proc.filter((o) => o.neededBy && o.neededBy < today && !["delivered", "installed"].includes(o.status)).length === 1 ? "" : "s"} needed already and not yet delivered.`
+        : "Nothing needed already is still outstanding.",
+    ] },
+    { heading: "Construction progress", lines: [
+      programme != null ? `Programme ${programme}% complete across ${r.schedule.length} item${r.schedule.length === 1 ? "" : "s"}.` : "No programme recorded.",
+      r.schedule.filter((s) => s.progress < 100 && s.endDate < today).length
+        ? `${r.schedule.filter((s) => s.progress < 100 && s.endDate < today).length} programme item${r.schedule.filter((s) => s.progress < 100 && s.endDate < today).length === 1 ? "" : "s"} past finish date.`
+        : r.schedule.length ? "No programme item is past its finish date." : "",
+      `${r.field.length} field records on site (daily logs, inspections, punch items, submittals).`,
+    ] },
+    { heading: "Major risks", lines: openRisks.length
+      ? openRisks.map((x) => `${x.title} — ${x.likelihood} × ${x.impact} = ${x.likelihood * x.impact}${x.owner ? `, owned by ${x.owner}` : ", no owner recorded"}${x.mitigation ? `. Mitigation: ${x.mitigation}` : ". No mitigation recorded."}`)
+      : ["No open risks on the register."] },
+    { heading: "Upcoming deadlines (next 14 days)", lines: upcoming.length
+      ? upcoming.map((u) => `${u.date}: ${u.label}`)
+      : ["Nothing due in the next 14 days."] },
+    { heading: "Decisions requiring attention", lines: [
+      ...proposedDecisions.slice(0, 3).map((d) => `Decision proposed: ${d.title}`),
+      ...pendingProposals.slice(0, 3).map((c) => `Change proposal pending: ${c.title}`),
+      ...(proposedDecisions.length + pendingProposals.length === 0 ? ["Nothing is waiting for a decision."] : []),
+    ] },
+  ];
+  return { headline, sections };
+}
+
+/** Design-to-Cost from the priced BOQ only. Unpriced lines are named,
+ * never averaged in; a total with unpriced lines is labelled partial. */
+function designToCostSummary(p: Project, r: ProjectRecords) {
+  const totals = boqTotals(r.boq, p.contingencyPct, p.taxPct);
+  const gfa = r.rooms.reduce((s, x) => s + x.width * x.length, 0);
+  const bySection = [...new Set(r.boq.map((b) => b.section))].map((section) => ({
+    section,
+    lines: r.boq.filter((b) => b.section === section).length,
+    total: r.boq.filter((b) => b.section === section).reduce((s, b) => s + b.quantity * b.rate, 0),
+    unpriced: r.boq.filter((b) => b.section === section && b.rate === 0).length,
+  })).sort((a, b) => b.total - a.total);
+  const today = todayStr();
+  return {
+    currency: p.currency,
+    lines: r.boq.length,
+    subtotal: totals.subtotal, contingency: totals.contingency, tax: totals.tax, total: totals.total,
+    budget: p.budget ?? null,
+    variance: p.budget != null ? p.budget - totals.total : null,
+    variancePct: p.budget != null && p.budget !== 0 ? ((totals.total - p.budget) / p.budget) * 100 : null,
+    gfa, perM2: gfa ? totals.total / gfa : null,
+    bySection,
+    unpricedLines: r.boq.filter((b) => b.rate === 0).length,
+    unknownConfidence: r.boq.filter((b) => b.confidence === "unknown").length,
+    staleRates: r.boq.filter((b) => b.sourceDate && daysBetween(b.sourceDate, today) > 180).length,
+    partial: r.boq.some((b) => b.rate === 0),
+  };
+}
+
+/** What each division reads from the one record — the connection the
+ * Shared Intelligence Foundation strip shows in every division. */
+function divisionConnections(r: ProjectRecords) {
+  const openTasks = (division: string) => r.tasks.filter((t) => t.division === division && !t.done).length;
+  return ([
+    { id: "intelligence", name: "Intelligence", tab: "intelligence",
+      records: r.decisions.length + r.risks.length,
+      pending: r.decisions.filter((d) => d.status === "proposed").length + r.risks.filter((x) => x.status === "open").length,
+      reads: "Decisions, risks, briefs and the whole record" },
+    { id: "site", name: "Site", tab: "site",
+      records: r.site ? 1 : 0,
+      pending: r.site ? 0 : 1,
+      reads: "Plot, setbacks, orientation, feasibility, GIS and weather" },
+    { id: "studio", name: "Studio", tab: "studio",
+      records: r.rooms.length + r.elements.length + r.revs.length,
+      pending: r.revs.filter((v) => !["approved", "issued"].includes(v.status)).length + r.proposals.filter((c) => c.status === "pending").length,
+      reads: "Rooms, components, drawings and revisions" },
+    { id: "engineering", name: "Engineering", tab: "engineering",
+      records: r.checks.length + r.calcs.length + r.iss.length,
+      pending: r.checks.filter((c) => c.status === "pending" || c.status === "fail").length + r.iss.filter((i) => i.status !== "closed").length,
+      reads: "Checks, calculation sheets and coordination issues" },
+    { id: "build", name: "Build", tab: "build",
+      records: r.boq.length + r.schedule.length + r.proc.length + r.field.length,
+      pending: r.boq.filter((b) => b.rate === 0).length + openTasks("build"),
+      reads: "BOQ, programme, procurement and field records" },
+    { id: "connect", name: "Connect", tab: "connect",
+      records: r.team.length + r.rfqs.length + r.quotes.length,
+      pending: r.appr.filter((a) => a.status === "pending").length + openTasks("connect"),
+      reads: "Team, quotation rounds and supplier quotations" },
+    { id: "twin", name: "Twin", tab: "twin",
+      records: r.assets.length + r.maintenance.length + r.hand.length + r.readings.length,
+      pending: r.hand.filter((h) => h.status === "pending").length + openTasks("twin"),
+      reads: "Assets, handover, maintenance and meter readings" },
+  ] as const).map((d) => ({ ...d }));
+}
+
+/* ------------------------------------------------------------------ */
+/* Master Directive Phase 6 — Intelligence and Ecosystem Integration. */
+/* One Studio read over the same record every division uses: design   */
+/* alternatives evaluated against brief/budget/light/cost, the        */
+/* Building Intelligence Graph trail in plain words, the validation   */
+/* checklist with professional gates, engineering coordination        */
+/* status surfaced (not duplicated), live BOQ cost awareness with a   */
+/* running change delta, and site/construction/twin connections.     */
+/* ------------------------------------------------------------------ */
+
+async function loadStudioIntelligence(
+  ctx: Ctx, project: Project, focus: "balanced" | "budget" | "light" | "brief",
+) {
+  const db = ctx.db<typeof schema>();
+  const r = await loadProjectRecords(ctx, project.id);
+  const [reqRows, conceptRows, validationRows, clashRows, structuralRows] =
+    await Promise.all([
+      db.select().from(schema.projectRequirements)
+        .where(eq(schema.projectRequirements.projectId, project.id)).limit(1),
+      db.select().from(schema.designConcepts)
+        .where(eq(schema.designConcepts.projectId, project.id))
+        .orderBy(asc(schema.designConcepts.id)),
+      db.select().from(schema.validationRuns)
+        .where(eq(schema.validationRuns.projectId, project.id))
+        .orderBy(desc(schema.validationRuns.id)).limit(1),
+      db.select().from(schema.clashRuns)
+        .where(eq(schema.clashRuns.projectId, project.id))
+        .orderBy(desc(schema.clashRuns.id)).limit(1),
+      db.select().from(schema.structuralRuns)
+        .where(eq(schema.structuralRuns.projectId, project.id))
+        .orderBy(desc(schema.structuralRuns.id)).limit(20),
+    ]);
+  const req = reqRows[0] ?? null;
+  const totals = boqTotals(r.boq, project.contingencyPct, project.taxPct);
+  const gfa = r.rooms.reduce((s, x) => s + x.width * x.length, 0);
+  const budget = req?.budget ?? project.budget ?? null;
+  const { alternatives, basis } = evaluateAlternatives({
+    currency: project.currency,
+    projectBudget: project.budget ?? null,
+    projectFloors: project.floors ?? null,
+    requirements: req ? {
+      bedrooms: req.bedrooms, bathrooms: req.bathrooms,
+      livingRooms: req.livingRooms, floors: req.floors,
+      style: req.style, budget: req.budget, outdoor: req.outdoor,
+    } : null,
+    rooms: r.rooms.map((x) => ({
+      name: x.name, kind: x.kind, floor: x.floor, width: x.width,
+      length: x.length, x: x.x, y: x.y, finish: x.finish,
+    })),
+    elements: r.elements.map((e) => ({
+      elementType: e.elementType, material: e.material,
+      widthM: e.widthM, heightM: e.heightM,
+    })),
+    site: r.site ? {
+      plotLength: r.site.plotLength, plotWidth: r.site.plotWidth,
+      setbackFront: r.site.setbackFront, setbackSide: r.site.setbackSide,
+      setbackRear: r.site.setbackRear, maxCoveragePct: r.site.maxCoveragePct,
+      orientation: r.site.orientation, buildCostPerM2: r.site.buildCostPerM2,
+      sourceName: r.site.sourceName, sourceDate: r.site.sourceDate,
+      confidence: r.site.confidence,
+    } : null,
+    boq: r.boq.map((b) => ({
+      quantity: b.quantity, rate: b.rate, source: b.source,
+      sourceDate: b.sourceDate, confidence: b.confidence,
+    })),
+    boqTotal: totals.total,
+    today: todayStr(),
+  }, focus);
+
+  const validation = validationRows[0] ?? null;
+  const findings = validation
+    ? safeJson<{ severity: string; area: string; message: string }[]>(
+        validation.findingsJson, [])
+    : [];
+  const clash = clashRows[0] ?? null;
+  const windows = r.elements.filter((e) => /window/i.test(e.elementType));
+  const pendingProposals = r.proposals.filter((c) => c.status === "pending");
+  const approvedProposals = r.proposals.filter((c) => c.status === "approved");
+  const appliedProposals = r.proposals.filter((c) => c.status === "applied");
+  const pricedSum = (rows: typeof r.proposals) =>
+    rows.reduce((s, c) => s + (c.costImpact ?? 0), 0);
+  const itemsByEvent = new Map<number, typeof r.items>();
+  for (const item of r.items) {
+    const list = itemsByEvent.get(item.eventId) ?? [];
+    list.push(item);
+    itemsByEvent.set(item.eventId, list);
+  }
+  const scheduleScoped = r.schedule.filter((s) => {
+    try { return (JSON.parse(s.roomIds) as number[]).length > 0; }
+    catch { return false; }
+  }).length;
+
+  const gates = buildStudioGates({
+    hasRequirements: Boolean(req),
+    rooms: r.rooms.length, elements: r.elements.length,
+    windows: windows.length,
+    windowsUnsized: r.elements.filter((e) =>
+      /window|door/i.test(e.elementType) && (!e.widthM || !e.heightM)).length,
+    elementsNoMaterial: r.elements.filter((e) => !e.material.trim()).length,
+    roomsNoFinish: r.rooms.filter((x) => !x.finish.trim()).length,
+    validation: validation ? {
+      errors: findings.filter((x) => x.severity === "error").length,
+      warnings: findings.filter((x) => x.severity === "warning").length,
+      runAt: validation.createdAt.toISOString(),
+    } : null,
+    clash: clash ? {
+      clashes: clash.clashesFound, openings: clash.openingsFound,
+      solids: clash.solidsChecked, runAt: clash.runAt.toISOString(),
+    } : null,
+    structuralRuns: structuralRows.length,
+    structuralChecked: structuralRows.filter((x) => x.status === "checked").length,
+    checks: {
+      total: r.checks.length,
+      pass: r.checks.filter((c) => c.status === "pass").length,
+      fail: r.checks.filter((c) => c.status === "fail").length,
+      pending: r.checks.filter((c) => c.status === "pending").length,
+    },
+    openIssues: r.iss.filter((i) => i.status !== "closed" && i.status !== "resolved").length,
+    highIssues: r.iss.filter((i) =>
+      i.severity === "high" && i.status !== "closed" && i.status !== "resolved").length,
+    boqLines: r.boq.length,
+    boqPriced: r.boq.filter((b) => b.rate > 0).length,
+    boqSourced: r.boq.filter((b) => b.rate > 0 && b.source.trim()).length,
+    boqTotal: totals.total, budget, currency: project.currency,
+    liveRevisions: r.revs.filter((v) =>
+      ["issued", "approved", "for_review"].includes(v.status)).length,
+    pendingProposals: pendingProposals.length,
+    pendingImpacts: r.items.filter((i) => i.state === "needs_review").length,
+    scheduleItems: r.schedule.length, scheduleScoped,
+    procurementItems: r.proc.length, assets: r.assets.length,
+    sitePresent: Boolean(r.site),
+    siteConfidence: r.site?.confidence ?? "unknown",
+    floodRisk: r.site?.floodRisk ?? "unknown",
+    soil: r.site?.soil ?? "",
+  });
+
+  return {
+    currency: project.currency,
+    budget,
+    focus,
+    basis,
+    alternatives,
+    savedConcepts: conceptRows.map((c) => {
+      const fields = [c.form, c.style, c.arrangement, c.roof, c.windows,
+        c.elevations, c.finishes];
+      return {
+        id: c.id, name: c.name, status: c.status, decidedBy: c.decidedBy,
+        completeness: Math.round(
+          (fields.filter((x) => x.trim()).length / fields.length) * 100),
+        summary: [c.form, c.style, c.roof].filter(Boolean).join(" · "),
+      };
+    }),
+    cost: {
+      lines: r.boq.length,
+      priced: r.boq.filter((b) => b.rate > 0).length,
+      unpriced: r.boq.filter((b) => b.rate === 0).length,
+      sourced: r.boq.filter((b) => b.rate > 0 && b.source.trim()).length,
+      subtotal: totals.subtotal, total: totals.total,
+      gfa, perM2: gfa > 0 && totals.total > 0 ? totals.total / gfa : null,
+      headroom: budget != null ? budget - totals.total : null,
+      pendingDelta: pricedSum(pendingProposals),
+      pendingCount: pendingProposals.length,
+      pendingUnpriced: pendingProposals.filter((c) => c.costImpact == null).length,
+      approvedDelta: pricedSum(approvedProposals),
+      approvedCount: approvedProposals.length,
+      appliedDelta: pricedSum(appliedProposals),
+      appliedCount: appliedProposals.length,
+    },
+    proposals: r.proposals.slice(0, 12).map(shapeChangeProposal),
+    gates,
+    validation: validation ? {
+      runAt: validation.createdAt.toISOString(),
+      errors: findings.filter((x) => x.severity === "error").length,
+      warnings: findings.filter((x) => x.severity === "warning").length,
+      infos: findings.filter((x) => x.severity === "info").length,
+      topFindings: findings.slice(0, 6).map((x) => ({
+        severity: x.severity, area: x.area, message: x.message,
+      })),
+    } : null,
+    engineering: {
+      clash: clash ? {
+        runAt: clash.runAt.toISOString(), solids: clash.solidsChecked,
+        clashes: clash.clashesFound, openings: clash.openingsFound,
+        coverageNote: clash.coverageNote,
+      } : null,
+      structural: {
+        runs: structuralRows.length,
+        checked: structuralRows.filter((x) => x.status === "checked").length,
+        latestTitle: structuralRows[0]?.title ?? "",
+        latestStatus: structuralRows[0]?.status ?? "",
+        latestCheckedBy: structuralRows[0]?.checkedBy ?? "",
+        latestAt: structuralRows[0]?.createdAt.toISOString() ?? null,
+      },
+      checks: {
+        total: r.checks.length,
+        pass: r.checks.filter((c) => c.status === "pass").length,
+        fail: r.checks.filter((c) => c.status === "fail").length,
+        pending: r.checks.filter((c) => c.status === "pending").length,
+        failedTitles: r.checks.filter((c) => c.status === "fail")
+          .slice(0, 4).map((c) => c.title),
+      },
+      issues: {
+        open: r.iss.filter((i) => i.status !== "closed" && i.status !== "resolved").length,
+        high: r.iss.filter((i) =>
+          i.severity === "high" && i.status !== "closed" && i.status !== "resolved").length,
+      },
+      calcSheets: r.calcs.length,
+      draftCalcs: r.calcs.filter((c) => c.status === "draft").length,
+    },
+    graphTrail: r.events.slice(0, 6).map((e) => ({
+      id: e.id, origin: e.origin, title: e.title, detail: e.detail,
+      actor: e.actor, createdAt: e.createdAt.toISOString(),
+      items: (itemsByEvent.get(e.id) ?? []).map((i) => ({
+        id: i.id, division: i.division, area: i.area, effect: i.effect,
+        state: i.state, requiredRole: i.requiredRole,
+        suggestedOwner: i.suggestedOwner, decidedBy: i.decidedBy,
+      })),
+    })),
+    pendingImpacts: r.items.filter((i) => i.state === "needs_review").length,
+    connections: {
+      site: r.site ? {
+        present: true,
+        plot: `${r.site.plotWidth ?? "—"} × ${r.site.plotLength ?? "—"} m`,
+        orientation: r.site.orientation, zoning: r.site.zoning,
+        floodRisk: r.site.floodRisk, soil: r.site.soil,
+        constraints: r.site.constraints,
+        confidence: r.site.confidence, sourceName: r.site.sourceName,
+        sourceDate: r.site.sourceDate,
+      } : {
+        present: false, plot: "", orientation: "", zoning: "",
+        floodRisk: "unknown", soil: "", constraints: "",
+        confidence: "unknown", sourceName: "", sourceDate: null,
+      },
+      construction: {
+        scheduleItems: r.schedule.length, scheduleScoped,
+        procurementItems: r.proc.length,
+        orderedOrBeyond: r.proc.filter((o) => o.status !== "quoted").length,
+        fieldRecords: r.field.length,
+        liveRevisions: r.revs.filter((v) =>
+          ["issued", "approved", "for_review"].includes(v.status)).length,
+      },
+      twin: {
+        assets: r.assets.length,
+        maintenance: r.maintenance.length,
+        handoverPending: r.hand.filter((h) => h.status === "pending").length,
+        handoverTotal: r.hand.length,
+      },
+    },
+  };
+}
+
+const studioIntelligenceShape = z.object({
+  currency: z.string(),
+  budget: z.number().nullable(),
+  focus: altFocus,
+  basis: z.array(z.string()),
+  alternatives: z.array(alternativeShape),
+  savedConcepts: z.array(z.object({
+    id: z.number(), name: z.string(),
+    status: z.enum(["proposed", "selected", "rejected", "changes_requested"]),
+    decidedBy: z.string(), completeness: z.number(), summary: z.string(),
+  })),
+  cost: z.object({
+    lines: z.number(), priced: z.number(), unpriced: z.number(),
+    sourced: z.number(), subtotal: z.number(), total: z.number(),
+    gfa: z.number(), perM2: z.number().nullable(),
+    headroom: z.number().nullable(),
+    pendingDelta: z.number(), pendingCount: z.number(),
+    pendingUnpriced: z.number(),
+    approvedDelta: z.number(), approvedCount: z.number(),
+    appliedDelta: z.number(), appliedCount: z.number(),
+  }),
+  proposals: z.array(changeProposalShape),
+  gates: z.array(studioGateShape),
+  validation: z.object({
+    runAt: z.string(), errors: z.number(), warnings: z.number(),
+    infos: z.number(),
+    topFindings: z.array(z.object({
+      severity: z.string(), area: z.string(), message: z.string(),
+    })),
+  }).nullable(),
+  engineering: z.object({
+    clash: z.object({
+      runAt: z.string(), solids: z.number(), clashes: z.number(),
+      openings: z.number(), coverageNote: z.string(),
+    }).nullable(),
+    structural: z.object({
+      runs: z.number(), checked: z.number(), latestTitle: z.string(),
+      latestStatus: z.string(), latestCheckedBy: z.string(),
+      latestAt: z.string().nullable(),
+    }),
+    checks: z.object({
+      total: z.number(), pass: z.number(), fail: z.number(),
+      pending: z.number(), failedTitles: z.array(z.string()),
+    }),
+    issues: z.object({ open: z.number(), high: z.number() }),
+    calcSheets: z.number(), draftCalcs: z.number(),
+  }),
+  graphTrail: z.array(z.object({
+    id: z.number(), origin: z.string(), title: z.string(),
+    detail: z.string(), actor: z.string(), createdAt: z.string(),
+    items: z.array(z.object({
+      id: z.number(), division: z.string(), area: z.string(),
+      effect: z.string(),
+      state: z.enum(["updated", "needs_review", "approved", "not_applicable"]),
+      requiredRole: z.string(), suggestedOwner: z.string(),
+      decidedBy: z.string(),
+    })),
+  })),
+  pendingImpacts: z.number(),
+  connections: z.object({
+    site: z.object({
+      present: z.boolean(), plot: z.string(), orientation: z.string(),
+      zoning: z.string(), floodRisk: z.string(), soil: z.string(),
+      constraints: z.string(), confidence: z.string(),
+      sourceName: z.string(), sourceDate: z.string().nullable(),
+    }),
+    construction: z.object({
+      scheduleItems: z.number(), scheduleScoped: z.number(),
+      procurementItems: z.number(), orderedOrBeyond: z.number(),
+      fieldRecords: z.number(), liveRevisions: z.number(),
+    }),
+    twin: z.object({
+      assets: z.number(), maintenance: z.number(),
+      handoverPending: z.number(), handoverTotal: z.number(),
+    }),
+  }),
+});
+
+/* ------------------------------------------------------------------ */
+/* Global Phase 4 — Cost and Construction Intelligence (2026-12-28).  */
+/* The ten stages of Design-to-Procurement-to-Construction, in order. */
+/* A stage is not done until a named person records it with a source; */
+/* a skipped stage carries its reason, and a stage recorded before a   */
+/* specification change carries "affected" until it is re-checked.     */
+/* Learning aggregates are computed only from outcomes whose           */
+/* permission was recorded and which were shared anonymised — they     */
+/* never name a supplier or a project.                                 */
+/* ------------------------------------------------------------------ */
+
+const CHAIN_STAGE_ORDER = [
+  "model_element", "quantity", "specification", "supplier_search", "quotation",
+  "approval", "purchase_order", "delivery", "installation", "inspection",
+] as const;
+type ChainStage = (typeof CHAIN_STAGE_ORDER)[number];
+const CHAIN_STAGE_LABELS: Record<ChainStage, string> = {
+  model_element: "Model element", quantity: "Quantity", specification: "Specification",
+  supplier_search: "Supplier search", quotation: "Quotation", approval: "Approval",
+  purchase_order: "Purchase order", delivery: "Delivery",
+  installation: "Installation", inspection: "Inspection",
+};
+
+/** Loads a chain with its ten stage rows, after the project guard. */
+async function loadProcurementChain(ctx: Ctx, chainId: number) {
+  const db = ctx.db<typeof schema>();
+  const [chain] = await db.select().from(schema.procurementChains)
+    .where(eq(schema.procurementChains.id, chainId));
+  if (!chain) throw new Error("That procurement chain no longer exists.");
+  await guardProject(ctx, chain.projectId);
+  const stages = await db.select().from(schema.procurementChainStages)
+    .where(eq(schema.procurementChainStages.chainId, chainId));
+  return { chain, stages };
+}
+
+type ProcurementOutcomeRow = typeof schema.procurementOutcomes.$inferSelect;
+
+/**
+ * Aggregated, anonymised learning from permissioned outcomes only.
+ * A group is shown only when it holds at least one shared record; the
+ * numbers are medians and shares, never a supplier or project name,
+ * and never presented as a quotation.
+ */
+function procurementLearningFromOutcomes(rows: ProcurementOutcomeRow[]) {
+  const shared = rows.filter((o) => o.shareAnonymised && o.permissionGrantedBy.trim());
+  const groups = new Map<string, ProcurementOutcomeRow[]>();
+  for (const o of shared) {
+    const key = `${o.material}|||${o.region || "Region not recorded"}`;
+    const list = groups.get(key) ?? [];
+    list.push(o);
+    groups.set(key, list);
+  }
+  const median = (xs: number[]) => {
+    if (!xs.length) return null;
+    const s = [...xs].sort((a, b) => a - b);
+    const mid = Math.floor(s.length / 2);
+    return s.length % 2 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2;
+  };
+  return [...groups.entries()].map(([key, list]) => {
+    const [material, region] = key.split("|||");
+    const priceDiffs = list
+      .filter((o) => o.quotedAmount != null && o.actualAmount != null && o.quotedAmount > 0)
+      .map((o) => ((o.actualAmount! - o.quotedAmount!) / o.quotedAmount!) * 100);
+    const lateDays = list
+      .filter((o) => o.promisedDeliveryDays != null && o.actualDeliveryDays != null)
+      .map((o) => o.actualDeliveryDays! - o.promisedDeliveryDays!);
+    const inspected = list.filter((o) => o.inspectionOutcome !== "not_recorded");
+    return {
+      material: material!, region: region!,
+      records: list.length,
+      currency: list.find((o) => o.currency)?.currency ?? "",
+      medianActualVsQuotedPct: median(priceDiffs),
+      onTimeShare: lateDays.length
+        ? lateDays.filter((d) => d <= 0).length / lateDays.length : null,
+      inspectionPassShare: inspected.length
+        ? inspected.filter((o) => o.inspectionOutcome === "pass").length / inspected.length : null,
+      inspectionRecords: inspected.length,
+    };
+  }).sort((a, b) => b.records - a.records);
+}
+
+/* ------------------------------------------------------------------ */
+/* Global Phase 5 — Project Coordination and Collaboration.            */
+/* Helpers for the offline sync: a task or field record reduced to     */
+/* the few fields an offline editor could have seen, so the server     */
+/* can tell whether the live record moved since the offline copy was   */
+/* taken — and, when it did, hold BOTH versions for a named person.    */
+/* ------------------------------------------------------------------ */
+
+type OfflineTaskState = { id: number; title: string; done: boolean; assignee: string; division: string };
+type OfflineFieldState = { id: number; kind: string; title: string; date: string; status: string; location: string; assignee: string; detail: string };
+
+function offlineTaskState(t: typeof schema.tasks.$inferSelect): OfflineTaskState {
+  return { id: t.id, title: t.title, done: t.done, assignee: t.assignee, division: t.division };
+}
+
+function offlineFieldState(f: typeof schema.fieldRecords.$inferSelect): OfflineFieldState {
+  return { id: f.id, kind: f.kind, title: f.title, date: f.date, status: f.status, location: f.location, assignee: f.assignee, detail: f.detail };
+}
+
+function parseJsonObject(text: string): Record<string, unknown> | null {
+  try {
+    const v = JSON.parse(text) as unknown;
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch { return null; }
+}
+
+function parseJsonArray(text: string): number[] {
+  try {
+    const v = JSON.parse(text) as unknown;
+    return Array.isArray(v) ? v.filter((x): x is number => typeof x === "number") : [];
+  } catch { return []; }
+}
+
+/** The same state the offline editor saw, for the fields that matter.
+ * A task counts as moved online when its title, done state or assignee
+ * differs; a field record when its title, status, assignee or detail
+ * differs. Anything else is the same record, and the sync applies. */
+function offlineBaseMatches(kind: "task" | "field_record", base: Record<string, unknown>, live: OfflineTaskState | OfflineFieldState): boolean {
+  if (kind === "task") {
+    const t = live as OfflineTaskState;
+    return (base.title === undefined || base.title === t.title)
+      && (base.done === undefined || base.done === t.done)
+      && (base.assignee === undefined || base.assignee === t.assignee);
+  }
+  const f = live as OfflineFieldState;
+  return (base.title === undefined || base.title === f.title)
+    && (base.status === undefined || base.status === f.status)
+    && (base.assignee === undefined || base.assignee === f.assignee)
+    && (base.detail === undefined || base.detail === f.detail);
+}
+
+/** Who last touched this record online, from the audit trail — or ""
+ * when the trail does not say. The conflict card says so plainly
+ * instead of naming someone it cannot prove. */
+async function lastOnlineActor(ctx: Ctx, entityType: string, entityId: number) {
+  const [row] = await ctx.db<typeof schema>().select().from(schema.activityLog)
+    .where(and(eq(schema.activityLog.entityType, entityType), eq(schema.activityLog.entityId, entityId)))
+    .orderBy(desc(schema.activityLog.id)).limit(1);
+  return row ? { by: row.actor, at: row.createdAt } : { by: "", at: null as Date | null };
+}
+
+/* ------------------------------------------------------------------ */
+/* Global Phase 6 — Building Lifecycle Intelligence (shared labels).   */
+/* The eleven Passport sections (Opportunity 10) and the performance  */
+/* kinds (Opportunity 5). Defined here, outside RawActions, so the    */
+/* Phase 6 handlers can use them.                                     */
+/* ------------------------------------------------------------------ */
+
+/** The eleven Passport sections (Opportunity 10). */
+const PASSPORT_SECTION_LABELS: Record<string, string> = {
+  identity: "Building identity & location",
+  drawings: "Approved & as-built drawings",
+  specifications: "Specifications",
+  materials: "Material records",
+  assets: "Equipment & asset register",
+  inspections: "Inspection history",
+  maintenance: "Maintenance records",
+  warranty: "Warranty information",
+  renovations: "Renovation history",
+  permits: "Permits & certificates",
+  ownership: "Ownership & management records",
+};
+
+/** Performance kinds (Opportunity 5), with their plain labels. */
+const PERFORMANCE_KIND_LABELS: Record<string, string> = {
+  indoor_temperature: "Indoor temperature",
+  humidity: "Humidity",
+  energy: "Energy",
+  water: "Water",
+  equipment: "Equipment performance",
+  indoor_condition: "Indoor conditions",
+};
+
+function parseJsonStringArray(text: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+  } catch { return []; }
+}
+
+function parseJsonObj(text: string | null | undefined): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(text ?? "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>) : {};
+  } catch { return {}; }
+}
+
+function parseJsonArr(text: string | null | undefined): unknown[] {
+  try {
+    const parsed: unknown = JSON.parse(text ?? "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch { return []; }
+}
+
+/** Add whole days to a YYYY-MM-DD date, returning YYYY-MM-DD. */
+function addDaysStr(date: string, days: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/* ------------------------------------------------------------------ */
+/* Global Phase 7 — labels and honest limits.                         */
+/* ------------------------------------------------------------------ */
+
+const URBAN_CATEGORY_LABELS: Record<string, string> = {
+  road: "Roads & access",
+  drainage: "Drainage & water",
+  land_use: "Land use",
+  density: "Building density",
+  infrastructure: "Infrastructure",
+  environment: "Environmental conditions",
+  planning: "Planning & zoning",
+  note: "Note",
+};
+
+const WHAT_IF_KIND_LABELS: Record<string, string> = {
+  add_floor: "Add another floor",
+  structural_change: "Change the structural arrangement",
+  budget_cut: "Budget falls",
+  material_unavailable: "A major material is unavailable",
+  delay: "Construction is delayed",
+  facade_alternative: "Use an alternative façade system",
+};
+
+const AUTONOMOUS_TEMPLATE_LABELS: Record<string, string> = {
+  design_review: "Preliminary design review",
+  coordination_check: "Coordination check",
+};
+
+/** Authoritative urban data that ARCHSPHERE does not have — listed
+ * with the source that would provide it, so nobody mistakes the
+ * recorded site data for a city feed. */
+const URBAN_UNAVAILABLE: { layer: string; note: string; neededSource: string }[] = [
+  { layer: "Authoritative zoning / planning map", note: "The recorded zoning is what the project team wrote down; the authority's map is not connected.", neededSource: "Planning authority open-data feed — register it under External GIS layers" },
+  { layer: "Cadastral / land title boundary", note: "The parcel boundary is the recorded plot dimensions, not a surveyed title.", neededSource: "Land registry record" },
+  { layer: "Drainage network", note: "Only the drainage notes recorded on the site analysis are shown.", neededSource: "Municipal drainage authority data" },
+  { layer: "Building density register", note: "Density is not measured — only the recorded plot and the nearby features from the GIS snapshot are shown.", neededSource: "Planning authority dataset" },
+  { layer: "Live city feed", note: "No live traffic, air-quality or utility feed is connected.", neededSource: "A city data feed, if one is published for this area" },
+];
+
+const WHAT_IF_DISCLAIMER =
+  "A scenario is a computed comparison from this project's own record, not a forecast and not certified engineering. Where the record has no figure, the scenario says so instead of guessing.";
+
+type WhatIfEffect = { area: string; text: string };
+type WhatIfResult = {
+  kind: string; title: string;
+  baseline: {
+    boqTotal: number; budget: number | null; floors: number;
+    scheduleDays: number | null; scheduleEnd: string | null; scheduleItems: number;
+  };
+  effects: WhatIfEffect[]; assumptions: string[]; sources: string[]; unknowns: string[];
+  disclaimer: string;
+};
+
+/**
+ * Computes one what-if scenario deterministically from the project
+ * record — BOQ, schedule, rooms, walls, checks, procurement and the
+ * site analysis. Every branch states what it used, what it assumed
+ * and what it does not know; nothing is priced from a rate that is
+ * not in the record.
+ */
+function computeWhatIfResult(
+  kind: string, params: Record<string, unknown>, p: Project, r: ProjectRecords,
+  extras: { loadBearingWalls: number; structuralRuns: number },
+): WhatIfResult {
+  const totals = boqTotals(r.boq, p.contingencyPct, p.taxPct);
+  const num = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 0 });
+  const money = (n: number) => `${p.currency} ${num(n)}`;
+  const maxRoomFloor = r.rooms.reduce((m, room) => Math.max(m, room.floor), -1);
+  const floors = maxRoomFloor >= 0 ? maxRoomFloor + 1 : (p.floors ?? 1);
+  const starts = r.schedule.map((s) => s.startDate).sort();
+  const ends = r.schedule.map((s) => s.endDate).sort();
+  const scheduleDays = starts.length && ends.length
+    ? daysBetween(starts[0]!, ends[ends.length - 1]!) + 1 : null;
+  const scheduleEnd = ends.length ? ends[ends.length - 1]! : null;
+  const baseline = {
+    boqTotal: totals.total, budget: p.budget ?? null, floors,
+    scheduleDays, scheduleEnd, scheduleItems: r.schedule.length,
+  };
+  const sources = ["Priced BOQ from the project record", "Programme from the project record"];
+  if (r.site) sources.push("Recorded site analysis");
+  const base: Omit<WhatIfResult, "effects" | "assumptions" | "unknowns"> = {
+    kind, title: WHAT_IF_KIND_LABELS[kind] ?? kind, baseline, sources,
+    disclaimer: WHAT_IF_DISCLAIMER,
+  };
+  if (kind === "add_floor") {
+    const add = typeof params.floors === "number" && params.floors >= 1 ? Math.min(3, Math.floor(params.floors)) : 1;
+    const effects: WhatIfEffect[] = [];
+    const assumptions: string[] = [`One added floor costs about the same as one existing floor (${money(totals.total)} ÷ ${floors} floor${floors === 1 ? "" : "s"}).`, "Programme grows in the same proportion as the existing programme."];
+    const unknowns: string[] = ["Foundation and column capacity for an extra floor has not been assessed.", "Planning consent for the extra floor has not been checked against the authority."];
+    if (totals.total > 0) {
+      const perFloor = totals.total / floors;
+      effects.push({ area: "cost", text: `Adding ${add} floor${add === 1 ? "" : "s"} adds about ${money(perFloor * add)} — the priced total moves from ${money(totals.total)} to about ${money(totals.total + perFloor * add)} (before any re-pricing).` });
+    } else {
+      effects.push({ area: "cost", text: "Cost effect cannot be priced — no BOQ is recorded for this project yet." });
+      unknowns.push("No BOQ total exists, so the added floor has no cost figure until the model is priced.");
+    }
+    if (scheduleDays != null) {
+      const perFloorDays = Math.round(scheduleDays / floors);
+      effects.push({ area: "time", text: `About ${perFloorDays * add} more programme days (about ${perFloorDays} days per floor on the current programme of ${scheduleDays} days).` });
+    } else {
+      effects.push({ area: "time", text: "Time effect cannot be computed — no programme is recorded yet." });
+      unknowns.push("No schedule items exist, so the added floor has no programme figure.");
+    }
+    effects.push({ area: "design", text: `A new floor plan, elevations and section are needed — the model has ${floors} floor${floors === 1 ? "" : "s"} and no floor ${floors + add} yet.` });
+    effects.push({ area: "engineering", text: "Structural review required: foundations, columns and the stair core must be checked by a named structural engineer. This scenario is not a structural check." });
+    effects.push({ area: "procurement", text: `Quantities scale by about 1/${floors} — structure, walls, finishes and MEP grow; re-price from sourced rates, do not scale the total silently.` });
+    if (r.site?.maxFloors != null && floors + add > r.site.maxFloors)
+      effects.push({ area: "design", text: `This exceeds the recorded planning limit of ${r.site.maxFloors} floors — planning consent must be checked before the extra floor is designed.` });
+    return { ...base, effects, assumptions, sources, unknowns };
+  }
+  if (kind === "budget_cut") {
+    const pct = typeof params.percent === "number" ? params.percent : 15;
+    const effects: WhatIfEffect[] = [];
+    const assumptions: string[] = [`The budget falls by ${pct}% and the priced BOQ is compared with the reduced budget.`, "No scope is removed here — the scenario only shows the gap and the largest cost sections to review."];
+    const unknowns: string[] = ["Which option the client chooses is a decision, not a computation — nothing is downgraded here."];
+    if (p.budget == null) {
+      effects.push({ area: "cost", text: "Cost effect cannot be computed — no budget is recorded for this project." });
+      unknowns.push("Record a budget before a budget cut can be compared with anything.");
+    } else {
+      const newBudget = p.budget * (1 - pct / 100);
+      const gap = totals.total - newBudget;
+      effects.push({ area: "cost", text: `Budget falls from ${money(p.budget)} to ${money(newBudget)}. The priced BOQ total is ${money(totals.total)}${gap > 0 ? ` — ${money(gap)} over the reduced budget.` : " — it already fits the reduced budget."}` });
+      if (gap > 0) {
+        const bySection = new Map<string, number>();
+        for (const b of r.boq) bySection.set(b.section, (bySection.get(b.section) ?? 0) + b.quantity * b.rate);
+        const top = [...bySection.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
+        if (top.length)
+          effects.push({ area: "cost", text: `Largest cost sections to review with the QS and client: ${top.map(([s, v]) => `${s} (${money(v)})`).join("; ")}.` });
+        effects.push({ area: "procurement", text: "Quotations and orders already placed are not changed by this scenario — only future commitments can be re-priced." });
+        effects.push({ area: "design", text: "Design options to compare: a lower-cost material, an alternative structure, a different façade or different finishes — each as a priced option the client decides on, never a silent downgrade." });
+      }
+    }
+    return { ...base, effects, assumptions, sources, unknowns };
+  }
+  if (kind === "material_unavailable") {
+    const material = typeof params.material === "string" ? params.material.trim() : "";
+    const needle = material.toLowerCase();
+    const affected = r.boq.filter((b) => b.description.toLowerCase().includes(needle));
+    const affectedCost = affected.reduce((s, b) => s + b.quantity * b.rate, 0);
+    const orders = r.proc.filter((o) => o.item.toLowerCase().includes(needle));
+    const effects: WhatIfEffect[] = [];
+    const assumptions: string[] = [`Every BOQ line and procurement order whose description names "${material}" is treated as affected.`, "Lines that use the material without naming it are not counted — the record can only match what it says."];
+    const unknowns: string[] = ["The price of an alternative material is unknown until a sourced quotation exists.", "The lead time of an alternative is unknown until a supplier confirms it."];
+    if (affected.length === 0 && orders.length === 0) {
+      effects.push({ area: "procurement", text: `No BOQ line or procurement order in this project names "${material}" — check the spelling against the BOQ, or the material is not in this project's record.` });
+    } else {
+      if (affected.length)
+        effects.push({ area: "cost", text: `${affected.length} BOQ line${affected.length === 1 ? "" : "s"} name "${material}", worth ${money(affectedCost)} of the priced total — that value must be re-priced with an alternative.` });
+      if (orders.length)
+        effects.push({ area: "procurement", text: `${orders.length} procurement order${orders.length === 1 ? "" : "s"} name "${material}" (${orders.map((o) => `${o.item}: ${o.status}`).join("; ")}). Orders already delivered or installed are not affected; quoted or ordered ones need a decision.` });
+      effects.push({ area: "design", text: "Any drawing, specification or schedule that names this material must be reviewed when the alternative is chosen." });
+      effects.push({ area: "time", text: "Time effect cannot be computed — no alternative lead time is recorded." });
+    }
+    return { ...base, effects, assumptions, sources, unknowns };
+  }
+  if (kind === "delay") {
+    const weeks = typeof params.weeks === "number" ? Math.min(52, Math.max(1, Math.floor(params.weeks))) : 4;
+    const days = weeks * 7;
+    const effects: WhatIfEffect[] = [];
+    const assumptions: string[] = [`Every programme item shifts by ${days} days (${weeks} week${weeks === 1 ? "" : "s"}).`, "The order of the programme does not change — only its dates move."];
+    const unknowns: string[] = ["No day-rate or prolongation cost is recorded, so no cost figure is given for the delay.", "Whether suppliers or the client accept the new dates is a conversation, not a computation."];
+    if (r.schedule.length === 0 || !scheduleEnd) {
+      effects.push({ area: "time", text: "Time effect cannot be computed — no programme is recorded yet." });
+      unknowns.push("Record the programme before a delay can be measured against it.");
+    } else {
+      const milestones = r.schedule.filter((s) => s.milestone);
+      effects.push({ area: "time", text: `Completion moves from ${scheduleEnd} to ${addDaysStr(scheduleEnd, days)} — ${r.schedule.length} programme item${r.schedule.length === 1 ? "" : "s"} shift by ${days} days.` });
+      if (milestones.length)
+        effects.push({ area: "time", text: `${milestones.length} milestone${milestones.length === 1 ? "" : "s"} move: ${milestones.map((m) => `${m.name} (${m.endDate} → ${addDaysStr(m.endDate, days)})`).join("; ")}.` });
+      effects.push({ area: "procurement", text: "Deliveries tied to programme dates move with it — check each order's needed-by date against the shifted programme." });
+      effects.push({ area: "cost", text: "Cost effect is not computed: no prolongation rate is recorded for this project." });
+    }
+    return { ...base, effects, assumptions, sources, unknowns };
+  }
+  if (kind === "facade_alternative") {
+    const system = typeof params.system === "string" ? params.system.trim() : "";
+    const keys = ["facade", "façade", "cladding", "glazing", "curtain", "external wall", "render", "stone"];
+    const affected = r.boq.filter((b) =>
+      keys.some((k) => b.section.toLowerCase().includes(k) || b.description.toLowerCase().includes(k)));
+    const affectedCost = affected.reduce((s, b) => s + b.quantity * b.rate, 0);
+    const effects: WhatIfEffect[] = [];
+    const assumptions: string[] = ["BOQ lines in façade-related sections, or naming façade materials, are treated as the current façade cost.", "The alternative system is not priced here — only the current façade value is shown."];
+    const unknowns: string[] = [`The price of "${system || "the alternative system"}" is unknown until a sourced quotation exists.`, "Wind, thermal and weather performance of the alternative needs an engineering review.", "How the alternative looks needs the client's review — the render does not change by itself."];
+    if (affected.length === 0) {
+      effects.push({ area: "cost", text: "No BOQ line in this project is in a façade-related section or names a façade material — the current façade has no priced value in the record to compare against." });
+    } else {
+      effects.push({ area: "cost", text: `${affected.length} BOQ line${affected.length === 1 ? "" : "s"} make up the current façade, worth ${money(affectedCost)} — that is the value the alternative must be compared with once it is priced.` });
+      effects.push({ area: "design", text: "Elevations, the material schedule and the render all show the current façade — each must be updated if the alternative is chosen." });
+      effects.push({ area: "procurement", text: "Façade suppliers and quotations for the current system do not carry over — the alternative needs its own supplier search and quotation." });
+    }
+    return { ...base, effects, assumptions, sources, unknowns };
+  }
+  // structural_change
+  const failedChecks = r.checks.filter((c) => c.status === "fail");
+  const effects: WhatIfEffect[] = [
+    { area: "engineering", text: `${extras.loadBearingWalls} load-bearing wall${extras.loadBearingWalls === 1 ? "" : "s"} are in the model, and ${r.checks.length} engineering check${r.checks.length === 1 ? "" : "s"} are recorded (${failedChecks.length} failed). Every one needs a named structural engineer to review the change — this tool does not check structures.` },
+    { area: "design", text: "Floor plans, sections and structural drawings that show the changed arrangement must be re-issued by the design team — the model is not changed by this scenario." },
+    { area: "procurement", text: "Quantities for structure, and any order tied to the changed arrangement, must be re-measured from the revised model before re-pricing." },
+  ];
+  if (extras.structuralRuns > 0)
+    effects.push({ area: "engineering", text: `${extras.structuralRuns} structural run${extras.structuralRuns === 1 ? "" : "s"} are recorded on this project; each one is preliminary until a named engineer checks it — re-run them on the revised arrangement.` });
+  const assumptions = ["The change is described in words only — no element has been moved in the model by this scenario.", "Cost and time effects are not computed: they need a re-modelled option with priced quantities."];
+  const unknowns = ["The cost effect is unknown until the revised arrangement is modelled and priced.", "The time effect is unknown until the revised programme is drawn up.", "Whether the change is structurally sound is unknown until a named engineer checks it."];
+  return { ...base, effects, assumptions, sources, unknowns };
+}
+
+/** One finding from an autonomous run, and the review task it prepares. */
+type AutonomousFinding = {
+  severity: "high" | "medium" | "low"; area: string; title: string; detail: string; source: string;
+};
+type AutonomousReport = {
+  template: string; scope: string; generatedAt: string;
+  findings: AutonomousFinding[];
+  preparedTasks: { title: string; division: string; severity: "high" | "medium" | "low" }[];
+  limits: string;
+  cleanNote: string | null;
+};
+
+function parseAutonomousReport(text: string): AutonomousReport {
+  const raw = parseJsonObj(text);
+  const findings = parseJsonArr(JSON.stringify(raw.findings ?? []))
+    .filter((f): f is Record<string, unknown> => typeof f === "object" && f !== null)
+    .map((f) => ({
+      severity: f.severity === "high" || f.severity === "low" ? f.severity : "medium" as "high" | "medium" | "low",
+      area: typeof f.area === "string" ? f.area : "",
+      title: typeof f.title === "string" ? f.title : "",
+      detail: typeof f.detail === "string" ? f.detail : "",
+      source: typeof f.source === "string" ? f.source : "",
+    }));
+  const preparedTasks = parseJsonArr(JSON.stringify(raw.preparedTasks ?? []))
+    .filter((t): t is Record<string, unknown> => typeof t === "object" && t !== null)
+    .map((t) => ({
+      title: typeof t.title === "string" ? t.title : "",
+      division: typeof t.division === "string" ? t.division : "intelligence",
+      severity: t.severity === "high" || t.severity === "low" ? t.severity : "medium" as "high" | "medium" | "low",
+    }));
+  return {
+    template: typeof raw.template === "string" ? raw.template : "",
+    scope: typeof raw.scope === "string" ? raw.scope : "",
+    generatedAt: typeof raw.generatedAt === "string" ? raw.generatedAt : "",
+    findings, preparedTasks,
+    limits: typeof raw.limits === "string" ? raw.limits : "",
+    cleanNote: typeof raw.cleanNote === "string" ? raw.cleanNote : null,
+  };
+}
+
+const AUTONOMOUS_LIMITS =
+  "This report is a proposal drawn from the project record. It approves nothing, instructs nothing and changes nothing — a named reviewer must approve it before any prepared task is created.";
+
+/** One lesson from another building in the same workspace, for the lifecycle read. */
+type OtherProjectLesson = {
+  id: number; projectId: number; projectName: string; title: string;
+  detail: string; evidence: string; status: "recorded" | "applied" | "dismissed";
+  recordedBy: string; resolutionNote: string; createdAt: string;
+};
+
 const RawActions = {
   getDashboard: defineAction({
     description:
@@ -4533,13 +5750,24 @@ const RawActions = {
           division: z.string(),
           kind: z.string(),
           title: z.string(),
-          date: z.string(),
-          days: z.number(),
+          date: z.string().nullable(),
+          days: z.number().nullable(),
           severity: z.enum(["overdue", "soon", "upcoming"]),
           owner: z.string(), mine: z.boolean(),
+          /* True when the item belongs to the labelled TEST PROJECT, so
+             the bell can say so instead of letting test dates read as
+             real deadlines. */
+          test: z.boolean(),
         }),
       ),
       viewerName: z.string(),
+      /** Phase 3 (Home redesign): the viewer's matrix role and
+          profession, so Home can prioritise for their role without a
+          second read — and whether they may invite (server-enforced;
+          Home only hides the button, the invite actions re-check). */
+      viewerRole: z.string(),
+      viewerProfession: z.string(),
+      canInvite: z.boolean(),
       openItems: z.array(z.object({
         key: z.string(), projectId: z.number(), projectName: z.string(),
         division: z.string(), kind: z.string(), title: z.string(),
@@ -4562,6 +5790,16 @@ const RawActions = {
         key: z.string(), projectId: z.number(), projectName: z.string(),
         severity: z.enum(["critical", "warning", "insight"]),
         title: z.string(), detail: z.string(), tab: z.string(),
+        /** Phase 3 (§9): per-insight provenance. The feed is computed
+            from the shared record, never typed by hand: every item is a
+            verified fact about the record, dated by the record's last
+            change, with high confidence because it is computed, not
+            guessed. Nothing here is an estimate, an assumption or an
+            AI-generated claim. */
+        date: z.string().nullable(),
+        source: z.string(),
+        basis: z.enum(["verified", "estimate", "assumption", "ai-generated"]),
+        confidence: z.enum(["high", "medium", "low"]),
       })),
       overview: z.object({
         teamCount: z.number(), documentCount: z.number(), elementCount: z.number(),
@@ -4612,18 +5850,24 @@ const RawActions = {
       };
       const attention: {
         key: string; projectId: number; projectName: string; division: string;
-        kind: string; title: string; date: string; days: number;
+        kind: string; title: string; date: string | null; days: number | null;
         severity: "overdue" | "soon" | "upcoming"; owner: string; mine: boolean;
+        test: boolean;
       }[] = [];
       const push = (
-        p: Project, division: string, kind: string, title: string, date: string, key: string, owner = "",
+        p: Project, division: string, kind: string, title: string, date: string | null, key: string, owner = "",
       ) => {
-        const days = daysBetween(today, date);
-        if (days > 30) return;
+        /* A downstream review has no due date: it waits for a named
+           person, it is not late. Passing its creation date here once
+           made a review created yesterday read "1 day overdue" in the
+           bell — the date is the flag, not a deadline. */
+        const days = date ? daysBetween(today, date) : null;
+        if (days != null && days > 30) return;
         attention.push({
           key, projectId: p.id, projectName: p.name, division, kind, title, date, days,
-          severity: days < 0 ? "overdue" : days <= 7 ? "soon" : "upcoming",
+          severity: days == null ? "upcoming" : days < 0 ? "overdue" : days <= 7 ? "soon" : "upcoming",
           owner: owner.trim() || "Unassigned", mine: isMine(owner),
+          test: p.description.startsWith("TEST PROJECT"),
         });
       };
 
@@ -4676,7 +5920,7 @@ const RawActions = {
           for (const item of impactRows.filter((x) => x.projectId === p.id && x.state === "needs_review"))
             push(p, item.division, "Downstream review pending",
               `${item.area} — needs ${item.suggestedOwner || item.requiredRole || "a named reviewer"}`,
-              item.createdAt.toISOString().slice(0, 10), `impact-${item.id}`, item.suggestedOwner || item.requiredRole);
+              null, `impact-${item.id}`, item.suggestedOwner || item.requiredRole);
           for (const r of riskRows.filter((x) => x.projectId === p.id && x.status === "open" && x.reviewDate))
             push(p, r.division, "Risk review due", `${r.title} (${r.likelihood}×${r.impact})`, r.reviewDate!, `risk-${r.id}`, r.owner);
           for (const s of submittalRows.filter((x) => x.projectId === p.id && ["submitted", "under_review"].includes(x.status) && x.dueDate))
@@ -4746,10 +5990,10 @@ const RawActions = {
           title: `Invoice ${inv.number} \u2014 ${inv.currency} ${inv.amount.toLocaleString()}`,
           date: inv.dueDate, days,
           severity: days < 0 ? "overdue" : days <= 7 ? "soon" : "upcoming",
-          owner: "Unassigned", mine: false,
+          owner: "Unassigned", mine: false, test: false,
         });
       }
-      attention.sort((a, b) => a.days - b.days);
+      attention.sort((a, b) => (a.days ?? 8) - (b.days ?? 8));
       // Settings enforcement: an account's notification toggles filter
       // the derived feed here, on the server. The founder's device-side
       // choices are applied by the client with the same category rule.
@@ -4767,10 +6011,23 @@ const RawActions = {
       // The Intelligence Feed is computed, never written by hand: each item
       // is a fact the shared record raises, with where to act on it.
       const feed: { key: string; projectId: number; projectName: string;
-        severity: "critical" | "warning" | "insight"; title: string; detail: string; tab: string }[] = [];
+        severity: "critical" | "warning" | "insight"; title: string; detail: string; tab: string;
+        date: string | null; source: string;
+        basis: "verified" | "estimate" | "assumption" | "ai-generated";
+        confidence: "high" | "medium" | "low" }[] = [];
       for (const p of projects) {
+        // Phase 3 (§9): every insight names its source area, is dated
+        // by the record's last change, and is labelled verified — it is
+        // computed from the record, not estimated, assumed or generated.
+        const feedSource = (tab: string) =>
+          ({ engineering: "Engineering checks", build: "Build — BOQ & programme",
+             connected: "Connect — risks & decisions", system: "Impact & Graph",
+             overview: "Project record", studio: "Studio model",
+             intelligence: "Intelligence" })[tab] ?? "Project record";
         const pushFeed = (severity: "critical" | "warning" | "insight", title: string, detail: string, tab: string) =>
-          feed.push({ key: `${p.id}-${title}`, projectId: p.id, projectName: p.name, severity, title, detail, tab });
+          feed.push({ key: `${p.id}-${title}`, projectId: p.id, projectName: p.name, severity, title, detail, tab,
+            date: p.lastActivityAt.slice(0, 10), source: feedSource(tab),
+            basis: "verified", confidence: "high" });
         if (p.failedChecks) pushFeed("critical", `${p.failedChecks} engineering check${p.failedChecks === 1 ? "" : "s"} failing`,
           "Failed checks stay red until the design or the record changes — a named engineer closes them.", "engineering");
         if (p.budget && p.boqTotal > p.budget) pushFeed("critical", "BOQ over budget",
@@ -4812,7 +6069,7 @@ const RawActions = {
         for (const sb of submittalRows.filter((x) => x.projectId === p.id && ["submitted", "under_review"].includes(x.status)))
           add("build", "Submittal review", sb.title, sb.dueDate, `sub-${sb.id}`, sb.reviewer);
         for (const item of impactRows.filter((x) => x.projectId === p.id && x.state === "needs_review"))
-          add(item.division, "Downstream review", item.area, item.createdAt.toISOString().slice(0, 10),
+          add(item.division, "Downstream review", item.area, null,
             `impact-${item.id}`, item.suggestedOwner || item.requiredRole);
         for (const r of riskRows.filter((x) => x.projectId === p.id && x.status === "open"))
           add(r.division, "Risk", `${r.title} (${r.likelihood}×${r.impact})`, r.reviewDate, `risk-${r.id}`, r.owner);
@@ -4821,6 +6078,9 @@ const RawActions = {
       return {
         today,
         viewerName,
+        viewerRole: await roleOf(ctx),
+        viewerProfession: identity.kind === "user" ? (identity.user.profession ?? "") : "",
+        canInvite: await capabilityAllowed(ctx, "invite"),
         openItems: openItems.slice(0, 200),
         projects,
         attention: visibleAttention.slice(0, 40),
@@ -5041,11 +6301,24 @@ const RawActions = {
       // Deleting the founder test project also removes its labelled
       // workspace-level test records and tombstones the seed marker,
       // so it is never silently recreated. Other projects untouched.
+      // G7: activity_log / ai_conversations rows with project_id NULL
+      // are the founder's own non-project history — every delete below
+      // matches projectId = args.id, so NULL rows survive by construction.
       const [deleting] = await db.select().from(schema.projects)
         .where(eq(schema.projects.id, args.id));
-      if (deleting) await cleanupFounderTestProject(ctx, deleting.workspaceKey, args.id);
+      const wasTestProject = deleting
+        ? await cleanupFounderTestProject(ctx, deleting.workspaceKey, args.id)
+        : false;
       const docs = await db.select().from(schema.documents).where(eq(schema.documents.projectId, args.id));
       for (const d of docs) await ctx.blobs.delete(d.blobKey).catch(() => undefined);
+      // Passport documents and access grants hang off the passport row,
+      // not the project — remove them by passport id first.
+      const passports = await db.select().from(schema.buildingPassports)
+        .where(eq(schema.buildingPassports.projectId, args.id));
+      for (const pp of passports) {
+        await db.delete(schema.passportDocuments).where(eq(schema.passportDocuments.passportId, pp.id));
+        await db.delete(schema.passportAccessGrants).where(eq(schema.passportAccessGrants.passportId, pp.id));
+      }
       const convs = await db.select().from(schema.aiConversations).where(eq(schema.aiConversations.projectId, args.id));
       for (const c of convs) await db.delete(schema.aiMessages).where(eq(schema.aiMessages.conversationId, c.id));
       await db.batch([
@@ -5101,6 +6374,8 @@ const RawActions = {
         db.delete(schema.elementLinks).where(eq(schema.elementLinks.projectId, args.id)),
         db.delete(schema.documentReviews).where(eq(schema.documentReviews.projectId, args.id)),
         db.delete(schema.changeProposals).where(eq(schema.changeProposals.projectId, args.id)),
+        db.delete(schema.directorBriefings).where(eq(schema.directorBriefings.projectId, args.id)),
+        db.delete(schema.costOptions).where(eq(schema.costOptions.projectId, args.id)),
         db.delete(schema.walls).where(eq(schema.walls.projectId, args.id)),
         db.delete(schema.gisSnapshots).where(eq(schema.gisSnapshots.projectId, args.id)),
         db.delete(schema.clashRuns).where(eq(schema.clashRuns.projectId, args.id)),
@@ -5108,12 +6383,55 @@ const RawActions = {
         db.delete(schema.moodBoardItems).where(eq(schema.moodBoardItems.projectId, args.id)),
         db.delete(schema.clientReviewComments).where(eq(schema.clientReviewComments.projectId, args.id)),
         db.delete(schema.journeyDecisions).where(eq(schema.journeyDecisions.projectId, args.id)),
+        db.delete(schema.projectRequirements).where(eq(schema.projectRequirements.projectId, args.id)),
+        db.delete(schema.designConcepts).where(eq(schema.designConcepts.projectId, args.id)),
+        db.delete(schema.modelVersions).where(eq(schema.modelVersions.projectId, args.id)),
+        db.delete(schema.validationRuns).where(eq(schema.validationRuns.projectId, args.id)),
+        db.delete(schema.liveSessions).where(eq(schema.liveSessions.projectId, args.id)),
+        db.delete(schema.liveSessionParticipants).where(eq(schema.liveSessionParticipants.projectId, args.id)),
+        db.delete(schema.renderJobs).where(eq(schema.renderJobs.projectId, args.id)),
+        db.delete(schema.walkthroughViewpoints).where(eq(schema.walkthroughViewpoints.projectId, args.id)),
+        db.delete(schema.liveDesignChanges).where(eq(schema.liveDesignChanges.projectId, args.id)),
+        db.delete(schema.reviewCommentTasks).where(eq(schema.reviewCommentTasks.projectId, args.id)),
+        db.delete(schema.procurementChainStages).where(eq(schema.procurementChainStages.projectId, args.id)),
+        db.delete(schema.procurementChains).where(eq(schema.procurementChains.projectId, args.id)),
+        db.delete(schema.procurementOutcomes).where(eq(schema.procurementOutcomes.projectId, args.id)),
+        db.delete(schema.directorPriorityTasks).where(eq(schema.directorPriorityTasks.projectId, args.id)),
+        db.delete(schema.offlinePacks).where(eq(schema.offlinePacks.projectId, args.id)),
+        db.delete(schema.offlineChanges).where(eq(schema.offlineChanges.projectId, args.id)),
+        db.delete(schema.buildingPassports).where(eq(schema.buildingPassports.projectId, args.id)),
+        db.delete(schema.designExpectations).where(eq(schema.designExpectations.projectId, args.id)),
+        db.delete(schema.performanceReadings).where(eq(schema.performanceReadings.projectId, args.id)),
+        db.delete(schema.performanceLessons).where(eq(schema.performanceLessons.projectId, args.id)),
+        db.delete(schema.urbanObservations).where(eq(schema.urbanObservations.projectId, args.id)),
+        db.delete(schema.whatIfScenarios).where(eq(schema.whatIfScenarios.projectId, args.id)),
+        db.delete(schema.autonomousRuns).where(eq(schema.autonomousRuns.projectId, args.id)),
+        // G1 — Reference-to-Construction engine tables (migration 0050).
+        // Every r2c_* row hangs off the project; without these deletes a
+        // deleted project's workflow, brief and approvals would survive
+        // as orphans.
+        db.delete(schema.r2cApprovals).where(eq(schema.r2cApprovals.projectId, args.id)),
+        db.delete(schema.r2cDocuments).where(eq(schema.r2cDocuments.projectId, args.id)),
+        db.delete(schema.r2cIssues).where(eq(schema.r2cIssues.projectId, args.id)),
+        db.delete(schema.r2cStageOutputs).where(eq(schema.r2cStageOutputs.projectId, args.id)),
+        db.delete(schema.r2cSiteReports).where(eq(schema.r2cSiteReports.projectId, args.id)),
+        db.delete(schema.r2cBriefs).where(eq(schema.r2cBriefs.projectId, args.id)),
+        db.delete(schema.r2cReferences).where(eq(schema.r2cReferences.projectId, args.id)),
+        db.delete(schema.r2cWorkflows).where(eq(schema.r2cWorkflows.projectId, args.id)),
         db.update(schema.designRequests).set({ projectId: null }).where(eq(schema.designRequests.projectId, args.id)),
         db.update(schema.organisationMembers).set({ projectId: null }).where(eq(schema.organisationMembers.projectId, args.id)),
         // Parcels outlive projects — a deleted scheme returns its land to the pool.
         db.update(schema.parcels).set({ projectId: null }).where(eq(schema.parcels.projectId, args.id)),
         db.delete(schema.projects).where(eq(schema.projects.id, args.id)),
       ]);
+      // G5 — tombstone the seed marker only now, after the batch has
+      // succeeded. A failure anywhere above leaves the marker "seeded"
+      // with the project rows intact, so the deletion can be retried;
+      // a tombstoned marker over surviving rows must never happen.
+      // If anything above failed, restore from backup — do not re-run
+      // this action blindly.
+      if (wasTestProject && deleting)
+        await tombstoneFounderTestProject(ctx, deleting.workspaceKey, args.id);
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -5239,7 +6557,7 @@ const RawActions = {
       })),
       reviewComments: z.array(z.object({
         id: z.number(), roomId: z.number().nullable(), roomName: z.string(),
-        viewLabel: z.string(), authorName: z.string(), body: z.string(),
+        viewLabel: z.string(), viewpointJson: z.string(), authorName: z.string(), body: z.string(),
         status: z.enum(["open", "addressed", "closed"]), createdAt: z.string(),
       })),
       journey: z.array(z.object({
@@ -5343,7 +6661,7 @@ const RawActions = {
           thicknessMm: w.thicknessMm, heightM: w.heightM, material: w.material,
           role: w.role, layer: w.layer, status: w.status, notes: w.notes,
         })),
-        gis: gisRows[0] ? shapeGisSnapshot(gisRows[0], unavailableLayers(p.jurisdiction || "", p.country || "")) : null,
+        gis: gisRows[0] && gisSnapshotMatchesCoords(gisRows[0], p.latitude ?? site?.latitude ?? null, p.longitude ?? site?.longitude ?? null) ? shapeGisSnapshot(gisRows[0], unavailableLayers(p.jurisdiction || "", p.country || "")) : null,
         clashRun: clashRows[0] ? shapeClashRun(clashRows[0]) : null,
         structuralRuns: structuralRows.map((r) => ({
           id: r.id, calcSheetId: r.calcSheetId, title: r.title, template: r.template,
@@ -5401,6 +6719,7 @@ const RawActions = {
         })),
         reviewComments: reviewComments.map((c) => ({
           id: c.id, roomId: c.roomId, roomName: c.roomName, viewLabel: c.viewLabel,
+          viewpointJson: c.viewpointJson ?? "{}",
           authorName: c.authorName, body: c.body, status: c.status,
           createdAt: c.createdAt.toISOString(),
         })),
@@ -5479,6 +6798,10 @@ const RawActions = {
       await guardEntity(ctx, "tasks", args.id);
       requireWriteAccess(ctx, { adminOnly: true });
       await ctx.db<typeof schema>().delete(schema.tasks).where(eq(schema.tasks.id, args.id));
+      // Phase 3: a deleted task leaves no dangling comment link behind.
+      await ctx.db<typeof schema>().delete(schema.reviewCommentTasks).where(eq(schema.reviewCommentTasks.taskId, args.id));
+      // Phase 5: a deleted task leaves no dangling Director-priority link behind.
+      await ctx.db<typeof schema>().delete(schema.directorPriorityTasks).where(eq(schema.directorPriorityTasks.taskId, args.id));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -6425,7 +7748,10 @@ const RawActions = {
         id: z.number(),
         kind: z.enum(["firm", "supplier", "manufacturer", "professional", "contractor"]),
         name: z.string(), discipline: z.string(), location: z.string(), country: z.string(),
-        countryCode: z.string(), contact: z.string(), email: z.string(), notes: z.string(),
+        countryCode: z.string(), contact: z.string(), hasContact: z.boolean(),
+        email: z.string(), notes: z.string(),
+        phoneVisibility: z.enum(["show", "hide"]),
+        contactPreference: z.enum(["message_or_call", "message_only", "call_only"]),
         listingTier: z.enum(["basic", "professional", "premium"]),
         verificationStatus: z.enum(["unverified", "pending", "verified"]),
         featured: z.boolean(), categories: z.string(), serviceArea: z.string(),
@@ -6470,7 +7796,13 @@ const RawActions = {
           const orders = proc.filter((o) => o.directoryId === d.id);
           return {
             id: d.id, kind: d.kind, name: d.name, discipline: d.discipline, location: d.location,
-            country: d.country, countryCode: d.countryCode, contact: d.contact, email: d.email, notes: d.notes,
+            country: d.country, countryCode: d.countryCode,
+            // A hidden number never leaves the server: buyers get only
+            // hasContact, so "Request a call back" can still show.
+            contact: d.phoneVisibility === "show" && isPlausiblePhone(d.contact) ? d.contact : "",
+            hasContact: isPlausiblePhone(d.contact),
+            email: d.email, notes: d.notes,
+            phoneVisibility: d.phoneVisibility, contactPreference: d.contactPreference,
             listingTier: d.listingTier, verificationStatus: d.verificationStatus,
             featured: d.featured, categories: d.categories, serviceArea: d.serviceArea,
             services: d.services, qualifications: d.qualifications, portfolioUrl: d.portfolioUrl,
@@ -6511,6 +7843,8 @@ const RawActions = {
       contact: z.string().trim().max(160).default(""),
       email: z.string().trim().max(160).default(""),
       notes: z.string().trim().max(1000).default(""),
+      phoneVisibility: z.enum(["show", "hide"]).default("show"),
+      contactPreference: z.enum(["message_or_call", "message_only", "call_only"]).default("message_or_call"),
       categories: z.string().trim().max(300).default(""),
       serviceArea: z.string().trim().max(200).default(""),
       services: z.string().trim().max(600).default(""),
@@ -6541,6 +7875,12 @@ const RawActions = {
         // A verified identity cannot be quietly swapped: changing the
         // name, kind or email of a verified entry returns it to pending
         // and removes featured placement until it is verified again.
+        // A hidden number is never sent to the client, so the edit form
+        // cannot echo it back: a blank contact on a still-hidden entry
+        // keeps the recorded number instead of wiping it. To clear a
+        // number, switch visibility to "show" and save it blank.
+        if (before && fields.phoneVisibility === "hide" && !fields.contact.trim() && before.contact)
+          fields.contact = before.contact;
         const identityChanged = before && before.verificationStatus === "verified" &&
           (fields.name !== before.name || fields.kind !== before.kind || fields.email !== before.email);
         await db.update(schema.directoryEntries).set(identityChanged
@@ -6579,6 +7919,282 @@ const RawActions = {
     },
   }),
 
+  /**
+   * Marketplace messaging & calling (Fatai, 2026-12-28): in-app enquiries
+   * between a buyer and a supplier listing, plus call-back requests for
+   * suppliers who hide their number. No fake messages, no invented
+   * replies — every message is typed by a real person and saved with
+   * who sent it. Call itself is tap-to-call on the buyer's phone
+   * (tel: link); there is no in-app voice calling, and nothing here
+   * claims there is. A hidden supplier number is never returned to a
+   * buyer by any of these actions.
+   */
+  getSupplierConversations: defineAction({
+    description: "The supplier-message inbox: one row per conversation (a supplier, optionally about one product), with the latest message, message count and open call-back requests. Only conversations in this workspace.",
+    request: z.object({}),
+    response: z.object({
+      conversations: z.array(z.object({
+        directoryId: z.number(), supplierName: z.string(),
+        productId: z.number().nullable(), productName: z.string(),
+        messageCount: z.number(), lastBody: z.string(), lastAt: z.string(),
+        lastSenderRole: z.enum(["buyer", "supplier"]), lastSenderName: z.string(),
+        openCallbacks: z.number(),
+      })),
+      callbacks: z.array(z.object({
+        id: z.number(), directoryId: z.number(), supplierName: z.string(),
+        productId: z.number().nullable(), productName: z.string(),
+        requesterName: z.string(), requesterPhone: z.string(), note: z.string(),
+        status: z.enum(["requested", "called", "done"]), createdAt: z.string(),
+      })),
+    }),
+    async handler(ctx) {
+      requireWorkspace(ctx);
+      const db = ctx.db<typeof schema>();
+      const wk = workspaceKeyOf(ctx);
+      const [messages, callbacks, directory, products] = await Promise.all([
+        db.select().from(schema.supplierMessages)
+          .where(eq(schema.supplierMessages.workspaceKey, wk))
+          .orderBy(desc(schema.supplierMessages.id)),
+        db.select().from(schema.supplierCallbackRequests)
+          .where(eq(schema.supplierCallbackRequests.workspaceKey, wk))
+          .orderBy(desc(schema.supplierCallbackRequests.id)),
+        db.select().from(schema.directoryEntries)
+          .where(eq(schema.directoryEntries.workspaceKey, wk)),
+        db.select().from(schema.products)
+          .where(eq(schema.products.workspaceKey, wk)),
+      ]);
+      const nameOf = (id: number) => directory.find((d) => d.id === id)?.name ?? "Supplier removed";
+      const productNameOf = (id: number | null) => id == null ? "" : products.find((p) => p.id === id)?.name ?? "Product removed";
+      const threads = new Map<string, {
+        directoryId: number; productId: number | null; messageCount: number;
+        lastBody: string; lastAt: string; lastSenderRole: "buyer" | "supplier"; lastSenderName: string;
+      }>();
+      for (const m of [...messages].reverse()) {
+        const key = `${m.directoryId}:${m.productId ?? ""}`;
+        const t = threads.get(key);
+        if (!t) threads.set(key, {
+          directoryId: m.directoryId, productId: m.productId, messageCount: 1,
+          lastBody: m.body, lastAt: m.createdAt.toISOString(),
+          lastSenderRole: m.senderRole, lastSenderName: m.senderName,
+        });
+        else {
+          t.messageCount += 1;
+          t.lastBody = m.body; t.lastAt = m.createdAt.toISOString();
+          t.lastSenderRole = m.senderRole; t.lastSenderName = m.senderName;
+        }
+      }
+      return {
+        conversations: [...threads.values()].map((t) => ({
+          ...t,
+          supplierName: nameOf(t.directoryId),
+          productName: productNameOf(t.productId),
+          openCallbacks: callbacks.filter((c) => c.directoryId === t.directoryId
+            && (c.productId ?? null) === (t.productId ?? null) && c.status === "requested").length,
+        })).sort((a, b) => b.lastAt.localeCompare(a.lastAt)),
+        callbacks: callbacks.map((c) => ({
+          id: c.id, directoryId: c.directoryId, supplierName: nameOf(c.directoryId),
+          productId: c.productId, productName: productNameOf(c.productId),
+          requesterName: c.requesterName, requesterPhone: c.requesterPhone, note: c.note,
+          status: c.status, createdAt: c.createdAt.toISOString(),
+        })),
+      };
+    },
+  }),
+
+  getSupplierThread: defineAction({
+    description: "One supplier conversation: the supplier's contact settings (never a hidden number), the product it is about, every saved message in order, and its call-back requests.",
+    request: z.object({
+      directoryId: z.number().int(),
+      productId: z.number().int().nullable().default(null),
+    }),
+    response: z.object({
+      supplier: z.object({
+        id: z.number(), name: z.string(), contact: z.string(),
+        phoneVisibility: z.enum(["show", "hide"]),
+        contactPreference: z.enum(["message_or_call", "message_only", "call_only"]),
+        email: z.string(),
+      }),
+      productName: z.string(),
+      messages: z.array(z.object({
+        id: z.number(), senderRole: z.enum(["buyer", "supplier"]),
+        senderName: z.string(), body: z.string(), createdAt: z.string(),
+      })),
+      callbacks: z.array(z.object({
+        id: z.number(), requesterName: z.string(), requesterPhone: z.string(),
+        note: z.string(), status: z.enum(["requested", "called", "done"]), createdAt: z.string(),
+      })),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const db = ctx.db<typeof schema>();
+      const wk = workspaceKeyOf(ctx);
+      await guardEntity(ctx, "directoryEntries", args.directoryId);
+      const [entry] = await db.select().from(schema.directoryEntries)
+        .where(eq(schema.directoryEntries.id, args.directoryId));
+      if (!entry) throw new Error("That supplier no longer exists.");
+      const [messages, callbacks, product] = await Promise.all([
+        db.select().from(schema.supplierMessages)
+          .where(and(
+            eq(schema.supplierMessages.workspaceKey, wk),
+            eq(schema.supplierMessages.directoryId, args.directoryId),
+            args.productId == null
+              ? isNull(schema.supplierMessages.productId)
+              : eq(schema.supplierMessages.productId, args.productId),
+          ))
+          .orderBy(asc(schema.supplierMessages.id)),
+        db.select().from(schema.supplierCallbackRequests)
+          .where(and(
+            eq(schema.supplierCallbackRequests.workspaceKey, wk),
+            eq(schema.supplierCallbackRequests.directoryId, args.directoryId),
+            args.productId == null
+              ? isNull(schema.supplierCallbackRequests.productId)
+              : eq(schema.supplierCallbackRequests.productId, args.productId),
+          ))
+          .orderBy(desc(schema.supplierCallbackRequests.id)),
+        args.productId == null ? Promise.resolve([]) : db.select().from(schema.products)
+          .where(eq(schema.products.id, args.productId)),
+      ]);
+      return {
+        supplier: {
+          id: entry.id, name: entry.name,
+          // A hidden number is never sent to the client at all.
+          contact: entry.phoneVisibility === "show" ? entry.contact : "",
+          phoneVisibility: entry.phoneVisibility,
+          contactPreference: entry.contactPreference,
+          email: entry.email,
+        },
+        productName: product[0]?.name ?? "",
+        messages: messages.map((m) => ({
+          id: m.id, senderRole: m.senderRole, senderName: m.senderName,
+          body: m.body, createdAt: m.createdAt.toISOString(),
+        })),
+        callbacks: callbacks.map((c) => ({
+          id: c.id, requesterName: c.requesterName, requesterPhone: c.requesterPhone,
+          note: c.note, status: c.status, createdAt: c.createdAt.toISOString(),
+        })),
+      };
+    },
+  }),
+
+  sendSupplierMessage: defineAction({
+    description: "Sends one in-app message in a supplier conversation and saves it. asRole 'buyer' is an enquiry from this workspace; 'supplier' is a reply written by the person managing that supplier listing, recorded as from the listing. No message is ever invented.",
+    request: z.object({
+      directoryId: z.number().int(),
+      productId: z.number().int().nullable().default(null),
+      asRole: z.enum(["buyer", "supplier"]).default("buyer"),
+      body: z.string().trim().min(1, "Write the message first.").max(2000),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await requireCapability(ctx, "supplier_catalogue");
+      await guardEntity(ctx, "directoryEntries", args.directoryId);
+      const db = ctx.db<typeof schema>();
+      // Direct handler calls bypass request validation, so refuse an
+      // empty message here too — never store a blank message.
+      if (!args.body.trim()) throw new Error("Write the message first.");
+      const [entry] = await db.select().from(schema.directoryEntries)
+        .where(eq(schema.directoryEntries.id, args.directoryId));
+      if (!entry) throw new Error("That supplier no longer exists.");
+      if (args.productId != null) {
+        const [product] = await db.select().from(schema.products)
+          .where(eq(schema.products.id, args.productId));
+        if (!product) throw new Error("That product no longer exists.");
+        if (product.supplierId !== args.directoryId)
+          throw new Error("That product is not listed by this supplier.");
+      }
+      if (args.asRole === "supplier" && entry.contactPreference === "call_only")
+        throw new Error("This supplier prefers calls only — send a message only if they change their contact preference.");
+      if (args.asRole === "buyer" && entry.contactPreference === "call_only")
+        throw new Error("This supplier prefers calls only — use Call, or ask them to allow messages.");
+      const [row] = await db.insert(schema.supplierMessages).values({
+        workspaceKey: workspaceKeyOf(ctx),
+        directoryId: args.directoryId, productId: args.productId,
+        senderRole: args.asRole,
+        senderName: args.asRole === "supplier" ? entry.name : actorName(ctx),
+        body: args.body,
+      }).returning();
+      if (!row) throw new Error("Couldn't save the message.");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  setSupplierContactSettings: defineAction({
+    description: "The supplier's own contact choice: show or hide their phone number, and whether they prefer messages, calls, or both. Only the entry's owner can change it.",
+    request: z.object({
+      id: z.number().int(),
+      phoneVisibility: z.enum(["show", "hide"]),
+      contactPreference: z.enum(["message_or_call", "message_only", "call_only"]),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await requireCapability(ctx, "supplier_catalogue");
+      await guardEntity(ctx, "directoryEntries", args.id);
+      const db = ctx.db<typeof schema>();
+      await db.update(schema.directoryEntries).set({
+        phoneVisibility: args.phoneVisibility,
+        contactPreference: args.contactPreference,
+      }).where(eq(schema.directoryEntries.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  requestSupplierCallback: defineAction({
+    description: "Asks a supplier who hides their number to call you back. Your name, number and note go only to that supplier's record — the supplier's own number is never shown or shared in return.",
+    request: z.object({
+      directoryId: z.number().int(),
+      productId: z.number().int().nullable().default(null),
+      requesterName: z.string().trim().min(1, "Give your name so the supplier knows who to call.").max(120),
+      requesterPhone: z.string().trim().min(5, "Give a phone number the supplier can call you back on.").max(40),
+      note: z.string().trim().max(500).default(""),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await requireCapability(ctx, "supplier_catalogue");
+      await guardEntity(ctx, "directoryEntries", args.directoryId);
+      const db = ctx.db<typeof schema>();
+      const [entry] = await db.select().from(schema.directoryEntries)
+        .where(eq(schema.directoryEntries.id, args.directoryId));
+      if (!entry) throw new Error("That supplier no longer exists.");
+      if (entry.phoneVisibility === "show")
+        throw new Error("This supplier shows their number — tap Call to dial them directly instead of asking for a call back.");
+      if (!entry.contact) throw new Error("This supplier has no phone number recorded — message them instead.");
+      const [row] = await db.insert(schema.supplierCallbackRequests).values({
+        workspaceKey: workspaceKeyOf(ctx),
+        directoryId: args.directoryId, productId: args.productId,
+        requesterName: args.requesterName, requesterPhone: args.requesterPhone, note: args.note,
+      }).returning();
+      if (!row) throw new Error("Couldn't save the call-back request.");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  setCallbackStatus: defineAction({
+    description: "Marks a call-back request called or done, so the supplier's inbox shows what still needs a call.",
+    request: z.object({
+      id: z.number().int(),
+      status: z.enum(["called", "done"]),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const db = ctx.db<typeof schema>();
+      const [row] = await db.select().from(schema.supplierCallbackRequests)
+        .where(eq(schema.supplierCallbackRequests.id, args.id));
+      if (!row || row.workspaceKey !== workspaceKeyOf(ctx))
+        throw new Error("That call-back request no longer exists.");
+      await db.update(schema.supplierCallbackRequests).set({ status: args.status })
+        .where(eq(schema.supplierCallbackRequests.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
   getDirectoryVerificationQueue: defineAction({
     description: "The directory verification queue for the founder or a founder-appointed independent verifier: entries awaiting verification, with submitter and listing tier. Ordinary owners never see other workspaces' entries here.",
     request: z.object({}),
@@ -6588,7 +8204,8 @@ const RawActions = {
         id: z.number(), name: z.string(),
         kind: z.enum(["firm", "supplier", "manufacturer", "professional", "contractor"]),
         discipline: z.string(), location: z.string(), country: z.string(),
-        email: z.string(), contact: z.string(), qualifications: z.string(),
+        email: z.string(), contact: z.string(), hasContact: z.boolean(),
+        qualifications: z.string(),
         portfolioUrl: z.string(),
         listingTier: z.enum(["basic", "professional", "premium"]),
         verificationStatus: z.enum(["unverified", "pending", "verified"]),
@@ -6613,7 +8230,9 @@ const RawActions = {
         entries: rows.map((d) => ({
           id: d.id, name: d.name, kind: d.kind, discipline: d.discipline,
           location: d.location, country: d.country, email: d.email,
-          contact: d.contact, qualifications: d.qualifications,
+          contact: d.phoneVisibility === "show" && isPlausiblePhone(d.contact) ? d.contact : "",
+          hasContact: isPlausiblePhone(d.contact),
+          qualifications: d.qualifications,
           portfolioUrl: d.portfolioUrl, listingTier: d.listingTier,
           verificationStatus: d.verificationStatus, featured: d.featured,
           submittedByName: d.submittedByName,
@@ -8058,12 +9677,13 @@ const RawActions = {
   }),
 
   addReviewComment: defineAction({
-    description: "Records a client review comment pinned to a room or view as a saved record, so the team sees it in Connect after a refresh (not live in real time).",
+    description: "Records a client review comment pinned to a room or view as a saved record, open sessions re-read it automatically every few seconds — near-live by polling, not instant real-time sync.",
     request: z.object({
       projectId: z.number().int(),
       roomId: z.number().int().nullable().default(null),
       roomName: z.string().trim().max(160).default(""),
       viewLabel: z.string().trim().max(160).default(""),
+      viewpointJson: z.string().max(4000).default("{}"),
       authorName: z.string().trim().min(1).max(160),
       body: z.string().trim().min(1).max(1000),
     }),
@@ -8118,6 +9738,9 @@ const RawActions = {
       requireWriteAccess(ctx, { adminOnly: true });
       await ctx.db<typeof schema>().delete(schema.clientReviewComments)
         .where(eq(schema.clientReviewComments.id, args.id));
+      // Phase 3: deleting the comment removes its task link, never the
+      // task itself — the work it became stays on the project record.
+      await ctx.db<typeof schema>().delete(schema.reviewCommentTasks).where(eq(schema.reviewCommentTasks.reviewCommentId, args.id));
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -8147,6 +9770,1015 @@ const RawActions = {
         args.decidedBy ? `Decided by ${args.decidedBy}` : "", args.notes.slice(0, 200));
       ctx.invalidateQueries();
       return { id: row.id };
+    },
+  }),
+
+  /* ---- Six-phase workflow (migration 0040): brief → requirements → ---- */
+  /* ---- concepts → model versions → validation → live sessions →    ---- */
+  /* ---- render queue → walkthrough viewpoints.                     ---- */
+
+  parseBrief: defineAction({
+    description: "Reads a plain-language building brief and extracts a structured requirements draft — building type, rooms, floors, style, budget — for the owner to check and correct before saving. Nothing is priced or assumed: anything the brief does not say stays blank.",
+    request: z.object({ text: z.string().trim().min(3).max(4000) }),
+    response: z.object({
+      buildingType: z.string(), location: z.string(), plot: z.string(),
+      bedrooms: z.number().nullable(), bathrooms: z.number().nullable(),
+      livingRooms: z.number().nullable(), diningRooms: z.number().nullable(),
+      kitchens: z.number().nullable(), studies: z.number().nullable(),
+      storageRooms: z.number().nullable(), utilityRooms: z.number().nullable(),
+      parkingSpaces: z.number().nullable(), outdoor: z.string(),
+      floors: z.number().nullable(), style: z.string(),
+      accessibility: z.string(), lifestyle: z.string(),
+      budget: z.number().nullable(), budgetText: z.string(),
+      extras: z.array(z.string()),
+    }),
+    async handler(_ctx, args) {
+      const t = args.text;
+      const wordNum: Record<string, number> = {
+        one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8,
+        nine: 9, ten: 10, eleven: 11, twelve: 12,
+      };
+      const numNear = (re: RegExp): number | null => {
+        const m = t.match(re);
+        if (!m) return null;
+        const raw = (m[1] ?? "").toLowerCase();
+        if (/^\d+$/.test(raw)) return Number(raw);
+        return wordNum[raw] ?? null;
+      };
+      const count = (words: string): number | null =>
+        numNear(new RegExp(`(\\d+|${Object.keys(wordNum).join("|")})[\\s-]*(?:${words})`, "i")); // "seven-bedroom" as well as "seven bedrooms"
+      const has = (re: RegExp) => re.test(t);
+      const typeMatch = t.match(/\b(duplex|bungalow|detached house|semi-detached|terraced house|townhouse|apartment|flat|mansion|villa|office|hotel|school|hospital|shop|warehouse|church|mosque)\b/i);
+      const styleMatch = t.match(/\b(modern|contemporary|traditional|minimalist|tropical|colonial|mediterranean|industrial|classic|art deco|eco|futuristic)\b/i);
+      const locMatch = t.match(/\bin\s+([A-Z][A-Za-z'’\- ]+?)(?:,|\.| with | and | for |$)/);
+      const plotMatch = t.match(/(\d[\d,]*)\s*(?:sqm|m2|square metres?|square meters?)\s*(?:plot|land|site)?/i);
+      const budgetMatch = t.match(/(?:₦|NGN|N)\s*([\d,]+(?:\.\d+)?)\s*(million|billion|m)?/i)
+        ?? t.match(/\$([\d,]+(?:\.\d+)?)\s*(million|billion|m)?/i)
+        ?? t.match(/budget[^0-9₦$]{0,20}(?:₦|NGN|N|\$)?\s*([\d,]+(?:\.\d+)?)\s*(million|billion|m)?/i);
+      let budget: number | null = null;
+      let budgetText = "";
+      if (budgetMatch) {
+        const n = Number((budgetMatch[1] ?? "").replace(/,/g, ""));
+        const mult = /billion/i.test(budgetMatch[2] ?? "") ? 1e9
+          : /million|^m$/i.test(budgetMatch[2] ?? "") ? 1e6 : 1;
+        if (Number.isFinite(n) && n > 0) {
+          budget = n * mult;
+          budgetText = budgetMatch[0].trim();
+        }
+      }
+      const extras: string[] = [];
+      if (has(/study|home office|office room/i)) extras.push("Study / home office");
+      if (has(/guest (room|suite|house)/i)) extras.push("Guest room");
+      if (has(/staff quarters|boys'? quarters|bq\b/i)) extras.push("Staff quarters");
+      if (has(/prayer room/i)) extras.push("Prayer room");
+      if (has(/gym|fitness/i)) extras.push("Gym");
+      if (has(/cinema|home theatre|home theater/i)) extras.push("Cinema room");
+      if (has(/laundry/i)) extras.push("Laundry");
+      if (has(/pantry/i)) extras.push("Pantry");
+      if (has(/swimming pool|pool\b/i)) extras.push("Swimming pool");
+      if (has(/garden/i)) extras.push("Garden");
+      if (has(/balcon(y|ies)/i)) extras.push("Balcony");
+      if (has(/terrace|patio/i)) extras.push("Terrace / patio");
+      if (has(/driveway/i)) extras.push("Driveway");
+      if (has(/garage/i)) extras.push("Garage");
+      if (has(/wheelchair|step-free|accessible|elderly|disabled/i)) extras.push("Step-free access");
+      const outdoor = ["Swimming pool", "Garden", "Balcony", "Terrace / patio", "Driveway", "Garage"]
+        .filter((e) => extras.includes(e)).join(", ");
+      const floors = count("storeys?|stories|floors?|levels?")
+        ?? (has(/\bduplex\b/i) ? 2 : has(/\bbungalow\b/i) ? 1 : null);
+      return {
+        buildingType: typeMatch ? typeMatch[1]!.toLowerCase() : "",
+        location: locMatch ? locMatch[1]!.trim() : "",
+        plot: plotMatch ? `${plotMatch[1]} sqm` : "",
+        bedrooms: count("bedrooms?|beds?\\b"),
+        bathrooms: count("bathrooms?|baths?\\b|toilets?|wc\\b"),
+        livingRooms: count("living rooms?|lounges?|sitting rooms?"),
+        diningRooms: has(/dining/i) ? (count("dining (?:rooms?|areas?)") ?? 1) : null,
+        kitchens: has(/kitchen/i) ? (count("kitchens?") ?? 1) : null,
+        studies: has(/study|home office/i) ? (count("stud(?:y|ies)|offices?") ?? 1) : null,
+        storageRooms: count("stor(?:e|age) rooms?|stores?\\b"),
+        utilityRooms: count("utility rooms?|laundry rooms?"),
+        parkingSpaces: count("parking (?:spaces?|spots?)|cars?\\b|vehicles?\\b")
+          ?? numNear(new RegExp(`parking for (\\d+|${Object.keys(wordNum).join("|")})`, "i"))
+          ?? (has(/garage/i) ? 2 : null),
+        outdoor, floors,
+        style: styleMatch ? styleMatch[1]!.toLowerCase() : "",
+        accessibility: has(/wheelchair|step-free|accessible/i) ? "Step-free access requested — confirm details with the client." : "",
+        lifestyle: extras.filter((e) => !["Swimming pool", "Garden", "Balcony", "Terrace / patio", "Driveway", "Garage"].includes(e)).join(", "),
+        budget, budgetText, extras,
+      };
+    },
+  }),
+
+  saveRequirements: defineAction({
+    description: "Saves the project's structured requirements — the editable record behind a plain-language brief. Only the brief text is required; every other field can be added later.",
+    request: z.object({
+      projectId: z.number().int(),
+      briefText: z.string().trim().min(1).max(4000),
+      buildingType: z.string().trim().max(120).default(""),
+      location: z.string().trim().max(240).default(""),
+      plot: z.string().trim().max(120).default(""),
+      bedrooms: z.number().int().min(0).max(100).nullable().default(null),
+      bathrooms: z.number().int().min(0).max(100).nullable().default(null),
+      livingRooms: z.number().int().min(0).max(50).nullable().default(null),
+      diningRooms: z.number().int().min(0).max(50).nullable().default(null),
+      kitchens: z.number().int().min(0).max(50).nullable().default(null),
+      studies: z.number().int().min(0).max(50).nullable().default(null),
+      storageRooms: z.number().int().min(0).max(50).nullable().default(null),
+      utilityRooms: z.number().int().min(0).max(50).nullable().default(null),
+      parkingSpaces: z.number().int().min(0).max(500).nullable().default(null),
+      outdoor: z.string().trim().max(400).default(""),
+      floors: z.number().int().min(0).max(300).nullable().default(null),
+      style: z.string().trim().max(120).default(""),
+      accessibility: z.string().trim().max(600).default(""),
+      lifestyle: z.string().trim().max(600).default(""),
+      budget: z.number().nonnegative().max(1e15).nullable().default(null),
+      budgetText: z.string().trim().max(120).default(""),
+      detailsJson: z.string().max(8000).default("{}"),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      const db = ctx.db<typeof schema>();
+      const [existing] = await db.select().from(schema.projectRequirements)
+        .where(eq(schema.projectRequirements.projectId, args.projectId));
+      if (existing) {
+        await db.update(schema.projectRequirements).set({ ...args, updatedAt: new Date() })
+          .where(eq(schema.projectRequirements.id, existing.id));
+        ctx.invalidateQueries();
+        return { id: existing.id };
+      }
+      const [row] = await db.insert(schema.projectRequirements).values(args).returning();
+      if (!row) throw new Error("Couldn't save those requirements.");
+      await logActivity(ctx, args.projectId, "Requirements saved", args.buildingType || "Building brief", args.briefText.slice(0, 140));
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  addDesignConcept: defineAction({
+    description: "Records one design concept alternative — form, style, arrangement, roof, windows, elevations and finishes — so alternatives can be compared side by side and one selected.",
+    request: z.object({
+      projectId: z.number().int(),
+      name: z.string().trim().min(1).max(160),
+      form: z.string().trim().max(400).default(""),
+      style: z.string().trim().max(200).default(""),
+      arrangement: z.string().trim().max(600).default(""),
+      roof: z.string().trim().max(200).default(""),
+      windows: z.string().trim().max(400).default(""),
+      elevations: z.string().trim().max(400).default(""),
+      finishes: z.string().trim().max(400).default(""),
+      notes: z.string().trim().max(1000).default(""),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      const db = ctx.db<typeof schema>();
+      const [row] = await db.insert(schema.designConcepts).values(args).returning();
+      if (!row) throw new Error("Couldn't save that concept.");
+      await logActivity(ctx, args.projectId, "Design concept added", args.name, args.style);
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  setConceptStatus: defineAction({
+    description: "Selects, rejects or requests changes on a design concept, with the named person who decided. Selecting one concept does not delete the others.",
+    request: z.object({
+      id: z.number().int(),
+      status: z.enum(["proposed", "selected", "rejected", "changes_requested"]),
+      decidedBy: z.string().trim().max(160).default(""),
+      notes: z.string().trim().max(1000).default(""),
+    }),
+    response: ok,
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardEntity(ctx, "designConcepts", args.id);
+      requireWriteAccess(ctx, { allowApprover: true });
+      if (args.status !== "proposed" && !args.decidedBy)
+        throw new Error("Selecting, rejecting or requesting changes needs a named person. Who decided this?");
+      const db = ctx.db<typeof schema>();
+      const [before] = await db.select().from(schema.designConcepts).where(eq(schema.designConcepts.id, args.id));
+      await db.update(schema.designConcepts)
+        .set({ status: args.status, decidedBy: args.decidedBy, notes: args.notes })
+        .where(eq(schema.designConcepts.id, args.id));
+      if (before) await logActivity(ctx, before.projectId, `Concept ${args.status.replace("_", " ")}`, before.name, args.decidedBy ? `Decided by ${args.decidedBy}` : "");
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  saveModelVersion: defineAction({
+    description: "Saves a non-destructive version of the current model — rooms, walls and elements — so any change can be undone by restoring an earlier version.",
+    request: z.object({
+      projectId: z.number().int(),
+      label: z.string().trim().min(1).max(160),
+      note: z.string().trim().max(600).default(""),
+    }),
+    response: z.object({ id: z.number(), versionNo: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      const db = ctx.db<typeof schema>();
+      const [rooms, walls, elements, existing] = await Promise.all([
+        db.select().from(schema.rooms).where(eq(schema.rooms.projectId, args.projectId)),
+        db.select().from(schema.walls).where(eq(schema.walls.projectId, args.projectId)),
+        db.select().from(schema.modelElements).where(eq(schema.modelElements.projectId, args.projectId)),
+        db.select().from(schema.modelVersions).where(eq(schema.modelVersions.projectId, args.projectId)),
+      ]);
+      const versionNo = existing.length ? Math.max(...existing.map((v) => v.versionNo)) + 1 : 1;
+      const [row] = await db.insert(schema.modelVersions).values({
+        projectId: args.projectId, versionNo, label: args.label, note: args.note,
+        snapshotJson: JSON.stringify({ rooms, walls, elements }),
+        createdBy: actorName(ctx),
+      }).returning();
+      if (!row) throw new Error("Couldn't save that model version.");
+      await logActivity(ctx, args.projectId, `Model version V${versionNo} saved`, args.label, `${rooms.length} rooms, ${walls.length} walls, ${elements.length} elements`);
+      ctx.invalidateQueries();
+      return { id: row.id, versionNo };
+    },
+  }),
+
+  restoreModelVersion: defineAction({
+    description: "Restores a saved model version — the current rooms, walls and elements are replaced with the snapshot, and the change is recorded on the impact trail with BOQ, programme and drawings flagged for named review. The version itself is kept, so restoring is reversible.",
+    request: z.object({ id: z.number().int() }),
+    response: ok,
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardEntity(ctx, "modelVersions", args.id);
+      requireWriteAccess(ctx, { adminOnly: true });
+      const db = ctx.db<typeof schema>();
+      const [version] = await db.select().from(schema.modelVersions).where(eq(schema.modelVersions.id, args.id));
+      if (!version) throw new Error("That model version no longer exists.");
+      const snap = safeJson<{ rooms: Record<string, unknown>[]; walls: Record<string, unknown>[]; elements: Record<string, unknown>[] }>(
+        version.snapshotJson, { rooms: [], walls: [], elements: [] });
+      const strip = (r: Record<string, unknown>, keep: string[]) => {
+        const out: Record<string, unknown> = {};
+        for (const k of keep) if (r[k] !== undefined) out[k] = r[k];
+        return out;
+      };
+      await db.delete(schema.rooms).where(eq(schema.rooms.projectId, version.projectId));
+      await db.delete(schema.walls).where(eq(schema.walls.projectId, version.projectId));
+      await db.delete(schema.modelElements).where(eq(schema.modelElements.projectId, version.projectId));
+      for (const r of snap.rooms)
+        await db.insert(schema.rooms).values(strip(r, ["id", "projectId", "floor", "name", "kind", "width", "length", "x", "y", "finish", "wallThicknessMm", "heightM"]) as never);
+      for (const w of snap.walls)
+        await db.insert(schema.walls).values(strip(w, ["id", "projectId", "level", "name", "x1M", "y1M", "x2M", "y2M", "thicknessMm", "heightM", "material", "role", "layer", "status", "notes"]) as never);
+      for (const e of snap.elements)
+        await db.insert(schema.modelElements).values(strip(e, ["id", "projectId", "discipline", "elementType", "name", "level", "material", "quantity", "unit", "status", "roomId", "reference", "thicknessMm", "heightM", "lengthM", "spec", "xM", "yM", "widthM", "depthM", "rotationDeg", "fireRating", "thermalValue", "acousticValue", "unitCost", "sourceModel", "notes"]) as never);
+      await recordImpact(ctx, version.projectId, {
+        origin: "studio", entityType: "model_version", entityId: version.id,
+        title: `Model restored to V${version.versionNo} — ${version.label}`,
+        detail: "Rooms, walls and elements were replaced with the saved snapshot. Quantities, costs and drawings were measured against the previous model.",
+        items: await modelChangeItems(ctx, version.projectId),
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  compareModelVersions: defineAction({
+    description: "Compares two saved model versions — room, wall and element counts, and which rooms were added, removed or resized — without changing the model.",
+    request: z.object({ aId: z.number().int(), bId: z.number().int() }),
+    response: z.object({
+      aLabel: z.string(), bLabel: z.string(),
+      roomsA: z.number(), roomsB: z.number(), wallsA: z.number(), wallsB: z.number(),
+      elementsA: z.number(), elementsB: z.number(),
+      addedRooms: z.array(z.string()), removedRooms: z.array(z.string()),
+      resizedRooms: z.array(z.string()),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardEntity(ctx, "modelVersions", args.aId);
+      await guardEntity(ctx, "modelVersions", args.bId);
+      const db = ctx.db<typeof schema>();
+      const [a] = await db.select().from(schema.modelVersions).where(eq(schema.modelVersions.id, args.aId));
+      const [b] = await db.select().from(schema.modelVersions).where(eq(schema.modelVersions.id, args.bId));
+      if (!a || !b) throw new Error("One of those versions no longer exists.");
+      const sa = safeJson<{ rooms: { name: string; width: number; length: number }[]; walls: unknown[]; elements: unknown[] }>(a.snapshotJson, { rooms: [], walls: [], elements: [] });
+      const sb = safeJson<{ rooms: { name: string; width: number; length: number }[]; walls: unknown[]; elements: unknown[] }>(b.snapshotJson, { rooms: [], walls: [], elements: [] });
+      const names = (rs: { name: string }[]) => new Set(rs.map((r) => r.name));
+      const na = names(sa.rooms), nb = names(sb.rooms);
+      const resized: string[] = [];
+      for (const r of sa.rooms) {
+        const other = sb.rooms.find((x) => x.name === r.name);
+        if (other && (other.width !== r.width || other.length !== r.length)) resized.push(r.name);
+      }
+      return {
+        aLabel: `V${a.versionNo} — ${a.label}`, bLabel: `V${b.versionNo} — ${b.label}`,
+        roomsA: sa.rooms.length, roomsB: sb.rooms.length,
+        wallsA: sa.walls.length, wallsB: sb.walls.length,
+        elementsA: sa.elements.length, elementsB: sb.elements.length,
+        addedRooms: sb.rooms.filter((r) => !na.has(r.name)).map((r) => r.name),
+        removedRooms: sa.rooms.filter((r) => !nb.has(r.name)).map((r) => r.name),
+        resizedRooms: resized,
+      };
+    },
+  }),
+
+  runValidation: defineAction({
+    description: "Runs software validation over the model — missing components and materials, inconsistent dimensions, duplicate or unconnected elements, invalid geometry, inconsistent levels and unpriced BOQ lines — and stores the findings. This is a software check only: it is not professional or regulatory approval.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      id: z.number(),
+      findings: z.array(z.object({
+        severity: z.enum(["error", "warning", "info"]),
+        area: z.string(), message: z.string(),
+      })),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      const db = ctx.db<typeof schema>();
+      const [rooms, walls, elements, boq] = await Promise.all([
+        db.select().from(schema.rooms).where(eq(schema.rooms.projectId, args.projectId)),
+        db.select().from(schema.walls).where(eq(schema.walls.projectId, args.projectId)),
+        db.select().from(schema.modelElements).where(eq(schema.modelElements.projectId, args.projectId)),
+        db.select().from(schema.boqItems).where(eq(schema.boqItems.projectId, args.projectId)),
+      ]);
+      type Finding = { severity: "error" | "warning" | "info"; area: string; message: string };
+      const findings: Finding[] = [];
+      if (!rooms.length) findings.push({ severity: "info", area: "Model", message: "No rooms modelled yet — add spaces in Studio before validation can check dimensions." });
+      for (const r of rooms) {
+        if (!r.finish) findings.push({ severity: "warning", area: "Rooms", message: `${r.name}: no floor finish recorded.` });
+        if (r.width <= 0 || r.length <= 0) findings.push({ severity: "error", area: "Rooms", message: `${r.name}: width or length is zero or negative — invalid geometry.` });
+        if (r.width < 0.9 || r.length < 0.9) findings.push({ severity: "warning", area: "Rooms", message: `${r.name}: a side under 0.9 m is unusually small — check the dimensions.` });
+      }
+      const seenWalls = new Set<string>();
+      for (const w of walls) {
+        const len = Math.hypot(w.x2M - w.x1M, w.y2M - w.y1M);
+        if (len < 0.05) findings.push({ severity: "error", area: "Walls", message: `${w.name}: zero-length wall — invalid geometry.` });
+        // Same segment on a different floor is a different wall, not a
+        // duplicate — the level is part of the wall's identity.
+        const key = `${w.level}:` + [[w.x1M, w.y1M], [w.x2M, w.y2M]].map((p) => p.join(",")).sort().join(" → ");
+        if (seenWalls.has(key)) findings.push({ severity: "warning", area: "Walls", message: `${w.name}: a duplicate wall covers the same segment.` });
+        seenWalls.add(key);
+        if (!w.material) findings.push({ severity: "warning", area: "Walls", message: `${w.name}: no material recorded.` });
+      }
+      const maxFloor = rooms.length ? Math.max(...rooms.map((r) => r.floor)) : 0;
+      for (const e of elements) {
+        if (e.xM == null || e.yM == null)
+          findings.push({ severity: "warning", area: "Elements", message: `${e.name} (${e.elementType}): recorded but not placed on the plan.` });
+        if ((e.elementType === "Window" || e.elementType === "Door") && (!e.widthM || !e.heightM))
+          findings.push({ severity: "error", area: "Elements", message: `${e.name}: ${e.elementType.toLowerCase()} without a recorded width or height.` });
+        if (!e.material) findings.push({ severity: "warning", area: "Elements", message: `${e.name} (${e.elementType}): no material recorded.` });
+        if ((e.level ?? 0) > maxFloor)
+          findings.push({ severity: "warning", area: "Levels", message: `${e.name}: level ${e.level} has no room on that floor — inconsistent levels.` });
+      }
+      for (let i = 0; i < rooms.length; i++) for (let j = i + 1; j < rooms.length; j++) {
+        const a = rooms[i]!, b = rooms[j]!;
+        if (a.floor !== b.floor) continue;
+        const overlapX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+        const overlapY = Math.min(a.y + a.length, b.y + b.length) - Math.max(a.y, b.y);
+        if (overlapX > 0.05 && overlapY > 0.05)
+          findings.push({ severity: "error", area: "Rooms", message: `${a.name} overlaps ${b.name} on floor ${a.floor} — check the plan.` });
+      }
+      for (const line of boq) {
+        if (!line.rate) findings.push({ severity: "warning", area: "BOQ", message: `BOQ line “${line.description}” has no rate — quantities cannot be costed.` });
+        if (!line.source) findings.push({ severity: "info", area: "BOQ", message: `BOQ line “${line.description}” has no recorded price source.` });
+      }
+      if (!findings.length) findings.push({ severity: "info", area: "Model", message: "No issues found in this software check. This is not professional or regulatory approval — a qualified professional must still review the design." });
+      const [row] = await db.insert(schema.validationRuns).values({
+        projectId: args.projectId, findingsJson: JSON.stringify(findings),
+      }).returning();
+      if (!row) throw new Error("Couldn't store that validation run.");
+      await logActivity(ctx, args.projectId, "Model validation run",
+        `${findings.filter((f) => f.severity === "error").length} errors, ${findings.filter((f) => f.severity === "warning").length} warnings`,
+        "Software validation only — not professional or regulatory approval.");
+      ctx.invalidateQueries();
+      return { id: row.id, findings };
+    },
+  }),
+
+  createLiveSession: defineAction({
+    description: "Opens a shared walkthrough session with a join code. Participants open the same project; saved comments and design changes appear in open sessions by automatic refresh every few seconds — near-live by polling, not instant real-time sync, and the session panel says so.",
+    request: z.object({
+      projectId: z.number().int(),
+      name: z.string().trim().min(1).max(160),
+      createdBy: z.string().trim().max(160).default(""),
+    }),
+    response: z.object({ id: z.number(), code: z.string() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      const code = Array.from({ length: 6 }, () =>
+        "ABCDEFGHJKMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 31)]!).join("");
+      const db = ctx.db<typeof schema>();
+      const [row] = await db.insert(schema.liveSessions).values({
+        projectId: args.projectId, code, name: args.name, createdBy: args.createdBy,
+      }).returning();
+      if (!row) throw new Error("Couldn't open that session.");
+      ctx.invalidateQueries();
+      return { id: row.id, code };
+    },
+  }),
+
+  joinLiveSession: defineAction({
+    description: "Joins a shared walkthrough session by its code, as viewer, commenter or presenter.",
+    request: z.object({
+      code: z.string().trim().min(6).max(12),
+      name: z.string().trim().min(1).max(160),
+      role: z.enum(["viewer", "commenter", "presenter"]).default("viewer"),
+    }),
+    response: z.object({ sessionId: z.number(), projectId: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const db = ctx.db<typeof schema>();
+      const [session] = await db.select().from(schema.liveSessions)
+        .where(eq(schema.liveSessions.code, args.code.toUpperCase()));
+      if (!session) throw new Error("No open session uses that code.");
+      if (session.status !== "open") throw new Error("That session is closed.");
+      await guardProject(ctx, session.projectId);
+      const existing = await db.select().from(schema.liveSessionParticipants)
+        .where(eq(schema.liveSessionParticipants.sessionId, session.id));
+      if (!existing.some((p) => p.name.toLowerCase() === args.name.toLowerCase()))
+        await db.insert(schema.liveSessionParticipants).values({
+          sessionId: session.id, projectId: session.projectId, name: args.name, role: args.role,
+        });
+      ctx.invalidateQueries();
+      return { sessionId: session.id, projectId: session.projectId };
+    },
+  }),
+
+  closeLiveSession: defineAction({
+    description: "Closes a shared walkthrough session so nobody new can join with its code.",
+    request: idOnly,
+    response: ok,
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardEntity(ctx, "liveSessions", args.id);
+      requireWriteAccess(ctx, { allowApprover: true });
+      await ctx.db<typeof schema>().update(schema.liveSessions)
+        .set({ status: "closed" }).where(eq(schema.liveSessions.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  saveViewpoint: defineAction({
+    description: "Saves a walkthrough camera position — orbit or first-person view, floor and light — so the team can return to the exact same view.",
+    request: z.object({
+      projectId: z.number().int(),
+      name: z.string().trim().min(1).max(160),
+      cameraJson: z.string().max(4000),
+      floor: z.number().int().min(0).max(300).nullable().default(null),
+      light: z.string().trim().max(40).default(""),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      const db = ctx.db<typeof schema>();
+      const [row] = await db.insert(schema.walkthroughViewpoints).values(args).returning();
+      if (!row) throw new Error("Couldn't save that viewpoint.");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  deleteViewpoint: defineAction({
+    description: "Deletes a saved walkthrough viewpoint.",
+    request: idOnly,
+    response: ok,
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardEntity(ctx, "walkthroughViewpoints", args.id);
+      requireWriteAccess(ctx, { allowApprover: true });
+      await ctx.db<typeof schema>().delete(schema.walkthroughViewpoints)
+        .where(eq(schema.walkthroughViewpoints.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+
+  /* ---- Master Directive Phase 5 — ARCHSPHERE LIVE ------------------ */
+  /* Honest scope: the walkthrough, design changes and presentation    */
+  /* run live in each person's browser. Participants, comments,        */
+  /* viewpoints and design changes are saved records that other open   */
+  /* sessions pick up by polling getLiveState every few seconds —      */
+  /* near-live, not instant websocket sync. No shared cursor, no       */
+  /* presence, no voice/video, no VR/AR, no streaming is claimed.       */
+
+  getLiveState: defineAction({
+    description: "The ARCHSPHERE LIVE polling state for a project: open sessions with participants, latest client-review comments, saved viewpoints and live design changes, with the server time. Open sessions poll this every few seconds so new comments and design changes appear without a manual refresh — near-live by polling, not instant real-time sync.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      serverTime: z.string(),
+      sessions: z.array(z.object({
+        id: z.number(), code: z.string(), name: z.string(),
+        status: z.enum(["open", "closed"]), createdBy: z.string(), createdAt: z.string(),
+        participants: z.array(z.object({
+          id: z.number(), name: z.string(),
+          role: z.enum(["viewer", "commenter", "presenter"]), createdAt: z.string(),
+        })),
+      })),
+      comments: z.array(z.object({
+        id: z.number(), roomName: z.string(), viewLabel: z.string(),
+        authorName: z.string(), body: z.string(),
+        status: z.enum(["open", "addressed", "closed"]), createdAt: z.string(),
+      })),
+      viewpoints: z.array(z.object({
+        id: z.number(), name: z.string(), floor: z.number().nullable(),
+        light: z.string(), createdAt: z.string(),
+      })),
+      designChanges: z.array(z.object({
+        id: z.number(), sessionId: z.number().nullable(), kind: z.string(),
+        targetLabel: z.string(), beforeValue: z.string(), afterValue: z.string(),
+        consequences: z.array(z.string()), author: z.string(),
+        status: z.enum(["applied", "reverted"]), createdAt: z.string(),
+      })),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      const db = ctx.db<typeof schema>();
+      const [sessions, participants, comments, viewpoints, changes] = await Promise.all([
+        db.select().from(schema.liveSessions)
+          .where(eq(schema.liveSessions.projectId, args.projectId))
+          .orderBy(desc(schema.liveSessions.id)).limit(10),
+        db.select().from(schema.liveSessionParticipants)
+          .where(eq(schema.liveSessionParticipants.projectId, args.projectId))
+          .orderBy(asc(schema.liveSessionParticipants.id)),
+        db.select().from(schema.clientReviewComments)
+          .where(eq(schema.clientReviewComments.projectId, args.projectId))
+          .orderBy(desc(schema.clientReviewComments.id)).limit(30),
+        db.select().from(schema.walkthroughViewpoints)
+          .where(eq(schema.walkthroughViewpoints.projectId, args.projectId))
+          .orderBy(desc(schema.walkthroughViewpoints.id)).limit(30),
+        db.select().from(schema.liveDesignChanges)
+          .where(eq(schema.liveDesignChanges.projectId, args.projectId))
+          .orderBy(desc(schema.liveDesignChanges.id)).limit(30),
+      ]);
+      const iso = (d: Date) => d.toISOString();
+      return {
+        serverTime: new Date().toISOString(),
+        sessions: sessions.map((s) => ({
+          id: s.id, code: s.code, name: s.name, status: s.status,
+          createdBy: s.createdBy, createdAt: iso(s.createdAt),
+          participants: participants.filter((pt) => pt.sessionId === s.id).map((pt) => ({
+            id: pt.id, name: pt.name, role: pt.role, createdAt: iso(pt.createdAt),
+          })),
+        })),
+        comments: comments.map((c) => ({
+          id: c.id, roomName: c.roomName, viewLabel: c.viewLabel,
+          authorName: c.authorName, body: c.body, status: c.status,
+          createdAt: iso(c.createdAt),
+        })),
+        viewpoints: viewpoints.map((v) => ({
+          id: v.id, name: v.name, floor: v.floor, light: v.light,
+          createdAt: iso(v.createdAt),
+        })),
+        designChanges: changes.map((c) => ({
+          id: c.id, sessionId: c.sessionId, kind: c.kind,
+          targetLabel: c.targetLabel, beforeValue: c.beforeValue,
+          afterValue: c.afterValue,
+          consequences: safeJson<string[]>(c.consequencesJson, []),
+          author: c.author, status: c.status, createdAt: iso(c.createdAt),
+        })),
+      };
+    },
+  }),
+
+  applyLiveDesignChange: defineAction({
+    description: "Applies an interactive design change made while viewing the walkthrough — exterior wall material, window design, roof finish, interior flooring, lighting, furniture reposition or an alternative wall colour. The change writes through to the real model, identifies its downstream consequences (drawings, BOQ, engineering, procurement flags), and can be reverted from the LIVE panel.",
+    request: z.object({
+      projectId: z.number().int(),
+      sessionId: z.number().int().nullable().default(null),
+      kind: z.enum(["exterior_wall", "window_design", "roof_finish", "flooring", "lighting", "furniture_move", "colour_alternative"]),
+      value: z.string().trim().min(1).max(160),
+      targetId: z.number().int().nullable().default(null),
+      author: z.string().trim().max(160).default(""),
+    }),
+    response: z.object({
+      id: z.number(), targetLabel: z.string(),
+      beforeValue: z.string(), afterValue: z.string(),
+      consequences: z.array(z.string()),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      await requireCapability(ctx, "author_model");
+      const db = ctx.db<typeof schema>();
+      type BeforeRow = { table: "walls" | "modelElements" | "rooms"; id: number; fields: Record<string, string | number | null> };
+      const before: BeforeRow[] = [];
+      const consequences: string[] = [];
+      let targetLabel = "";
+      let beforeValue = "";
+      const afterValue = args.value;
+
+      if (args.kind === "exterior_wall" || args.kind === "colour_alternative") {
+        const material = args.kind === "colour_alternative" ? `Paint (${args.value})` : args.value;
+        const walls = await db.select().from(schema.walls)
+          .where(eq(schema.walls.projectId, args.projectId));
+        const exterior = walls.filter((w) => /external/i.test(w.name));
+        if (!exterior.length)
+          throw new Error("No exterior walls are recorded on this project yet — draw the external walls in Studio first, then change their material here.");
+        beforeValue = [...new Set(exterior.map((w) => w.material || "not recorded"))].join(", ");
+        targetLabel = `${exterior.length} exterior wall${exterior.length === 1 ? "" : "s"}`;
+        const area = exterior.reduce((sum, w) =>
+          sum + Math.hypot(w.x2M - w.x1M, w.y2M - w.y1M) * Math.max(0.1, w.heightM), 0);
+        for (const w of exterior) {
+          before.push({ table: "walls", id: w.id, fields: { material: w.material } });
+          await db.update(schema.walls).set({ material }).where(eq(schema.walls.id, w.id));
+        }
+        consequences.push(
+          `Elevations, sections and the 3D view now show ${material} on about ${area.toFixed(0)} m² of exterior wall (recorded wall lengths × heights).`,
+          "BOQ: wall finish quantities and rates must be re-priced by the quantity surveyor — no price is changed automatically.",
+          "Engineering: confirm the finish build-up (weight, fixing, weatherproofing, thermal and fire performance) before issue.",
+          "Procurement: supplier availability and lead time for the new finish are not checked by this change.",
+        );
+      } else if (args.kind === "roof_finish") {
+        const elements = await db.select().from(schema.modelElements)
+          .where(eq(schema.modelElements.projectId, args.projectId));
+        const roof = elements.find((e) => e.elementType === "Roof");
+        if (!roof)
+          throw new Error("No roof element is recorded on this project yet — set the roof system in Studio first, then change its finish here.");
+        beforeValue = roof.material || "not recorded";
+        targetLabel = roof.name;
+        before.push({ table: "modelElements", id: roof.id, fields: { material: roof.material } });
+        await db.update(schema.modelElements).set({ material: args.value })
+          .where(eq(schema.modelElements.id, roof.id));
+        consequences.push(
+          `Roof plan (A-110), elevations and the 3D view now show ${args.value}${roof.quantity ? ` over the recorded ${roof.quantity} ${roof.unit}` : ""}.`,
+          "BOQ: roofing quantity stays as recorded; the rate must be re-priced — no price is changed automatically.",
+          "Engineering: confirm dead load, fixing, drainage falls, insulation and rainwater goods for the new finish.",
+          "Programme: lead time and weather window for roofing must be re-checked.",
+        );
+      } else if (args.kind === "window_design") {
+        const elements = await db.select().from(schema.modelElements)
+          .where(eq(schema.modelElements.projectId, args.projectId));
+        const windows = elements.filter((e) => /window/i.test(e.elementType));
+        if (!windows.length)
+          throw new Error("No window elements are recorded on this project yet — add windows in Studio first, then change their design here.");
+        beforeValue = [...new Set(windows.map((w) => w.material || "not recorded"))].join(", ");
+        targetLabel = `${windows.length} window${windows.length === 1 ? "" : "s"}`;
+        const glazed = windows.reduce((sum, w) =>
+          sum + (w.widthM ?? w.lengthM ?? 0) * (w.heightM ?? 0), 0);
+        for (const w of windows) {
+          before.push({ table: "modelElements", id: w.id, fields: { material: w.material } });
+          await db.update(schema.modelElements).set({ material: args.value })
+            .where(eq(schema.modelElements.id, w.id));
+        }
+        consequences.push(
+          `Elevations, window schedule and the 3D view now show ${args.value} on ${windows.length} recorded windows${glazed ? ` (about ${glazed.toFixed(1)} m² of glazing)` : ""}. Opening sizes do not move.`,
+          "Daylight, ventilation, thermal and acoustic performance must be re-checked for the new frame/glazing.",
+          "BOQ: window rates must be re-priced — no price is changed automatically.",
+          "Safety: sill heights, opening restrictors and escape windows must be confirmed by the designer.",
+        );
+      } else if (args.kind === "flooring") {
+        if (args.targetId == null) throw new Error("Choose the room whose flooring changes.");
+        await guardEntity(ctx, "rooms", args.targetId);
+        const [room] = await db.select().from(schema.rooms)
+          .where(eq(schema.rooms.id, args.targetId));
+        if (!room || room.projectId !== args.projectId)
+          throw new Error("That room is not on this project.");
+        beforeValue = room.finish || "not recorded";
+        targetLabel = room.name;
+        before.push({ table: "rooms", id: room.id, fields: { finish: room.finish } });
+        await db.update(schema.rooms).set({ finish: args.value })
+          .where(eq(schema.rooms.id, room.id));
+        consequences.push(
+          `Floor plan finish, room schedule and the walkthrough now show ${args.value} in ${room.name} (${(room.width * room.length).toFixed(1)} m² recorded).`,
+          "BOQ: flooring quantity follows the room area; the rate must be re-priced — no price is changed automatically.",
+          "Check thresholds, floor build-up height, slip resistance and underfloor services before issue.",
+        );
+      } else if (args.kind === "lighting") {
+        const elements = await db.select().from(schema.modelElements)
+          .where(eq(schema.modelElements.projectId, args.projectId));
+        const fittings = elements.filter((e) => /lighting/i.test(e.elementType));
+        beforeValue = fittings.length
+          ? [...new Set(fittings.map((f) => f.spec || f.material || "not recorded"))].join(", ")
+          : "presentation light only";
+        targetLabel = fittings.length
+          ? `${fittings.length} lighting fitting${fittings.length === 1 ? "" : "s"}`
+          : "Presentation lighting";
+        for (const f of fittings) {
+          before.push({ table: "modelElements", id: f.id, fields: { spec: f.spec } });
+          await db.update(schema.modelElements)
+            .set({ spec: `Lighting design: ${args.value}` })
+            .where(eq(schema.modelElements.id, f.id));
+        }
+        consequences.push(
+          fittings.length
+            ? `The lighting design "${args.value}" is recorded on ${fittings.length} fittings; the presentation light in the walkthrough follows it now.`
+            : `No lighting fittings are recorded, so "${args.value}" is saved as the presentation lighting choice only — add fittings in Studio to make it a specification.`,
+          "Electrical: circuit loads, switching and emergency lighting must be re-checked by the electrical designer.",
+          "BOQ: fitting rates must be re-priced — no price is changed automatically.",
+        );
+      } else {
+        /* furniture_move: value is a direction or rotate. */
+        if (args.targetId == null) throw new Error("Choose the furniture piece to move.");
+        await guardEntity(ctx, "modelElements", args.targetId);
+        const [el] = await db.select().from(schema.modelElements)
+          .where(eq(schema.modelElements.id, args.targetId));
+        if (!el || el.projectId !== args.projectId)
+          throw new Error("That element is not on this project.");
+        if (el.xM == null || el.yM == null)
+          throw new Error(`${el.name} is not placed on the plan yet — place it in Studio before moving it here.`);
+        const step = 0.5;
+        const next = { xM: el.xM, yM: el.yM, rotationDeg: el.rotationDeg };
+        if (args.value === "north") next.yM += step;
+        else if (args.value === "south") next.yM -= step;
+        else if (args.value === "east") next.xM += step;
+        else if (args.value === "west") next.xM -= step;
+        else if (args.value === "rotate") next.rotationDeg = (el.rotationDeg + 90) % 360;
+        else throw new Error("Move north, south, east, west, or rotate.");
+        beforeValue = `x ${el.xM.toFixed(1)} m, y ${el.yM.toFixed(1)} m, ${el.rotationDeg}°`;
+        targetLabel = el.name;
+        before.push({
+          table: "modelElements", id: el.id,
+          fields: { xM: el.xM, yM: el.yM, rotationDeg: el.rotationDeg },
+        });
+        await db.update(schema.modelElements).set(next)
+          .where(eq(schema.modelElements.id, el.id));
+        consequences.push(
+          `${el.name} moved (${args.value}) to x ${next.xM.toFixed(1)} m, y ${next.yM.toFixed(1)} m, ${next.rotationDeg}° — plan, walkthrough and furniture schedule follow.`,
+          "Check clearances: door swings, circulation widths and clash with other furniture are not auto-checked by this move.",
+          "No cost change is recorded for repositioning furniture.",
+        );
+      }
+
+      const [row] = await db.insert(schema.liveDesignChanges).values({
+        projectId: args.projectId, sessionId: args.sessionId, kind: args.kind,
+        targetLabel, beforeValue, afterValue,
+        beforeJson: JSON.stringify(before),
+        consequencesJson: JSON.stringify(consequences),
+        author: args.author,
+      }).returning();
+      if (!row) throw new Error("Couldn't record that design change.");
+      await recordImpact(ctx, args.projectId, {
+        origin: "studio", entityType: "live_design_change", entityId: row.id,
+        title: `LIVE design change — ${targetLabel}: ${beforeValue} → ${afterValue}${args.author ? ` (by ${args.author})` : ""}`,
+        detail: consequences.join(" "),
+        items: await modelChangeItems(ctx, args.projectId),
+      });
+      ctx.invalidateQueries();
+      return { id: row.id, targetLabel, beforeValue, afterValue, consequences };
+    },
+  }),
+
+  revertLiveDesignChange: defineAction({
+    description: "Reverts a LIVE design change, restoring the exact before-state recorded when it was applied, and marks the change reverted on the record.",
+    request: z.object({
+      id: z.number().int(),
+      author: z.string().trim().max(160).default(""),
+    }),
+    response: ok,
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardEntity(ctx, "liveDesignChanges", args.id);
+      await requireCapability(ctx, "author_model");
+      const db = ctx.db<typeof schema>();
+      const [change] = await db.select().from(schema.liveDesignChanges)
+        .where(eq(schema.liveDesignChanges.id, args.id));
+      if (!change) throw new Error("That design change no longer exists.");
+      if (change.status === "reverted")
+        throw new Error("That change has already been reverted.");
+      const rows = safeJson<{ table: string; id: number; fields: Record<string, string | number | null> }[]>(
+        change.beforeJson, []);
+      for (const r of rows) {
+        if (r.table === "walls")
+          await db.update(schema.walls).set(r.fields as { material: string })
+            .where(eq(schema.walls.id, r.id));
+        else if (r.table === "rooms")
+          await db.update(schema.rooms).set(r.fields as { finish: string })
+            .where(eq(schema.rooms.id, r.id));
+        else if (r.table === "modelElements")
+          await db.update(schema.modelElements)
+            .set(r.fields as { material?: string; spec?: string; xM?: number; yM?: number; rotationDeg?: number })
+            .where(eq(schema.modelElements.id, r.id));
+      }
+      await db.update(schema.liveDesignChanges).set({ status: "reverted" })
+        .where(eq(schema.liveDesignChanges.id, args.id));
+      await recordImpact(ctx, change.projectId, {
+        origin: "studio", entityType: "live_design_change", entityId: change.id,
+        title: `LIVE design change reverted — ${change.targetLabel}: back to ${change.beforeValue}${args.author ? ` (by ${args.author})` : ""}`,
+        items: await modelChangeItems(ctx, change.projectId),
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  startRenderJob: defineAction({
+    description: "Queues a picture render job — light scenario and quality — in the ARCHSPHERE Render queue. Jobs run in steps and never freeze the app.",
+    request: z.object({
+      projectId: z.number().int(),
+      name: z.string().trim().min(1).max(160),
+      light: z.string().trim().max(40).default("day"),
+      quality: z.enum(["Draft", "Standard", "High", "Ultra"]).default("Standard"),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      const db = ctx.db<typeof schema>();
+      const [row] = await db.insert(schema.renderJobs).values({
+        ...args, status: "queued", progress: 0,
+      }).returning();
+      if (!row) throw new Error("Couldn't queue that render.");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  advanceRenderJob: defineAction({
+    description: "Advances a queued render job one step (25%). At 100% the job is done: the picture itself is made in the 3D view at the job's light and quality, and the job records that it is ready to open there.",
+    request: z.object({ id: z.number().int() }),
+    response: z.object({ status: z.string(), progress: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardEntity(ctx, "renderJobs", args.id);
+      requireWriteAccess(ctx, { allowApprover: true });
+      const db = ctx.db<typeof schema>();
+      const [job] = await db.select().from(schema.renderJobs).where(eq(schema.renderJobs.id, args.id));
+      if (!job) throw new Error("That render job no longer exists.");
+      if (job.status === "done" || job.status === "cancelled")
+        return { status: job.status, progress: job.progress };
+      const progress = Math.min(100, job.progress + 25);
+      const done = progress >= 100;
+      await db.update(schema.renderJobs).set({
+        progress, status: done ? "done" : "rendering",
+        resultNote: done
+          ? `Ready — open the 3D view, choose ${job.light} light and ${job.quality} quality, and tap “Make a beautiful picture”. The picture is a browser WebGL visualisation of the real model; true path-traced output comes from the OBJ export into Blender Cycles.`
+          : "",
+      }).where(eq(schema.renderJobs.id, args.id));
+      ctx.invalidateQueries();
+      return { status: done ? "done" : "rendering", progress };
+    },
+  }),
+
+  cancelRenderJob: defineAction({
+    description: "Cancels a queued or rendering job.",
+    request: idOnly,
+    response: ok,
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardEntity(ctx, "renderJobs", args.id);
+      requireWriteAccess(ctx, { allowApprover: true });
+      await ctx.db<typeof schema>().update(schema.renderJobs)
+        .set({ status: "cancelled" }).where(eq(schema.renderJobs.id, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  getStudioIntelligence: defineAction({
+    description: "Master Directive Phase 6 — the Studio intelligence layer for one project: eight design alternatives generated from the brief/model and evaluated against brief, budget, light and cost with sources and confidence; live BOQ cost awareness with the running delta of pending/approved/applied change proposals; the design-validation checklist with professional review gates; engineering coordination status (latest clash run, preliminary structural runs, checks and issues) surfaced from Engineering's own record; the Building Intelligence Graph trail in plain words; and site, construction and digital-twin connections. Read-only: nothing is priced from invented rates and approved information is never rewritten.",
+    request: z.object({
+      projectId: z.number().int(),
+      focus: altFocus.default("balanced"),
+    }),
+    response: studioIntelligenceShape,
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const project = await guardProject(ctx, args.projectId);
+      return loadStudioIntelligence(ctx, project, args.focus);
+    },
+  }),
+
+  generateDesignAlternatives: defineAction({
+    description: "AI-assisted modelling: generates eight parametric design alternatives from the recorded brief, model, site and BOQ and evaluates each against brief fit, daylight proxy, budget fit and cost — cost only from a recorded rate basis (priced BOQ cost-per-m² or a site-recorded build cost), otherwise shown unpriced. Re-ranks by the chosen focus (balanced, budget, light or brief). Generates proposals only: saving one as a concept and selecting it remain named human decisions, and no regulation, specification or live price is invented.",
+    request: z.object({
+      projectId: z.number().int(),
+      focus: altFocus.default("balanced"),
+    }),
+    response: z.object({
+      focus: altFocus,
+      basis: z.array(z.string()),
+      alternatives: z.array(alternativeShape),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const project = await guardProject(ctx, args.projectId);
+      const full = await loadStudioIntelligence(ctx, project, args.focus);
+      return {
+        focus: full.focus, basis: full.basis,
+        alternatives: full.alternatives,
+      };
+    },
+  }),
+
+  getWorkflow: defineAction({
+    description: "Reads the whole six-phase workflow record for a project: requirements, design concepts, model versions, latest validation, live sessions with participants, render jobs, saved viewpoints and the recent impact trail.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      requirements: z.object({
+        id: z.number(), briefText: z.string(), buildingType: z.string(), location: z.string(),
+        plot: z.string(), bedrooms: z.number().nullable(), bathrooms: z.number().nullable(),
+        livingRooms: z.number().nullable(), diningRooms: z.number().nullable(),
+        kitchens: z.number().nullable(), studies: z.number().nullable(),
+        storageRooms: z.number().nullable(), utilityRooms: z.number().nullable(),
+        parkingSpaces: z.number().nullable(), outdoor: z.string(),
+        floors: z.number().nullable(), style: z.string(), accessibility: z.string(),
+        lifestyle: z.string(), budget: z.number().nullable(), budgetText: z.string(),
+        detailsJson: z.string(),
+      }).nullable(),
+      concepts: z.array(z.object({
+        id: z.number(), name: z.string(), form: z.string(), style: z.string(),
+        arrangement: z.string(), roof: z.string(), windows: z.string(),
+        elevations: z.string(), finishes: z.string(),
+        status: z.enum(["proposed", "selected", "rejected", "changes_requested"]),
+        notes: z.string(), decidedBy: z.string(), createdAt: z.string(),
+      })),
+      versions: z.array(z.object({
+        id: z.number(), versionNo: z.number(), label: z.string(), note: z.string(),
+        createdBy: z.string(), createdAt: z.string(),
+      })),
+      validation: z.object({
+        id: z.number(), createdAt: z.string(),
+        findings: z.array(z.object({
+          severity: z.enum(["error", "warning", "info"]), area: z.string(), message: z.string(),
+        })),
+      }).nullable(),
+      sessions: z.array(z.object({
+        id: z.number(), code: z.string(), name: z.string(),
+        status: z.enum(["open", "closed"]), createdBy: z.string(), createdAt: z.string(),
+        participants: z.array(z.object({ id: z.number(), name: z.string(), role: z.string() })),
+      })),
+      jobs: z.array(z.object({
+        id: z.number(), name: z.string(), light: z.string(), quality: z.string(),
+        status: z.string(), progress: z.number(), resultNote: z.string(), createdAt: z.string(),
+      })),
+      viewpoints: z.array(z.object({
+        id: z.number(), name: z.string(), cameraJson: z.string(),
+        floor: z.number().nullable(), light: z.string(), createdAt: z.string(),
+      })),
+      impact: z.array(z.object({
+        id: z.number(), title: z.string(), detail: z.string(), actor: z.string(), createdAt: z.string(),
+      })),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      const db = ctx.db<typeof schema>();
+      const [req, concepts, versions, validations, sessions, participants, jobs, viewpoints, impact] = await Promise.all([
+        db.select().from(schema.projectRequirements).where(eq(schema.projectRequirements.projectId, args.projectId)).limit(1),
+        db.select().from(schema.designConcepts).where(eq(schema.designConcepts.projectId, args.projectId)).orderBy(asc(schema.designConcepts.id)),
+        db.select().from(schema.modelVersions).where(eq(schema.modelVersions.projectId, args.projectId)).orderBy(desc(schema.modelVersions.versionNo)),
+        db.select().from(schema.validationRuns).where(eq(schema.validationRuns.projectId, args.projectId)).orderBy(desc(schema.validationRuns.id)).limit(1),
+        db.select().from(schema.liveSessions).where(eq(schema.liveSessions.projectId, args.projectId)).orderBy(desc(schema.liveSessions.id)),
+        db.select().from(schema.liveSessionParticipants).where(eq(schema.liveSessionParticipants.projectId, args.projectId)).orderBy(asc(schema.liveSessionParticipants.id)),
+        db.select().from(schema.renderJobs).where(eq(schema.renderJobs.projectId, args.projectId)).orderBy(desc(schema.renderJobs.id)).limit(20),
+        db.select().from(schema.walkthroughViewpoints).where(eq(schema.walkthroughViewpoints.projectId, args.projectId)).orderBy(asc(schema.walkthroughViewpoints.id)),
+        db.select().from(schema.impactEvents).where(eq(schema.impactEvents.projectId, args.projectId)).orderBy(desc(schema.impactEvents.id)).limit(8),
+      ]);
+      const r = req[0];
+      const v = validations[0];
+      return {
+        requirements: r ? {
+          id: r.id, briefText: r.briefText, buildingType: r.buildingType, location: r.location,
+          plot: r.plot, bedrooms: r.bedrooms, bathrooms: r.bathrooms,
+          livingRooms: r.livingRooms, diningRooms: r.diningRooms,
+          kitchens: r.kitchens, studies: r.studies, storageRooms: r.storageRooms,
+          utilityRooms: r.utilityRooms, parkingSpaces: r.parkingSpaces, outdoor: r.outdoor,
+          floors: r.floors, style: r.style, accessibility: r.accessibility,
+          lifestyle: r.lifestyle, budget: r.budget, budgetText: r.budgetText,
+          detailsJson: r.detailsJson,
+        } : null,
+        concepts: concepts.map((c) => ({
+          id: c.id, name: c.name, form: c.form, style: c.style, arrangement: c.arrangement,
+          roof: c.roof, windows: c.windows, elevations: c.elevations, finishes: c.finishes,
+          status: c.status, notes: c.notes, decidedBy: c.decidedBy, createdAt: c.createdAt.toISOString(),
+        })),
+        versions: versions.map((x) => ({
+          id: x.id, versionNo: x.versionNo, label: x.label, note: x.note,
+          createdBy: x.createdBy, createdAt: x.createdAt.toISOString(),
+        })),
+        validation: v ? {
+          id: v.id, createdAt: v.createdAt.toISOString(),
+          findings: safeJson<{ severity: "error" | "warning" | "info"; area: string; message: string }[]>(v.findingsJson, []),
+        } : null,
+        sessions: sessions.map((s) => ({
+          id: s.id, code: s.code, name: s.name, status: s.status,
+          createdBy: s.createdBy, createdAt: s.createdAt.toISOString(),
+          participants: participants.filter((x) => x.sessionId === s.id)
+            .map((x) => ({ id: x.id, name: x.name, role: x.role })),
+        })),
+        jobs: jobs.map((j) => ({
+          id: j.id, name: j.name, light: j.light, quality: j.quality,
+          status: j.status, progress: j.progress, resultNote: j.resultNote,
+          createdAt: j.createdAt.toISOString(),
+        })),
+        viewpoints: viewpoints.map((x) => ({
+          id: x.id, name: x.name, cameraJson: x.cameraJson,
+          floor: x.floor, light: x.light, createdAt: x.createdAt.toISOString(),
+        })),
+        impact: impact.map((e) => ({
+          id: e.id, title: e.title, detail: e.detail, actor: e.actor,
+          createdAt: e.createdAt.toISOString(),
+        })),
+      };
     },
   }),
 
@@ -8318,6 +10950,10 @@ const RawActions = {
       pendingImpacts: z.number(),
       impacts: z.array(z.object({
         id: z.number(), origin: z.string(), entityType: z.string(),
+        /* Phase 6 — entityId joins an impact event to the change
+           proposal it reviews, so the proposal can show its named
+           reviewers from Studio, Engineering and Build alike. */
+        entityId: z.number().nullable(),
         title: z.string(), detail: z.string(), actor: z.string(), createdAt: z.string(),
         items: z.array(z.object({
           id: z.number(), division: z.string(), area: z.string(), effect: z.string(),
@@ -8385,7 +11021,8 @@ const RawActions = {
         today,
         pendingImpacts: r.items.filter((i) => i.state === "needs_review").length,
         impacts: r.events.slice(0, 60).map((e) => ({
-          id: e.id, origin: e.origin, entityType: e.entityType, title: e.title,
+          id: e.id, origin: e.origin, entityType: e.entityType, entityId: e.entityId ?? null,
+          title: e.title,
           detail: e.detail, actor: e.actor, createdAt: e.createdAt.toISOString(),
           items: (itemsByEvent.get(e.id) ?? []).map((i) => ({
             id: i.id, division: i.division, area: i.area, effect: i.effect,
@@ -9240,6 +11877,10 @@ const RawActions = {
     request: z.object({ projectId: z.number().int() }),
     response: z.object({
       snapshot: gisSnapshotShape.nullable(),
+      /** True when a snapshot exists but was fetched for different coordinates
+       * (the project place moved) — the client can then say so, instead of
+       * showing the generic "not loaded yet" state. */
+      stale: z.boolean(),
       unavailable: z.array(z.object({ layer: z.string(), neededSource: z.string(), note: z.string() })),
     }),
     async handler(ctx, args) {
@@ -9249,9 +11890,13 @@ const RawActions = {
       const [row] = await db.select().from(schema.gisSnapshots)
         .where(eq(schema.gisSnapshots.projectId, args.projectId))
         .orderBy(desc(schema.gisSnapshots.id)).limit(1);
+      const [site] = await db.select().from(schema.siteAnalyses)
+        .where(eq(schema.siteAnalyses.projectId, args.projectId));
       const unavailable = unavailableLayers(project.jurisdiction || "", project.country || "", project.countryCode || null);
-      if (!row) return { snapshot: null, unavailable };
-      return { snapshot: shapeGisSnapshot(row, unavailable), unavailable };
+      if (!row) return { snapshot: null, stale: false, unavailable };
+      if (!gisSnapshotMatchesCoords(row, project.latitude ?? site?.latitude ?? null, project.longitude ?? site?.longitude ?? null))
+        return { snapshot: null, stale: true, unavailable };
+      return { snapshot: shapeGisSnapshot(row, unavailable), stale: false, unavailable };
     },
   }),
 
@@ -9276,7 +11921,7 @@ const RawActions = {
       const [latest] = await db.select().from(schema.gisSnapshots)
         .where(eq(schema.gisSnapshots.projectId, args.projectId))
         .orderBy(desc(schema.gisSnapshots.id)).limit(1);
-      if (!args.force && latest && Date.now() - latest.fetchedAt.getTime() < 10 * 60 * 1000)
+      if (!args.force && latest && gisSnapshotMatchesCoords(latest, lat, lon) && Date.now() - latest.fetchedAt.getTime() < 10 * 60 * 1000)
         return {
           id: latest.id, status: latest.status,
           placeName: (safeJson<Record<string, unknown>>(latest.placeJson, {}) as { displayName?: string }).displayName ?? "",
@@ -10678,6 +13323,7 @@ const RawActions = {
       directory: z.array(z.object({
         id: z.number(), kind: z.string(), name: z.string(), discipline: z.string(),
         location: z.string(), email: z.string(), contact: z.string(),
+        hasContact: z.boolean(),
       })),
       elements: z.array(elementShape),
       boqProposals: z.array(boqProposalShape),
@@ -10717,7 +13363,9 @@ const RawActions = {
         readings: readings.map(stamp),
         directory: dir.filter((d) => d.workspaceKey === workspaceKeyOf(ctx)).map((d) => ({
           id: d.id, kind: d.kind, name: d.name, discipline: d.discipline,
-          location: d.location, email: d.email, contact: d.contact,
+          location: d.location, email: d.email,
+          contact: d.phoneVisibility === "show" && isPlausiblePhone(d.contact) ? d.contact : "",
+          hasContact: isPlausiblePhone(d.contact),
         })),
         elements: els.map(({ createdAt: _c, ...r }) => r),
         boqProposals: proposals.map(stamp),
@@ -14204,6 +16852,11 @@ const RawActions = {
         .where(eq(schema.changeProposals.id, args.id));
       if (!proposal) throw new Error("That change proposal no longer exists.");
       await requireApproverName(ctx, proposal.projectId, args.decidedBy);
+      /* Phase 6: the named-approver rule is enforced here as well as in
+       * the request schema, so a decision can never be recorded
+       * anonymously even if the caller bypasses schema validation. */
+      if (!args.decidedBy.trim())
+        throw new Error("Name the person deciding — anonymous approvals don't move a design.");
       const project = await guardProject(ctx, proposal.projectId);
 
       if (args.decision === "rejected") {
@@ -14262,6 +16915,17 @@ const RawActions = {
         }
       } else if (proposal.status !== "approved") {
         throw new Error(`This proposal is ${proposal.status} and cannot be applied.`);
+      }
+
+      /* Phase 6: approving an already-approved proposal is idempotent —
+       * it must never silently apply the change to the model. Applying
+       * is a separate, explicit decision ("applied"). */
+      if (args.decision === "approved") {
+        ctx.invalidateQueries();
+        return {
+          status: "approved", applied: false,
+          note: `Already approved by ${proposal.decidedBy || "a named person"}. Apply it to the model when ready — the approved budget and issued drawings still move only through their own controls.`,
+        };
       }
 
       /* Apply: only the targeted model property moves. */
@@ -14352,6 +17016,3091 @@ const RawActions = {
         });
       ctx.invalidateQueries();
       return { status: "applied", applied: true, note };
+    },
+  }),
+
+  /* ---------------------------------------------------------------- */
+  /* Global Phase 2 — Shared Intelligence Foundation.               */
+  /*                                                                  */
+  /* The four core capabilities as shared technologies: the Building  */
+  /* Intelligence Engine reads the one project record (already in    */
+  /* getProjectSystem); Design-to-Cost compares priced options from   */
+  /* recorded BOQ rates only; the Change Impact Engine's staircase    */
+  /* report is computed here and saved through proposeChange; the AI  */
+  /* Project Director briefs from the record, deterministically,      */
+  /* with no LLM and no invented facts.                               */
+  /* ---------------------------------------------------------------- */
+
+  getSharedIntelligence: defineAction({
+    description:
+      "The Shared Intelligence Foundation for one project: the Building Intelligence Engine's one-record read (14-stage lifecycle evidence and what each of the seven divisions reads), Design-to-Cost from the priced BOQ, the cost options on record, the change proposals awaiting a named approver, the latest AI Project Director briefings, and the Director's current top priorities. Computed server-side from the same record every division reads.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      projectId: z.number(),
+      currency: z.string(),
+      lifecycle: z.array(z.object({
+        stage: z.number(), name: z.string(),
+        status: z.enum(["not_started", "in_progress", "done"]),
+        evidence: z.string(), blocker: z.string().nullable(), tab: z.string(),
+      })),
+      divisions: z.array(z.object({
+        id: z.string(), name: z.string(), tab: z.string(),
+        records: z.number(), pending: z.number(), reads: z.string(),
+      })),
+      designToCost: z.object({
+        currency: z.string(), lines: z.number(), subtotal: z.number(),
+        contingency: z.number(), tax: z.number(), total: z.number(),
+        budget: z.number().nullable(), variance: z.number().nullable(),
+        variancePct: z.number().nullable(), gfa: z.number(), perM2: z.number().nullable(),
+        bySection: z.array(z.object({
+          section: z.string(), lines: z.number(), total: z.number(), unpriced: z.number(),
+        })),
+        unpricedLines: z.number(), unknownConfidence: z.number(), staleRates: z.number(),
+        partial: z.boolean(),
+      }),
+      costOptions: z.array(z.object({
+        id: z.number(), name: z.string(),
+        kind: z.enum(["original", "lower_cost_material", "alternative_structure", "different_facade", "different_finishes", "other"]),
+        basis: z.string(), boqItemId: z.number().nullable(), boqSection: z.string(),
+        alternativeRate: z.number().nullable(), alternativeSource: z.string(),
+        alternativeSourceDate: z.string().nullable(), total: z.number().nullable(),
+        deltaVsOriginal: z.number().nullable(), tradeoffs: z.string(),
+        status: z.enum(["proposed", "approved", "rejected"]),
+        decidedBy: z.string(), decidedAt: z.string().nullable(), decisionNote: z.string(),
+        createdAt: z.string(),
+      })),
+      changeProposals: z.array(changeProposalShape),
+      briefings: z.array(z.object({
+        id: z.number(), kind: z.enum(["complete_update", "priorities"]), title: z.string(),
+        payload: z.string(), generatedBy: z.string(), createdAt: z.string(),
+      })),
+      boqLines: z.array(z.object({
+        id: z.number(), section: z.string(), description: z.string(), unit: z.string(),
+        quantity: z.number(), rate: z.number(), source: z.string(),
+      })),
+      topPriorities: z.array(z.object({
+        title: z.string(), division: z.string(), agent: z.string(), reason: z.string(),
+        action: z.string(), urgency: z.number(), dependency: z.string(),
+      })),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const p = await guardProject(ctx, args.projectId);
+      const db = ctx.db<typeof schema>();
+      const r = await loadProjectRecords(ctx, args.projectId);
+      const today = todayStr();
+      const [briefingRows, optionRows] = await Promise.all([
+        db.select().from(schema.directorBriefings).where(eq(schema.directorBriefings.projectId, p.id)).orderBy(desc(schema.directorBriefings.id)).limit(6),
+        db.select().from(schema.costOptions).where(eq(schema.costOptions.projectId, p.id)).orderBy(desc(schema.costOptions.id)).limit(20),
+      ]);
+      return {
+        projectId: p.id,
+        currency: p.currency,
+        lifecycle: lifecycleEvidence(p, r),
+        divisions: divisionConnections(r),
+        designToCost: designToCostSummary(p, r),
+        costOptions: optionRows.map((o) => ({
+          ...o,
+          decidedAt: o.decidedAt ? o.decidedAt.toISOString() : null,
+          createdAt: o.createdAt.toISOString(),
+        })),
+        changeProposals: r.proposals.map(shapeChangeProposal),
+        briefings: briefingRows.map((b) => ({
+          id: b.id, kind: b.kind, title: b.title, payload: b.payload,
+          generatedBy: b.generatedBy, createdAt: b.createdAt.toISOString(),
+        })),
+        boqLines: r.boq.map((b) => ({
+          id: b.id, section: b.section, description: b.description, unit: b.unit,
+          quantity: b.quantity, rate: b.rate, source: b.source,
+        })),
+        topPriorities: buildDirectorPriorities(p, r, today).slice(0, 3),
+      };
+    },
+  }),
+
+  generateDirectorBriefing: defineAction({
+    description:
+      "AI Project Director: a complete project update, or the ranked list of what to address first — computed from the project record alone, deterministically, and stored so it can be re-read. Not a chatbot: every line cites recorded facts, missing information is named, and consequential changes still need a named person's approval.",
+    request: z.object({
+      projectId: z.number().int(),
+      kind: z.enum(["complete_update", "priorities"]).default("complete_update"),
+    }),
+    response: z.object({
+      id: z.number(),
+      title: z.string(),
+      kind: z.enum(["complete_update", "priorities"]),
+      headline: z.string(),
+      sections: z.array(z.object({ heading: z.string(), lines: z.array(z.string()) })),
+      priorities: z.array(z.object({
+        title: z.string(), division: z.string(), agent: z.string(), reason: z.string(),
+        action: z.string(), urgency: z.number(), dependency: z.string(),
+      })),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const p = await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      const r = await loadProjectRecords(ctx, args.projectId);
+      const today = todayStr();
+      const update = buildDirectorUpdate(p, r, today);
+      const priorities = buildDirectorPriorities(p, r, today);
+      const title = args.kind === "complete_update"
+        ? `Project Director update — ${update.headline.split(".")[0] ?? p.name}`
+        : "Project Director — what to address first";
+      const payload = JSON.stringify(args.kind === "complete_update"
+        ? { headline: update.headline, sections: update.sections }
+        : { headline: priorities.length ? `${priorities.length} priorities, ranked by urgency, dependencies and consequences.` : "Nothing on the record needs attention right now.", priorities });
+      const db = ctx.db<typeof schema>();
+      const [row] = await db.insert(schema.directorBriefings).values({
+        projectId: p.id, kind: args.kind, title, payload, generatedBy: actorName(ctx),
+      }).returning();
+      if (!row) throw new Error("Couldn't save the briefing.");
+      await logActivity(ctx, p.id, "Project Director briefing generated", title,
+        args.kind === "complete_update" ? update.headline : `${priorities.length} priorities ranked`,
+        { division: "intelligence", entityType: "director-briefing", entityId: row.id });
+      ctx.invalidateQueries();
+      return {
+        id: row.id, title, kind: args.kind, headline: update.headline,
+        sections: args.kind === "complete_update" ? update.sections : [],
+        priorities: args.kind === "priorities" ? priorities : [],
+      };
+    },
+  }),
+
+  createCostOption: defineAction({
+    description:
+      "Design-to-Cost: records one priced comparison option against the BOQ as it stands. An alternative re-prices ONE BOQ line (or one section) at a different rate — and that rate must carry its source and date, or the option stays unpriced. The whole-project total is recomputed from recorded rates only; nothing is invented, and approving an option never moves the BOQ itself.",
+    request: z.object({
+      projectId: z.number().int(),
+      name: z.string().trim().min(1, "Name the option — e.g. lower-cost façade material.").max(240),
+      kind: z.enum(["original", "lower_cost_material", "alternative_structure", "different_facade", "different_finishes", "other"]).default("other"),
+      boqItemId: z.number().int().nullable().default(null),
+      boqSection: z.string().trim().max(120).default(""),
+      alternativeRate: z.number().positive().nullable().default(null),
+      alternativeSource: z.string().trim().max(300).default(""),
+      alternativeSourceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a real date.").nullable().default(null),
+      tradeoffs: z.string().trim().max(2000).default(""),
+    }),
+    response: z.object({
+      id: z.number(), total: z.number().nullable(), deltaVsOriginal: z.number().nullable(),
+      note: z.string(),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const p = await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      await requireCapability(ctx, "author_cost");
+      const db = ctx.db<typeof schema>();
+      const r = await loadProjectRecords(ctx, args.projectId);
+      const totals = boqTotals(r.boq, p.contingencyPct, p.taxPct);
+      let total: number | null = null;
+      let delta: number | null = null;
+      let basis = "";
+      let note = "";
+      if (args.kind === "original") {
+        total = totals.total; delta = 0;
+        basis = `Priced BOQ as it stands: ${r.boq.length} lines, ${p.currency} ${totals.total.toLocaleString("en-US", { maximumFractionDigits: 0 })} including ${p.contingencyPct}% contingency and ${p.taxPct}% tax.`;
+        note = "Recorded as the baseline every other option is compared against.";
+      } else {
+        if (args.alternativeRate != null && !args.alternativeSource.trim())
+          throw new Error("A sourced rate needs its source — name the supplier, quotation or price list and its date, or leave the rate blank and the option stays unpriced.");
+        if (args.boqItemId != null) {
+          const line = r.boq.find((b) => b.id === args.boqItemId);
+          if (!line) throw new Error("That BOQ line isn't in this project.");
+          if (args.alternativeRate == null) {
+            basis = `Re-prices BOQ line “${line.description}” (${line.quantity} ${line.unit} at ${p.currency} ${line.rate.toLocaleString()}). No alternative rate recorded yet, so this option is unpriced — it is not a quotation.`;
+            note = "Unpriced until a sourced alternative rate is recorded on the option.";
+          } else {
+            const oldLine = line.quantity * line.rate;
+            const newLine = line.quantity * args.alternativeRate;
+            const newSubtotal = totals.subtotal - oldLine + newLine;
+            const newContingency = (newSubtotal * p.contingencyPct) / 100;
+            const newTax = ((newSubtotal + newContingency) * p.taxPct) / 100;
+            total = newSubtotal + newContingency + newTax;
+            delta = total - totals.total;
+            basis = `Re-prices BOQ line “${line.description}” from ${p.currency} ${line.rate.toLocaleString()} to ${p.currency} ${args.alternativeRate.toLocaleString()} per ${line.unit} (${line.quantity} ${line.unit}), source: ${args.alternativeSource}${args.alternativeSourceDate ? `, ${args.alternativeSourceDate}` : ""}. Whole-project total recomputed from recorded rates only.`;
+            note = delta < 0
+              ? `Saves ${p.currency} ${Math.abs(delta).toLocaleString("en-US", { maximumFractionDigits: 0 })} against the priced BOQ — check the trade-offs before deciding; a cheaper material is never a silent downgrade.`
+              : `Costs ${p.currency} ${delta.toLocaleString("en-US", { maximumFractionDigits: 0 })} more than the priced BOQ.`;
+          }
+        } else if (args.boqSection.trim()) {
+          basis = `Covers BOQ section “${args.boqSection.trim()}” (${r.boq.filter((b) => b.section === args.boqSection.trim()).length} lines). No single line was chosen, so this option is unpriced until a line and a sourced rate are recorded.`;
+          note = "Pick a BOQ line and a sourced alternative rate to price this option.";
+        } else {
+          basis = "No BOQ line or section was chosen, so this option is unpriced until one is recorded.";
+          note = "Pick a BOQ line and a sourced alternative rate to price this option.";
+        }
+      }
+      const [row] = await db.insert(schema.costOptions).values({
+        projectId: p.id, name: args.name, kind: args.kind, basis,
+        boqItemId: args.boqItemId, boqSection: args.boqSection.trim(),
+        alternativeRate: args.alternativeRate, alternativeSource: args.alternativeSource.trim(),
+        alternativeSourceDate: args.alternativeSourceDate,
+        total, deltaVsOriginal: delta,
+        tradeoffs: args.tradeoffs || "Trade-offs not recorded yet — record what changes (durability, appearance, maintenance, delivery) before deciding.",
+      }).returning();
+      if (!row) throw new Error("Couldn't save the cost option.");
+      ctx.invalidateQueries();
+      return { id: row.id, total, deltaVsOriginal: delta, note };
+    },
+  }),
+
+  decideCostOption: defineAction({
+    description:
+      "A named person approves or rejects a Design-to-Cost option. Approving records the decision only — the BOQ itself moves only through a BOQ change proposal by the QS, and an approved option never silently downgrades a material.",
+    request: z.object({
+      id: z.number().int(),
+      decision: z.enum(["approved", "rejected"]),
+      decidedBy: z.string().trim().min(1, "Name the person deciding.").max(160),
+      decisionNote: z.string().trim().max(2000).default(""),
+    }),
+    response: z.object({ status: z.string(), note: z.string() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const db = ctx.db<typeof schema>();
+      const [option] = await db.select().from(schema.costOptions).where(eq(schema.costOptions.id, args.id));
+      if (!option) throw new Error("That cost option no longer exists.");
+      await guardProject(ctx, option.projectId);
+      await requireCapability(ctx, "approve");
+      await requireApproverName(ctx, option.projectId, args.decidedBy);
+      if (option.status !== "proposed")
+        throw new Error(`This option is already ${option.status}; the register keeps the first decision.`);
+      await db.update(schema.costOptions).set({
+        status: args.decision, decidedBy: args.decidedBy, decidedAt: new Date(),
+        decisionNote: args.decisionNote,
+      }).where(eq(schema.costOptions.id, args.id));
+      ctx.invalidateQueries();
+      return {
+        status: args.decision,
+        note: args.decision === "approved"
+          ? "Approved and recorded. The BOQ has not moved — the QS raises a BOQ change proposal if this option is to be priced in."
+          : "Rejected. The priced BOQ is unchanged.",
+      };
+    },
+  }),
+
+  simulateStaircaseMove: defineAction({
+    description:
+      "Change Impact Engine — the staircase example: moving a staircase is reported across floor plans, sections, staircase details, structure, electrical and plumbing, room dimensions, quantities, costs, construction sequencing and existing approvals, counted from this project's own record. It changes nothing; saving it as a change proposal needs a named approver.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      title: z.string(),
+      sections: z.array(z.object({
+        area: z.string(), division: z.string(),
+        state: z.enum(["calculated", "needs_review", "unknown"]),
+        lines: z.array(z.string()),
+      })),
+      assumptions: z.array(z.string()),
+      counts: z.object({
+        stairElements: z.number(), groundRooms: z.number(), firstRooms: z.number(),
+        boqLines: z.number(), boqTotal: z.number(), checks: z.number(),
+        liveRevisions: z.number(), scheduleItems: z.number(), procurementItems: z.number(),
+      }),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const p = await guardProject(ctx, args.projectId);
+      const r = await loadProjectRecords(ctx, args.projectId);
+      const stairs = r.elements.filter((e) => /stair/i.test(e.elementType));
+      const groundRooms = r.rooms.filter((x) => x.floor === 0);
+      const firstRooms = r.rooms.filter((x) => x.floor === 1);
+      const boqStair = r.boq.filter((b) => /stair|circulation/i.test(`${b.section} ${b.description}`));
+      const boqStairTotal = boqStair.reduce((s, b) => s + b.quantity * b.rate, 0);
+      const liveRevs = r.revs.filter((v) => ["issued", "approved", "for_review"].includes(v.status));
+      const checksBy = (system: string) => r.checks.filter((c) => c.system === system);
+      const num = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 0 });
+      const sections = [
+        { area: "Floor plans", division: "studio", state: "needs_review" as const, lines: [
+          stairs.length
+            ? `${stairs.length} staircase element${stairs.length === 1 ? "" : "s"} recorded (${stairs.map((s) => s.name).join(", ")}). Moving ${stairs.length === 1 ? "it" : "them"} redraws the plan on both floors it connects.`
+            : "No staircase element is recorded in the model yet — record the staircase first; this report still lists everything its move would touch.",
+          `${groundRooms.length} ground-floor space${groundRooms.length === 1 ? "" : "s"} and ${firstRooms.length} first-floor space${firstRooms.length === 1 ? "" : "s"} are on the two floors the staircase connects; the rooms at both landings change shape and area.`,
+          "Every floor plan that shows the staircase, its landings and the rooms around them needs a new revision — never edit an issued drawing in place.",
+        ] },
+        { area: "Building sections & staircase details", division: "studio", state: "needs_review" as const, lines: [
+          "Section A–A cuts through the stair zone, so the section, the stair detail and the headroom/going/riser dimensions all move with it.",
+          "Landing levels, balustrade lengths and the guarding at the new opening must be re-drawn and re-dimensioned.",
+        ] },
+        { area: "Structural elements", division: "engineering", state: "needs_review" as const, lines: [
+          `${checksBy("structural").length} structural check${checksBy("structural").length === 1 ? "" : "s"} on record${checksBy("structural").length ? ` (${checksBy("structural").filter((c) => c.status === "pass").length} passed, ${checksBy("structural").filter((c) => c.status === "fail").length} failed, ${checksBy("structural").filter((c) => c.status === "pending").length} pending)` : ""} — a named structural engineer must confirm the new load path, stair support, openings in floors and foundations.`,
+          `${r.calcs.length} preliminary calculation sheet${r.calcs.length === 1 ? "" : "s"} on record — preliminary only, never certified design.`,
+        ] },
+        { area: "Electrical installations", division: "engineering", state: "needs_review" as const, lines: [
+          `${checksBy("electrical").length} electrical check${checksBy("electrical").length === 1 ? "" : "s"} on record. Stair lighting, landing switches, emergency lighting and any circuits routed through the stair zone move with it.`,
+        ] },
+        { area: "Plumbing routes", division: "engineering", state: "needs_review" as const, lines: [
+          `${checksBy("plumbing").length} plumbing check${checksBy("plumbing").length === 1 ? "" : "s"} on record. Any pipe or drainage run that crosses the stair zone — including soil stacks and water supply to rooms beside the stair — must be re-traced.`,
+        ] },
+        { area: "Room dimensions", division: "studio", state: "calculated" as const, lines: [
+          `Gross floor area is unchanged by moving the staircase inside the same footprint (${r.rooms.reduce((s, x) => s + x.width * x.length, 0).toFixed(0)} m² modelled) — but the rooms at both landings gain or lose area, and their dimensions on the plans must be re-measured.`,
+        ] },
+        { area: "Quantities & costs", division: "build", state: boqStair.length ? "calculated" as const : "needs_review" as const, lines: [
+          boqStair.length
+            ? `${boqStair.length} BOQ line${boqStair.length === 1 ? "" : "s"} priced for the staircase/circulation (${p.currency} ${num(boqStairTotal)}): ${boqStair.map((b) => b.description).join("; ")}. The QS re-measures treads, risers, balustrades, finishes and structure from the new position.`
+            : "No BOQ line is priced for the staircase yet, so the cost effect cannot be calculated — the QS prices it from real quotations once the new position is drawn.",
+          "Cost uses only rates already in this project's BOQ, with their recorded sources. No market price is invented.",
+        ] },
+        { area: "Construction sequencing", division: "build", state: "needs_review" as const, lines: [
+          `${r.schedule.length} programme item${r.schedule.length === 1 ? "" : "s"} on record. Stair construction, floor openings and the rooms that follow them re-sequence — the programme items that build the stair zone and the floors above it move.`,
+          r.proc.length
+            ? `${r.proc.length} procurement item${r.proc.length === 1 ? "" : "s"} on record — check any stair, balustrade or joinery order already placed before instructing suppliers.`
+            : "No procurement items on record yet, so no order can be stale.",
+        ] },
+        { area: "Existing approvals", division: "connect", state: "needs_review" as const, lines: [
+          liveRevs.length
+            ? `${liveRevs.length} live revision${liveRevs.length === 1 ? "" : "s"} (${liveRevs.map((v) => `${v.reference || v.title} rev ${v.revision}`).slice(0, 3).join(", ")}) may no longer match the model — issue a new revision rather than letting the team build from a stale drawing.`
+            : "Nothing issued yet, so no drawing can be stale.",
+          `${r.appr.filter((a) => a.status === "pending").length} approval${r.appr.filter((a) => a.status === "pending").length === 1 ? "" : "s"} pending and ${r.proposals.filter((c) => c.status === "pending").length} change proposal${r.proposals.filter((c) => c.status === "pending").length === 1 ? "" : "s"} pending — this move needs its own named approval before site is instructed.`,
+        ] },
+      ];
+      return {
+        title: "Move the staircase — change impact report",
+        sections,
+        assumptions: [
+          "Cost uses only rates already in this project's BOQ, with their recorded sources. No market price is invented.",
+          "Engineering consequences are coordination intelligence for a named checker — never certified design.",
+          "This report changes nothing in the model. Saving it as a change proposal needs a named approver, and applying an approved proposal is itself recorded.",
+        ],
+        counts: {
+          stairElements: stairs.length, groundRooms: groundRooms.length, firstRooms: firstRooms.length,
+          boqLines: boqStair.length, boqTotal: boqStairTotal, checks: r.checks.length,
+          liveRevisions: liveRevs.length, scheduleItems: r.schedule.length, procurementItems: r.proc.length,
+        },
+      };
+    },
+  }),
+
+  /* ---------------------------------------------------------------- */
+  /* Global Directive Phase 3 — Architectural and Design Intelligence */
+  /*                                                                    */
+  /*  Client review comments pinned to viewpoints become tasks: one    */
+  /*  task per comment, with a named owner, a status, and a link back  */
+  /*  to the comment, its viewpoint and its room — resolving the task   */
+  /*  is recorded by a named person, and the comment is marked         */
+  /*  addressed by that same resolution, never silently. The Design-   */
+  /*  to-Cost options and the Change Impact Engine stay Phase 2's;    */
+  /*  Phase 3 surfaces them in Studio, it does not rebuild them.      */
+  /* ---------------------------------------------------------------- */
+
+  getReviewCommentTasks: defineAction({
+    description:
+      "For one project, every client review comment and the task it became (if any): the task's owner and status, who created the link, and — when resolved — who resolved it, when, and with what note. A task marked done outside the review flow shows as done with no resolver recorded, never as resolved by someone it was not.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      links: z.array(z.object({
+        commentId: z.number(), taskId: z.number(), taskTitle: z.string(),
+        assignee: z.string(), priority: z.enum(["low", "normal", "high"]),
+        taskDone: z.boolean(), createdBy: z.string(),
+        resolvedBy: z.string(), resolvedAt: z.string().nullable(),
+        resolutionNote: z.string(), createdAt: z.string(),
+      })),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.reviewCommentTasks)
+        .where(eq(schema.reviewCommentTasks.projectId, args.projectId))
+        .orderBy(desc(schema.reviewCommentTasks.id));
+      const out = [];
+      for (const row of rows) {
+        const [task] = await db.select().from(schema.tasks).where(eq(schema.tasks.id, row.taskId));
+        if (!task) continue; // task deleted elsewhere — no dangling link is shown
+        out.push({
+          commentId: row.reviewCommentId, taskId: task.id, taskTitle: task.title,
+          assignee: task.assignee, priority: task.priority, taskDone: task.done,
+          createdBy: row.createdBy, resolvedBy: row.resolvedBy,
+          resolvedAt: row.resolvedAt ? row.resolvedAt.toISOString() : null,
+          resolutionNote: row.resolutionNote, createdAt: row.createdAt.toISOString(),
+        });
+      }
+      return { links: out };
+    },
+  }),
+
+  createTaskFromReviewComment: defineAction({
+    description:
+      "Turns one client review comment into a project task: the task is titled from the comment and its room/viewpoint, owned by a named person, and linked back to the comment. One comment makes one task — a second task for the same comment is refused, so a comment can never be worked twice by accident and never lost.",
+    request: z.object({
+      reviewCommentId: z.number().int(),
+      assignee: z.string().trim().min(1, "Name the task owner — who is going to fix this?").max(120),
+      priority: z.enum(["low", "normal", "high"]).default("normal"),
+      createdBy: z.string().trim().min(1, "Who is turning this comment into a task?").max(120),
+    }),
+    response: z.object({ taskId: z.number(), title: z.string(), note: z.string() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const comment = await guardEntity(ctx, "clientReviewComments", args.reviewCommentId) as unknown as typeof schema.clientReviewComments.$inferSelect;
+      requireWriteAccess(ctx, { allowApprover: true });
+      // Named-owner gate, checked here as well as in the request schema:
+      // a task with no owner is a comment that can still be lost.
+      if (!args.assignee.trim()) throw new Error("Name the task owner — who is going to fix this?");
+      if (!args.createdBy.trim()) throw new Error("Who is turning this comment into a task? Name the person.");
+      const db = ctx.db<typeof schema>();
+      const [existing] = await db.select().from(schema.reviewCommentTasks)
+        .where(eq(schema.reviewCommentTasks.reviewCommentId, args.reviewCommentId));
+      if (existing)
+        throw new Error("That comment already has a task — open it below instead of making a second one.");
+      const where = [comment.roomName, comment.viewLabel].filter(Boolean).join(" · ");
+      const title = `Client comment${where ? ` — ${where}` : ""}: ${comment.body}`.slice(0, 200);
+      const [task] = await db.insert(schema.tasks).values({
+        projectId: comment.projectId, division: "studio", title,
+        priority: args.priority, assignee: args.assignee,
+      }).returning();
+      if (!task) throw new Error("Couldn't make a task from that comment.");
+      await db.insert(schema.reviewCommentTasks).values({
+        projectId: comment.projectId, reviewCommentId: comment.id,
+        taskId: task.id, createdBy: args.createdBy,
+      });
+      await logActivity(ctx, comment.projectId, "Client review comment became a task", title,
+        `Owner: ${args.assignee} · by ${args.createdBy} · from a comment by ${comment.authorName}`,
+        { division: "studio", entityType: "task", entityId: task.id });
+      ctx.invalidateQueries();
+      return {
+        taskId: task.id, title,
+        note: `Task created for ${args.assignee}. The comment stays open until the task is resolved by a named person.`,
+      };
+    },
+  }),
+
+  resolveReviewCommentTask: defineAction({
+    description:
+      "Resolves the task a client review comment became, recorded by a named person with an optional note. The task is marked done, the link records who resolved it and when, and the comment itself is marked addressed by that same resolution — never silently, never by nobody.",
+    request: z.object({
+      taskId: z.number().int(),
+      resolvedBy: z.string().trim().min(1, "Who resolved this? Name the person.").max(120),
+      note: z.string().trim().max(1000).default(""),
+    }),
+    response: z.object({ ok: z.boolean(), note: z.string() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const task = await guardEntity(ctx, "tasks", args.taskId) as unknown as typeof schema.tasks.$inferSelect;
+      requireWriteAccess(ctx, { allowApprover: true });
+      if (!args.resolvedBy.trim()) throw new Error("Who resolved this? Name the person.");
+      const db = ctx.db<typeof schema>();
+      const [link] = await db.select().from(schema.reviewCommentTasks)
+        .where(eq(schema.reviewCommentTasks.taskId, args.taskId));
+      if (!link) throw new Error("That task did not come from a client review comment.");
+      if (link.resolvedBy) throw new Error(`Already resolved by ${link.resolvedBy} — reopen it first if it needs more work.`);
+      await db.update(schema.tasks).set({ done: true }).where(eq(schema.tasks.id, args.taskId));
+      await db.update(schema.reviewCommentTasks).set({
+        resolvedBy: args.resolvedBy, resolvedAt: new Date(), resolutionNote: args.note,
+      }).where(eq(schema.reviewCommentTasks.id, link.id));
+      const [comment] = await db.select().from(schema.clientReviewComments)
+        .where(eq(schema.clientReviewComments.id, link.reviewCommentId));
+      if (comment && comment.status === "open")
+        await db.update(schema.clientReviewComments).set({ status: "addressed" })
+          .where(eq(schema.clientReviewComments.id, comment.id));
+      await logActivity(ctx, task.projectId, "Review task resolved", task.title,
+        `Resolved by ${args.resolvedBy}${args.note ? ` — ${args.note}` : ""}`,
+        { division: "studio", entityType: "task", entityId: task.id });
+      ctx.invalidateQueries();
+      return {
+        ok: true,
+        note: `Resolved by ${args.resolvedBy}. The client comment is now marked addressed.`,
+      };
+    },
+  }),
+
+  reopenReviewCommentTask: defineAction({
+    description:
+      "Reopens a resolved review task by a named person: the task goes back to open, the resolution record is cleared, and the client comment goes back to open so it is worked again — nothing about the earlier resolution is hidden, the activity record keeps it.",
+    request: z.object({
+      taskId: z.number().int(),
+      reopenedBy: z.string().trim().min(1, "Who is reopening this? Name the person.").max(120),
+    }),
+    response: z.object({ ok: z.boolean(), note: z.string() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const task = await guardEntity(ctx, "tasks", args.taskId) as unknown as typeof schema.tasks.$inferSelect;
+      requireWriteAccess(ctx, { allowApprover: true });
+      if (!args.reopenedBy.trim()) throw new Error("Who is reopening this? Name the person.");
+      const db = ctx.db<typeof schema>();
+      const [link] = await db.select().from(schema.reviewCommentTasks)
+        .where(eq(schema.reviewCommentTasks.taskId, args.taskId));
+      if (!link) throw new Error("That task did not come from a client review comment.");
+      if (!link.resolvedBy) throw new Error("That task is not resolved — there is nothing to reopen.");
+      await db.update(schema.tasks).set({ done: false }).where(eq(schema.tasks.id, args.taskId));
+      await db.update(schema.reviewCommentTasks).set({
+        resolvedBy: "", resolvedAt: null, resolutionNote: "",
+      }).where(eq(schema.reviewCommentTasks.id, link.id));
+      const [comment] = await db.select().from(schema.clientReviewComments)
+        .where(eq(schema.clientReviewComments.id, link.reviewCommentId));
+      if (comment && comment.status === "addressed")
+        await db.update(schema.clientReviewComments).set({ status: "open" })
+          .where(eq(schema.clientReviewComments.id, comment.id));
+      await logActivity(ctx, task.projectId, "Review task reopened", task.title,
+        `Reopened by ${args.reopenedBy} — was resolved by ${link.resolvedBy}`,
+        { division: "studio", entityType: "task", entityId: task.id });
+      ctx.invalidateQueries();
+      return { ok: true, note: `Reopened by ${args.reopenedBy}. The client comment is open again.` };
+    },
+  }),
+
+  /* ---------------------------------------------------------------- */
+  /* Global Phase 4 — Cost and Construction Intelligence.              */
+  /* Design-to-Procurement-to-Construction as one tracked chain per    */
+  /* item; regional prices and supplier visibility from recorded data  */
+  /* only; learning from permissioned, anonymised outcomes only.       */
+  /* Every read below is computed from the same project record the     */
+  /* Phase 2 engines read — BOQ, cost options, change proposals and    */
+  /* the Director's priorities are the same rows Intelligence shows.   */
+  /* ---------------------------------------------------------------- */
+
+  getProcurementIntelligence: defineAction({
+    description:
+      "Cost and Construction Intelligence for one project: the procurement chains with all ten stages (Model element → Quantity → Specification → Supplier search → Quotation → Approval → Purchase order → Delivery → Installation → Inspection), the BOQ lines and model door elements a chain can start from, the priced cost against budget from the same BOQ the Phase 2 engines read, pending cost options and change proposals, the Director's procurement priorities, regional prices from recorded observations only, and aggregated anonymised learning from permissioned procurement outcomes.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      projectId: z.number(),
+      currency: z.string(),
+      projectRegion: z.string(),
+      projectCountry: z.string(),
+      designToCost: z.object({
+        currency: z.string(), lines: z.number(), subtotal: z.number(),
+        contingency: z.number(), tax: z.number(), total: z.number(),
+        budget: z.number().nullable(), variance: z.number().nullable(),
+        unpricedLines: z.number(), staleRates: z.number(),
+      }),
+      chains: z.array(z.object({
+        id: z.number(), itemName: z.string(), quantity: z.number(), unit: z.string(),
+        specification: z.string(), status: z.string(), decision: z.string(),
+        decidedBy: z.string(), boqItemId: z.number().nullable(),
+        modelElementId: z.number().nullable(), boqDescription: z.string(),
+        elementReference: z.string(), doneCount: z.number(),
+        affectedStages: z.array(z.string()),
+        stages: z.array(z.object({
+          stage: z.string(), status: z.string(), recordedBy: z.string(),
+          recordedAt: z.number().nullable(), source: z.string(), note: z.string(),
+          supplier: z.string(), amount: z.number().nullable(), currency: z.string(),
+          amountDate: z.string().nullable(),
+          linkedQuoteId: z.number().nullable(), linkedProcurementId: z.number().nullable(),
+        })),
+      })),
+      boqLines: z.array(z.object({
+        id: z.number(), section: z.string(), description: z.string(),
+        quantity: z.number(), unit: z.string(), rate: z.number(), source: z.string(),
+      })),
+      doorElements: z.array(z.object({
+        id: z.number(), reference: z.string(), name: z.string(), material: z.string(),
+        quantity: z.number().nullable(), unit: z.string(), spec: z.string(),
+      })),
+      pendingCostOptions: z.object({ count: z.number(), titles: z.array(z.string()) }),
+      pendingChangeProposals: z.object({ count: z.number(), titles: z.array(z.string()) }),
+      directorProcurementPriorities: z.array(z.object({
+        title: z.string(), division: z.string(), agent: z.string(),
+        reason: z.string(), action: z.string(), urgency: z.number(),
+      })),
+      regionalPrices: z.object({
+        region: z.string(), regions: z.array(z.string()), message: z.string(),
+        prices: z.array(z.object({
+          id: z.number(), material: z.string(), productName: z.string(), brand: z.string(),
+          unit: z.string(), price: z.number(), priceLow: z.number().nullable(),
+          priceHigh: z.number().nullable(), currency: z.string(), supplier: z.string(),
+          source: z.string(), sourceType: z.string(), verificationStatus: z.string(),
+          priceDate: z.string(), city: z.string(), region: z.string(),
+        })),
+      }),
+      learning: z.array(z.object({
+        material: z.string(), region: z.string(), records: z.number(), currency: z.string(),
+        medianActualVsQuotedPct: z.number().nullable(), onTimeShare: z.number().nullable(),
+        inspectionPassShare: z.number().nullable(), inspectionRecords: z.number(),
+      })),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const p = await guardProject(ctx, args.projectId);
+      const db = ctx.db<typeof schema>();
+      const r = await loadProjectRecords(ctx, args.projectId);
+      const totals = designToCostSummary(p, r);
+      const chains = await db.select().from(schema.procurementChains)
+        .where(eq(schema.procurementChains.projectId, p.id))
+        .orderBy(desc(schema.procurementChains.id));
+      const chainRows = await Promise.all(chains.map(async (c) => {
+        const stages = await db.select().from(schema.procurementChainStages)
+          .where(eq(schema.procurementChainStages.chainId, c.id));
+        const byStage = new Map(stages.map((s) => [s.stage, s]));
+        const line = c.boqItemId != null ? r.boq.find((b) => b.id === c.boqItemId) : undefined;
+        const element = c.modelElementId != null
+          ? r.elements.find((e) => e.id === c.modelElementId) : undefined;
+        return {
+          id: c.id, itemName: c.itemName, quantity: c.quantity, unit: c.unit,
+          specification: c.specification, status: c.status, decision: c.decision,
+          decidedBy: c.decidedBy, boqItemId: c.boqItemId, modelElementId: c.modelElementId,
+          boqDescription: line ? `${line.section} — ${line.description}` : "",
+          elementReference: element ? `${element.reference || element.name} — ${element.name}` : "",
+          doneCount: stages.filter((s) => s.status === "done").length,
+          affectedStages: stages.filter((s) => s.status === "affected").map((s) => s.stage),
+          stages: CHAIN_STAGE_ORDER.map((stage) => {
+            const s = byStage.get(stage);
+            return {
+              stage, status: s?.status ?? "not_done", recordedBy: s?.recordedBy ?? "",
+              recordedAt: s?.recordedAt ? s.recordedAt.getTime() : null,
+              source: s?.source ?? "", note: s?.note ?? "", supplier: s?.supplier ?? "",
+              amount: s?.amount ?? null, currency: s?.currency ?? "",
+              amountDate: s?.amountDate ?? null,
+              linkedQuoteId: s?.linkedQuoteId ?? null,
+              linkedProcurementId: s?.linkedProcurementId ?? null,
+            };
+          }),
+        };
+      }));
+      const projectRegion = (p.location.split(",")[0] ?? "").trim() || p.country || "Region not recorded";
+      const priceRows = await db.select().from(schema.materialPrices)
+        .where(eq(schema.materialPrices.workspaceKey, p.workspaceKey))
+        .orderBy(desc(schema.materialPrices.priceDate));
+      const regions = [...new Set([
+        projectRegion,
+        ...priceRows.map((x) => x.region).filter(Boolean),
+        ...priceRows.map((x) => x.city).filter(Boolean),
+      ])];
+      const regionPrices = priceRows.filter((x) =>
+        x.region === projectRegion || x.city === projectRegion
+        || (p.country && x.country === p.country && !x.region && !x.city));
+      const procPriorities = buildDirectorPriorities(p, r, todayStr())
+        .filter((x) => x.division === "build" || x.division === "connect"
+          || x.agent === "Procurement" || x.agent === "Quantity Surveying"
+          || x.agent === "Construction Management")
+        .slice(0, 3);
+      const projectIds = (await db.select({ id: schema.projects.id })
+        .from(schema.projects).where(eq(schema.projects.workspaceKey, p.workspaceKey)))
+        .map((x) => x.id);
+      const outcomes = projectIds.length
+        ? await db.select().from(schema.procurementOutcomes)
+          .where(inArray(schema.procurementOutcomes.projectId, projectIds))
+        : [];
+      const pendingOptions = await db.select().from(schema.costOptions)
+        .where(eq(schema.costOptions.projectId, p.id));
+      const pendingProposals = r.proposals.filter((x) => x.status === "pending");
+      return {
+        projectId: p.id, currency: p.currency,
+        projectRegion, projectCountry: p.country,
+        designToCost: {
+          currency: totals.currency, lines: totals.lines, subtotal: totals.subtotal,
+          contingency: totals.contingency, tax: totals.tax, total: totals.total,
+          budget: totals.budget, variance: totals.variance,
+          unpricedLines: totals.unpricedLines, staleRates: totals.staleRates,
+        },
+        chains: chainRows,
+        boqLines: r.boq.map((b) => ({
+          id: b.id, section: b.section, description: b.description,
+          quantity: b.quantity, unit: b.unit, rate: b.rate, source: b.source,
+        })),
+        doorElements: r.elements.filter((e) => e.elementType === "Door").map((e) => ({
+          id: e.id, reference: e.reference, name: e.name, material: e.material,
+          quantity: e.quantity, unit: e.unit, spec: e.spec,
+        })),
+        pendingCostOptions: {
+          count: pendingOptions.filter((o) => o.status === "proposed").length,
+          titles: pendingOptions.filter((o) => o.status === "proposed").slice(0, 3).map((o) => o.name),
+        },
+        pendingChangeProposals: {
+          count: pendingProposals.length,
+          titles: pendingProposals.slice(0, 3).map((x) => x.title),
+        },
+        directorProcurementPriorities: procPriorities.map((x) => ({
+          title: x.title, division: x.division, agent: x.agent,
+          reason: x.reason, action: x.action, urgency: x.urgency,
+        })),
+        regionalPrices: {
+          region: projectRegion, regions,
+          message: regionPrices.length
+            ? `${regionPrices.length} recorded price observation${regionPrices.length === 1 ? "" : "s"} for ${projectRegion} — each with its source and date. Nothing here is estimated.`
+            : `No prices recorded for ${projectRegion} yet — record a sourced quotation or price observation in Connect and it will appear here. Nothing is estimated.`,
+          prices: regionPrices.slice(0, 100).map((x) => ({
+            id: x.id, material: x.material, productName: x.productName, brand: x.brand,
+            unit: x.unit, price: x.price, priceLow: x.priceLow, priceHigh: x.priceHigh,
+            currency: x.currency, supplier: x.supplier, source: x.source,
+            sourceType: x.sourceType, verificationStatus: x.verificationStatus,
+            priceDate: x.priceDate, city: x.city, region: x.region,
+          })),
+        },
+        learning: procurementLearningFromOutcomes(outcomes),
+      };
+    },
+  }),
+
+  startProcurementChain: defineAction({
+    description:
+      "Starts a Design-to-Procurement-to-Construction chain for one item, from a BOQ line and/or a model element (the 150-doors pattern: the doors in the model, their measured quantity and their specification). The model-element, quantity and specification stages are recorded at the start from the element and BOQ line named as their source; the other seven stages stay not done until a named person records each one. Nothing is ordered, quoted or priced by starting a chain.",
+    request: z.object({
+      projectId: z.number().int(),
+      boqItemId: z.number().int().nullable().default(null),
+      modelElementId: z.number().int().nullable().default(null),
+      requirementId: z.number().int().nullable().default(null),
+      itemName: z.string().trim().min(1, "Name the item — e.g. Internal doors D-02 set.").max(240),
+      quantity: z.number().positive().max(1e9),
+      unit: z.string().trim().min(1).max(20).default("no."),
+      specification: z.string().trim().min(1, "Record the specification the item is procured to.").max(2000),
+      createdBy: z.string().trim().min(1, "Name the person starting this chain.").max(160),
+    }),
+    response: z.object({ id: z.number(), note: z.string() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const p = await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      await requireCapability(ctx, "author_cost");
+      const db = ctx.db<typeof schema>();
+      const r = await loadProjectRecords(ctx, args.projectId);
+      const line = args.boqItemId != null ? r.boq.find((b) => b.id === args.boqItemId) : undefined;
+      if (args.boqItemId != null && !line) throw new Error("That BOQ line isn't in this project.");
+      const element = args.modelElementId != null
+        ? r.elements.find((e) => e.id === args.modelElementId) : undefined;
+      if (args.modelElementId != null && !element) throw new Error("That model element isn't in this project.");
+      if (args.requirementId != null) {
+        const [req] = await db.select().from(schema.projectRequirements)
+          .where(eq(schema.projectRequirements.id, args.requirementId));
+        if (!req || req.projectId !== p.id) throw new Error("That requirement isn't in this project.");
+      }
+      const [chain] = await db.insert(schema.procurementChains).values({
+        projectId: p.id, boqItemId: args.boqItemId, modelElementId: args.modelElementId,
+        requirementId: args.requirementId, itemName: args.itemName.trim(),
+        quantity: args.quantity, unit: args.unit, specification: args.specification.trim(),
+        createdBy: args.createdBy,
+      }).returning();
+      if (!chain) throw new Error("Couldn't start the procurement chain.");
+      const now = new Date();
+      const elementSource = element
+        ? `Model element ${element.reference || element.name} — ${element.name}`
+        : "";
+      const quantitySource = line
+        ? `BOQ line “${line.section} — ${line.description}” — ${args.quantity} ${args.unit}`
+        : element && element.quantity != null
+          ? `Model element ${element.reference || element.name} — ${element.quantity} ${element.unit}`
+          : "Quantity recorded when the chain started";
+      await db.insert(schema.procurementChainStages).values(CHAIN_STAGE_ORDER.map((stage) => {
+        if (stage === "model_element" && element) return {
+          chainId: chain.id, projectId: p.id, stage, status: "done" as const,
+          recordedBy: args.createdBy, recordedAt: now, source: elementSource,
+          note: `Linked to the model element it is procured from — ${element.material || "material not recorded on the element"}.`,
+        };
+        if (stage === "model_element") return {
+          chainId: chain.id, projectId: p.id, stage, status: "skipped" as const,
+          recordedBy: args.createdBy, recordedAt: now,
+          source: "Chain started without a model element",
+          note: "No model element linked — this chain starts from the BOQ line only.",
+        };
+        if (stage === "quantity") return {
+          chainId: chain.id, projectId: p.id, stage, status: "done" as const,
+          recordedBy: args.createdBy, recordedAt: now, source: quantitySource, note: "",
+        };
+        if (stage === "specification") return {
+          chainId: chain.id, projectId: p.id, stage, status: "done" as const,
+          recordedBy: args.createdBy, recordedAt: now,
+          source: "Specification recorded when the chain started", note: "",
+        };
+        return { chainId: chain.id, projectId: p.id, stage, status: "not_done" as const };
+      }));
+      await logActivity(ctx, p.id, "Procurement chain started", args.itemName,
+        `Started by ${args.createdBy} — ${args.quantity} ${args.unit}${line ? `, BOQ “${line.description}”` : ""}${element ? `, element ${element.reference || element.name}` : ""}.`,
+        { division: "build", entityType: "procurement", entityId: chain.id });
+      ctx.invalidateQueries();
+      return {
+        id: chain.id,
+        note: element
+          ? "Chain started. Model element, quantity and specification are recorded; supplier search, quotation, approval, purchase order, delivery, installation and inspection are all still not done — each needs its own record."
+          : "Chain started. Quantity and specification are recorded and the model-element stage is marked skipped (no element linked, with the reason recorded); supplier search, quotation, approval, purchase order, delivery, installation and inspection are all still not done — each needs its own record.",
+      };
+    },
+  }),
+
+  recordChainStage: defineAction({
+    description:
+      "Records one stage of a procurement chain — who, when, source and (for a quotation) the supplier, amount and date. A stage with no record stays not done. A later stage cannot be recorded while an earlier one is still not done unless the earlier stage is explicitly marked skipped with a recorded reason. A quotation stage needs a supplier, an amount, a date and a source, or it is refused — an unsourced price is never a quotation.",
+    request: z.object({
+      chainId: z.number().int(),
+      stage: z.enum(CHAIN_STAGE_ORDER),
+      recordedBy: z.string().trim().min(1, "Name the person recording this stage.").max(160),
+      source: z.string().trim().min(1, "Name the source or document for this stage.").max(500),
+      documentId: z.number().int().nullable().default(null),
+      note: z.string().trim().max(2000).default(""),
+      supplier: z.string().trim().max(200).default(""),
+      amount: z.number().positive().nullable().default(null),
+      currency: z.string().trim().max(10).default(""),
+      amountDate: dateStr.nullable().default(null),
+      linkedQuoteId: z.number().int().nullable().default(null),
+      linkedProcurementId: z.number().int().nullable().default(null),
+      allowSkip: z.boolean().default(false),
+      skipReason: z.string().trim().max(500).default(""),
+    }),
+    response: z.object({ ok: z.boolean(), note: z.string() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const db = ctx.db<typeof schema>();
+      const { chain, stages } = await loadProcurementChain(ctx, args.chainId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      await requireCapability(ctx, "author_cost");
+      /* Direct handler calls (probes) bypass zod defaults, so optional
+       * fields are normalised here as well as in the schema. */
+      const supplier = (args.supplier ?? "").trim();
+      const source = (args.source ?? "").trim();
+      const note = (args.note ?? "").trim();
+      const currency = (args.currency ?? "").trim();
+      const skipReason = (args.skipReason ?? "").trim();
+      const allowSkip = args.allowSkip ?? false;
+      const amount = args.amount ?? null;
+      const amountDate = args.amountDate ?? null;
+      await guardEntity(ctx, "documents", args.documentId);
+      await guardEntity(ctx, "quotes", args.linkedQuoteId);
+      await guardEntity(ctx, "procurement", args.linkedProcurementId);
+      const row = stages.find((s) => s.stage === args.stage);
+      if (!row) throw new Error("That stage isn't on this chain.");
+      if (row.status === "done") throw new Error(`The ${CHAIN_STAGE_LABELS[args.stage]} stage is already recorded — it is not recorded twice.`);
+      if (args.stage === "quotation") {
+        if (!supplier || amount == null || !amountDate)
+          throw new Error("A quotation needs a supplier, an amount and a date — a price without all three is not a quotation, and it is not recorded.");
+      }
+      const stageIdx = CHAIN_STAGE_ORDER.indexOf(args.stage);
+      const earlierMissing = CHAIN_STAGE_ORDER.slice(0, stageIdx)
+        .filter((s) => {
+          const r = stages.find((x) => x.stage === s);
+          return r && r.status === "not_done";
+        });
+      if (earlierMissing.length && !allowSkip) {
+        throw new Error(`Record ${earlierMissing.map((s) => CHAIN_STAGE_LABELS[s]).join(", ")} first — stages are recorded in order. To skip one explicitly, record it as skipped with a reason.`);
+      }
+      if (earlierMissing.length && !skipReason)
+        throw new Error("Skipping a stage needs a reason, recorded on the skipped stage — a stage is never skipped silently.");
+      const now = new Date();
+      if (earlierMissing.length) {
+        for (const s of earlierMissing) {
+          const r = stages.find((x) => x.stage === s)!;
+          await db.update(schema.procurementChainStages).set({
+            status: "skipped", recordedBy: args.recordedBy, recordedAt: now,
+            source, note: `Skipped: ${skipReason}`,
+          }).where(eq(schema.procurementChainStages.id, r.id));
+        }
+      }
+      await db.update(schema.procurementChainStages).set({
+        status: "done", recordedBy: args.recordedBy, recordedAt: now,
+        source, documentId: args.documentId ?? null, note,
+        supplier, amount, currency, amountDate,
+        linkedQuoteId: args.linkedQuoteId ?? null, linkedProcurementId: args.linkedProcurementId ?? null,
+      }).where(eq(schema.procurementChainStages.id, row.id));
+      if (args.stage === "inspection") {
+        await db.update(schema.procurementChains).set({ status: "complete" })
+          .where(eq(schema.procurementChains.id, chain.id));
+      }
+      await logActivity(ctx, chain.projectId, `Procurement stage recorded — ${CHAIN_STAGE_LABELS[args.stage]}`,
+        chain.itemName,
+        `Recorded by ${args.recordedBy} from ${source}${args.stage === "quotation" && amount != null ? ` — ${supplier}, ${currency} ${amount.toLocaleString()} on ${amountDate}` : ""}${earlierMissing.length ? ` — skipped: ${earlierMissing.map((s) => CHAIN_STAGE_LABELS[s]).join(", ")} (${skipReason})` : ""}.`,
+        { division: "build", entityType: "procurement", entityId: chain.id });
+      ctx.invalidateQueries();
+      return {
+        ok: true,
+        note: earlierMissing.length
+          ? `${CHAIN_STAGE_LABELS[args.stage]} recorded. Skipped with a recorded reason: ${earlierMissing.map((s) => CHAIN_STAGE_LABELS[s]).join(", ")}.`
+          : `${CHAIN_STAGE_LABELS[args.stage]} recorded by ${args.recordedBy}.`,
+      };
+    },
+  }),
+
+  recordSpecChange: defineAction({
+    description:
+      "Records a change to a chain's specification. The quotation and purchase-order stages already recorded on the chain are marked affected and must be re-checked — the change identifies them by name — and an approval already given on the old specification lapses and needs a fresh decision by a named person. Nothing already approved is silently kept.",
+    request: z.object({
+      chainId: z.number().int(),
+      newSpecification: z.string().trim().min(1, "Record the new specification.").max(2000),
+      changedBy: z.string().trim().min(1, "Name the person changing the specification.").max(160),
+      reason: z.string().trim().min(1, "Say why the specification changed.").max(2000),
+    }),
+    response: z.object({
+      affected: z.array(z.string()), approvalLapsed: z.boolean(), note: z.string(),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const db = ctx.db<typeof schema>();
+      const { chain, stages } = await loadProcurementChain(ctx, args.chainId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      await requireCapability(ctx, "author_cost");
+      const today = todayStr();
+      const affected: ChainStage[] = [];
+      for (const stage of ["quotation", "purchase_order", "approval"] as ChainStage[]) {
+        const r = stages.find((x) => x.stage === stage);
+        if (r && r.status === "done") {
+          await db.update(schema.procurementChainStages).set({
+            status: "affected",
+            note: `Specification changed ${today} by ${args.changedBy}: ${args.reason.trim()} — re-check this ${CHAIN_STAGE_LABELS[stage].toLowerCase()} before relying on it.`,
+          }).where(eq(schema.procurementChainStages.id, r.id));
+          affected.push(stage);
+        }
+      }
+      const approvalLapsed = chain.decision === "approved";
+      await db.update(schema.procurementChains).set({
+        specification: args.newSpecification.trim(),
+        ...(approvalLapsed ? {
+          decision: "pending" as const, decidedBy: "", decidedAt: null,
+          decisionNote: `Approval lapsed ${today} — specification changed by ${args.changedBy}; the procurement decision needs a fresh approval.`,
+        } : {}),
+      }).where(eq(schema.procurementChains.id, chain.id));
+      await logActivity(ctx, chain.projectId, "Specification changed on a procurement chain",
+        chain.itemName,
+        `Changed by ${args.changedBy}: ${args.reason.trim()}. Affected: ${affected.length ? affected.map((s) => CHAIN_STAGE_LABELS[s]).join(", ") : "nothing recorded yet"}${approvalLapsed ? " — the earlier approval lapsed." : ""}`,
+        { division: "build", entityType: "procurement", entityId: chain.id });
+      ctx.invalidateQueries();
+      return {
+        affected: affected.map((s) => CHAIN_STAGE_LABELS[s]),
+        approvalLapsed,
+        note: affected.length
+          ? `Specification changed. Affected and needing a re-check: ${affected.map((s) => CHAIN_STAGE_LABELS[s]).join(", ")}.${approvalLapsed ? " The earlier approval has lapsed and needs a fresh decision." : ""}`
+          : "Specification changed. Nothing was recorded on the quotation or purchase order yet, so nothing is affected.",
+      };
+    },
+  }),
+
+  previewProcurementDecision: defineAction({
+    description:
+      "Shows the cost effect of a procurement decision before anyone approves it: the quoted value of the chain's quantity against the priced value of the same quantity — the BOQ line when the chain's unit matches the line's unit, otherwise the model element's recorded unit cost when one is linked. A lump-sum BOQ line priced per item is never compared per door or per bag: when neither baseline applies, the preview says so and the QS prices the effect in a BOQ change proposal. Nothing is approved or moved by previewing.",
+    request: z.object({ chainId: z.number().int() }),
+    response: z.object({
+      hasQuotation: z.boolean(), supplier: z.string(),
+      quotedTotal: z.number().nullable(), boqValueForQuantity: z.number().nullable(),
+      elementValue: z.number().nullable(), baselineLabel: z.string().nullable(),
+      baselineValue: z.number().nullable(),
+      delta: z.number().nullable(), projectTotal: z.number(),
+      projectTotalWithDecision: z.number().nullable(),
+      budget: z.number().nullable(), headroomAfter: z.number().nullable(),
+      note: z.string(),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const { chain, stages } = await loadProcurementChain(ctx, args.chainId);
+      const p = await guardProject(ctx, chain.projectId);
+      const r = await loadProjectRecords(ctx, chain.projectId);
+      const totals = boqTotals(r.boq, p.contingencyPct, p.taxPct);
+      const quote = stages.find((s) => s.stage === "quotation");
+      const hasQuotation = !!quote && quote.status === "done" && quote.amount != null;
+      const line = chain.boqItemId != null ? r.boq.find((b) => b.id === chain.boqItemId) : undefined;
+      const element = chain.modelElementId != null
+        ? r.elements.find((e) => e.id === chain.modelElementId) : undefined;
+      const quotedTotal = hasQuotation ? chain.quantity * quote!.amount! : null;
+      /* The BOQ comparison only holds when the chain and the line are
+       * priced in the same unit. A lump-sum line (1 item covering all
+       * openings) compared per door would invent a saving or overrun. */
+      const boqValueForQuantity = line && line.unit === chain.unit
+        ? chain.quantity * line.rate : null;
+      const elementValue = element && element.unitCost != null
+        ? chain.quantity * element.unitCost : null;
+      const baselineLabel = boqValueForQuantity != null
+        ? "BOQ line" : elementValue != null ? "model element recorded cost" : null;
+      const baselineValue = boqValueForQuantity ?? elementValue;
+      const delta = quotedTotal != null && baselineValue != null
+        ? quotedTotal - baselineValue : null;
+      /* Only a BOQ baseline sits inside the priced project total, so
+       * only then can the new project total be stated. */
+      const projectTotalWithDecision = delta != null && boqValueForQuantity != null
+        ? totals.total + delta : null;
+      return {
+        hasQuotation, supplier: hasQuotation ? quote!.supplier : "",
+        quotedTotal, boqValueForQuantity, elementValue, baselineLabel, baselineValue,
+        delta,
+        projectTotal: totals.total, projectTotalWithDecision,
+        budget: p.budget ?? null,
+        headroomAfter: projectTotalWithDecision != null && p.budget != null
+          ? p.budget - projectTotalWithDecision : null,
+        note: !hasQuotation
+          ? "No sourced quotation is recorded on this chain yet — there is no cost effect to approve."
+          : baselineValue == null
+            ? "A sourced quotation is recorded, but neither the BOQ line (its unit does not match this chain's unit) nor the model element (no recorded unit cost) gives a priced value for this quantity — the QS prices the effect in a BOQ change proposal. Approving here records the decision only."
+            : baselineLabel === "BOQ line"
+              ? delta! < 0
+                ? `The quotation is ${p.currency} ${Math.abs(delta!).toLocaleString()} below the BOQ-priced value of this quantity. Approving records the decision only — the BOQ moves only through a BOQ change proposal by the QS.`
+                : delta! > 0
+                  ? `The quotation is ${p.currency} ${delta!.toLocaleString()} above the BOQ-priced value of this quantity. Approving records the decision only — the BOQ moves only through a BOQ change proposal by the QS.`
+                  : "The quotation matches the BOQ-priced value of this quantity exactly."
+              : delta! < 0
+                ? `The quotation is ${p.currency} ${Math.abs(delta!).toLocaleString()} below the model element's recorded cost for this quantity. That recorded cost is not a priced BOQ line, so the project-total effect is for the QS to price in a BOQ change proposal.`
+                : delta! > 0
+                  ? `The quotation is ${p.currency} ${delta!.toLocaleString()} above the model element's recorded cost for this quantity. That recorded cost is not a priced BOQ line, so the project-total effect is for the QS to price in a BOQ change proposal.`
+                  : "The quotation matches the model element's recorded cost for this quantity exactly.",
+      };
+    },
+  }),
+
+  decideProcurementChain: defineAction({
+    description:
+      "A named person approves or rejects a procurement decision, after seeing its cost effect. A decision needs a sourced quotation on the chain first, and the register keeps the first decision — a second decision is refused. Approving records the decision only; the BOQ itself moves only through a BOQ change proposal by the QS.",
+    request: z.object({
+      chainId: z.number().int(),
+      decision: z.enum(["approved", "rejected"]),
+      decidedBy: z.string().trim().min(1, "Name the person deciding.").max(160),
+      decisionNote: z.string().trim().max(2000).default(""),
+    }),
+    response: z.object({ status: z.string(), note: z.string() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const db = ctx.db<typeof schema>();
+      const { chain, stages } = await loadProcurementChain(ctx, args.chainId);
+      await requireCapability(ctx, "approve");
+      await requireApproverName(ctx, chain.projectId, args.decidedBy);
+      if (chain.decision !== "pending")
+        throw new Error(`This procurement decision is already ${chain.decision}; the register keeps the first decision.`);
+      const quote = stages.find((s) => s.stage === "quotation");
+      if (!quote || quote.status !== "done" || quote.amount == null)
+        throw new Error("No sourced quotation is recorded on this chain yet — a decision needs a quotation to decide on. Record the quotation stage first.");
+      const approval = stages.find((s) => s.stage === "approval");
+      const now = new Date();
+      const decisionNote = (args.decisionNote ?? "").trim();
+      await db.update(schema.procurementChains).set({
+        decision: args.decision, decidedBy: args.decidedBy, decidedAt: now,
+        decisionNote,
+      }).where(eq(schema.procurementChains.id, chain.id));
+      if (approval) {
+        await db.update(schema.procurementChainStages).set({
+          status: "done", recordedBy: args.decidedBy, recordedAt: now,
+          source: `Procurement decision — ${args.decision} by ${args.decidedBy}`,
+          note: decisionNote,
+        }).where(eq(schema.procurementChainStages.id, approval.id));
+      }
+      await logActivity(ctx, chain.projectId, `Procurement decision ${args.decision}`, chain.itemName,
+        `Decided by ${args.decidedBy}${decisionNote ? ` — ${decisionNote}` : ""}. The BOQ has not moved.`,
+        { division: "build", entityType: "procurement", entityId: chain.id });
+      ctx.invalidateQueries();
+      return {
+        status: args.decision,
+        note: args.decision === "approved"
+          ? "Approved and recorded. The BOQ has not moved — the QS raises a BOQ change proposal if this quotation is to be priced in."
+          : "Rejected. The priced BOQ is unchanged.",
+      };
+    },
+  }),
+
+  recordProcurementOutcome: defineAction({
+    description:
+      "Records what actually happened on a chain — quoted vs actual price, promised vs actual delivery days, and the inspection outcome — for learning. The outcome feeds the aggregated learning view only when the person who gave permission is named and sharing anonymised is switched on; without permission it is recorded for this project only and counted nowhere else.",
+    request: z.object({
+      chainId: z.number().int(),
+      quotedAmount: z.number().nonnegative().nullable().default(null),
+      actualAmount: z.number().nonnegative().nullable().default(null),
+      promisedDeliveryDays: z.number().int().nonnegative().nullable().default(null),
+      actualDeliveryDays: z.number().int().nonnegative().nullable().default(null),
+      inspectionOutcome: z.enum(["pass", "fail", "partial", "not_recorded"]).default("not_recorded"),
+      inspectionNote: z.string().trim().max(2000).default(""),
+      permissionGrantedBy: z.string().trim().max(160).default(""),
+      shareAnonymised: z.boolean().default(false),
+      createdBy: z.string().trim().min(1, "Name the person recording this outcome.").max(160),
+    }),
+    response: z.object({ id: z.number(), note: z.string() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const db = ctx.db<typeof schema>();
+      const { chain, stages } = await loadProcurementChain(ctx, args.chainId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      await requireCapability(ctx, "author_cost");
+      const delivery = stages.find((s) => s.stage === "delivery");
+      if (!delivery || delivery.status !== "done")
+        throw new Error("Record the delivery stage first — an outcome needs a delivered item.");
+      const [existing] = await db.select().from(schema.procurementOutcomes)
+        .where(eq(schema.procurementOutcomes.chainId, chain.id));
+      if (existing) throw new Error("This chain already has an outcome on record — it is not recorded twice.");
+      /* Direct handler calls (probes) bypass zod defaults. */
+      const permissionGrantedBy = (args.permissionGrantedBy ?? "").trim();
+      const inspectionNote = (args.inspectionNote ?? "").trim();
+      if (args.shareAnonymised && !permissionGrantedBy)
+        throw new Error("Sharing anonymised learning needs the name of the person who gave permission — name them, or leave sharing off.");
+      const p = await guardProject(ctx, chain.projectId);
+      const [row] = await db.insert(schema.procurementOutcomes).values({
+        chainId: chain.id, projectId: chain.projectId, material: chain.itemName,
+        region: (p.location.split(",")[0] ?? "").trim() || p.country,
+        country: p.country,
+        quotedAmount: args.quotedAmount, actualAmount: args.actualAmount,
+        currency: p.currency,
+        promisedDeliveryDays: args.promisedDeliveryDays,
+        actualDeliveryDays: args.actualDeliveryDays,
+        inspectionOutcome: args.inspectionOutcome,
+        inspectionNote,
+        permissionGrantedBy,
+        shareAnonymised: args.shareAnonymised,
+        createdBy: args.createdBy,
+      }).returning();
+      if (!row) throw new Error("Couldn't record the outcome.");
+      await logActivity(ctx, chain.projectId, "Procurement outcome recorded", chain.itemName,
+        `Recorded by ${args.createdBy}${args.shareAnonymised ? ` — shared anonymised with permission from ${permissionGrantedBy}` : " — kept to this project only, not shared into learning"}.`,
+        { division: "build", entityType: "procurement", entityId: chain.id });
+      ctx.invalidateQueries();
+      return {
+        id: row.id,
+        note: args.shareAnonymised
+          ? "Outcome recorded and shared as one anonymised record into learning — no supplier or project name travels with it."
+          : "Outcome recorded for this project only. It is counted nowhere in learning, because no permission to share it was recorded.",
+      };
+    },
+  }),
+
+  getRegionalPrices: defineAction({
+    description:
+      "Regional price and supplier visibility from recorded observations only: the prices recorded for one region, each with its material, supplier, source, source type, verification status and date — the price history for that region. A region with no recorded prices returns an empty list and says so; nothing is estimated or invented.",
+    request: z.object({
+      projectId: z.number().int(),
+      region: z.string().trim().max(160).default(""),
+    }),
+    response: z.object({
+      region: z.string(),
+      regions: z.array(z.string()),
+      message: z.string(),
+      prices: z.array(z.object({
+        id: z.number(), material: z.string(), productName: z.string(), brand: z.string(),
+        unit: z.string(), price: z.number(), priceLow: z.number().nullable(),
+        priceHigh: z.number().nullable(), currency: z.string(), supplier: z.string(),
+        source: z.string(), sourceType: z.string(), verificationStatus: z.string(),
+        priceDate: z.string(), city: z.string(), region: z.string(),
+      })),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const p = await guardProject(ctx, args.projectId);
+      const db = ctx.db<typeof schema>();
+      const projectRegion = (p.location.split(",")[0] ?? "").trim() || p.country || "Region not recorded";
+      const rows = await db.select().from(schema.materialPrices)
+        .where(eq(schema.materialPrices.workspaceKey, p.workspaceKey))
+        .orderBy(desc(schema.materialPrices.priceDate));
+      const regions = [...new Set([
+        projectRegion,
+        ...rows.map((x) => x.region).filter(Boolean),
+        ...rows.map((x) => x.city).filter(Boolean),
+      ])];
+      const region = (args.region ?? "").trim() || projectRegion;
+      const prices = rows.filter((x) => x.region === region || x.city === region
+        || (p.country && x.country === p.country && region === p.country));
+      return {
+        region, regions,
+        message: prices.length
+          ? `${prices.length} recorded price observation${prices.length === 1 ? "" : "s"} for ${region} — newest first, each with its source and date.`
+          : `No prices recorded for ${region} yet — record a sourced quotation or price observation in Connect and it will appear here. Nothing is estimated.`,
+        prices: prices.slice(0, 100).map((x) => ({
+          id: x.id, material: x.material, productName: x.productName, brand: x.brand,
+          unit: x.unit, price: x.price, priceLow: x.priceLow, priceHigh: x.priceHigh,
+          currency: x.currency, supplier: x.supplier, source: x.source,
+          sourceType: x.sourceType, verificationStatus: x.verificationStatus,
+          priceDate: x.priceDate, city: x.city, region: x.region,
+        })),
+      };
+    },
+  }),
+
+  getProcurementLearning: defineAction({
+    description:
+      "Learning from procurement outcomes: aggregated, anonymised observations from permissioned records only — actual vs quoted price, delivery time vs promised, and inspection outcome — grouped by material and region. A group is shown only when it holds at least one shared record, the numbers are medians and shares, and no supplier or project name ever appears. This is learning, never a quotation.",
+    request: z.object({}),
+    response: z.object({
+      groups: z.array(z.object({
+        material: z.string(), region: z.string(), records: z.number(), currency: z.string(),
+        medianActualVsQuotedPct: z.number().nullable(), onTimeShare: z.number().nullable(),
+        inspectionPassShare: z.number().nullable(), inspectionRecords: z.number(),
+      })),
+      totalRecords: z.number(),
+      sharedRecords: z.number(),
+      note: z.string(),
+    }),
+    async handler(ctx) {
+      const identity = requireWorkspace(ctx);
+      const db = ctx.db<typeof schema>();
+      const projectIds = (await db.select({ id: schema.projects.id })
+        .from(schema.projects).where(eq(schema.projects.workspaceKey, identity.workspaceKey)))
+        .map((x) => x.id);
+      const rows = projectIds.length
+        ? await db.select().from(schema.procurementOutcomes)
+          .where(inArray(schema.procurementOutcomes.projectId, projectIds))
+        : [];
+      const shared = rows.filter((o) => o.shareAnonymised && o.permissionGrantedBy.trim());
+      return {
+        groups: procurementLearningFromOutcomes(rows),
+        totalRecords: rows.length,
+        sharedRecords: shared.length,
+        note: shared.length
+          ? `Aggregated, anonymised observations from ${shared.length} permissioned procurement record${shared.length === 1 ? "" : "s"} — medians and shares, never a quotation, never a supplier or project name.${rows.length - shared.length ? ` ${rows.length - shared.length} outcome${rows.length - shared.length === 1 ? " is" : "s are"} kept to ${rows.length - shared.length === 1 ? "its" : "their"} project only and counted nowhere.` : ""}`
+          : "No permissioned procurement outcomes on record yet — record an outcome with permission to share it anonymised, and learning will appear here. Nothing is shown from records that were not shared.",
+      };
+    },
+  }),
+
+  /* ---------------------------------------------------------------- */
+  /* Global Phase 5 — Project Coordination and Collaboration.          */
+  /* The AI Project Director in full (complete update + ranked         */
+  /* priorities, priorities become named tasks, never approvals);      */
+  /* professional collaboration (team roles, invitations and grants,   */
+  /* approvals with a named decision trail, one coordination feed —    */
+  /* a person appears only when a real record exists); and offline-    */
+  /* first field work (offline packs, queued offline changes, sync     */
+  /* with explicit conflict resolution — never a silent overwrite).    */
+  /* ---------------------------------------------------------------- */
+
+  getDirectorFull: defineAction({
+    description:
+      "The AI Project Director in full for one project: the complete update (stage, design progress, outstanding drawings, pending engineering reviews, outstanding approvals, budget, procurement, construction progress, major risks, upcoming deadlines, decisions) computed live from the record, the full ranked list of what to address first (urgency, dependencies, consequences, reason, proposed action, owning specialist agent), the stored briefings, and the tasks each priority became. The Director proposes — it never approves engineering work, issues construction instructions, or makes a consequential project change.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      projectId: z.number(),
+      currency: z.string(),
+      headline: z.string(),
+      sections: z.array(z.object({ heading: z.string(), lines: z.array(z.string()) })),
+      priorities: z.array(z.object({
+        title: z.string(), division: z.string(), agent: z.string(), reason: z.string(),
+        action: z.string(), urgency: z.number(), dependency: z.string(),
+      })),
+      briefings: z.array(z.object({
+        id: z.number(), kind: z.enum(["complete_update", "priorities"]), title: z.string(),
+        generatedBy: z.string(), createdAt: z.string(),
+      })),
+      priorityTasks: z.array(z.object({
+        id: z.number(), briefingId: z.number(), priorityTitle: z.string(),
+        priorityUrgency: z.number(), agent: z.string(), taskId: z.number(),
+        taskTitle: z.string(), assignee: z.string(), taskDone: z.boolean(),
+        createdBy: z.string(), createdAt: z.string(),
+      })),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const p = await guardProject(ctx, args.projectId);
+      const db = ctx.db<typeof schema>();
+      const r = await loadProjectRecords(ctx, args.projectId);
+      const today = todayStr();
+      const update = buildDirectorUpdate(p, r, today);
+      const priorities = buildDirectorPriorities(p, r, today);
+      const [briefingRows, linkRows] = await Promise.all([
+        db.select().from(schema.directorBriefings).where(eq(schema.directorBriefings.projectId, p.id)).orderBy(desc(schema.directorBriefings.id)).limit(6),
+        db.select().from(schema.directorPriorityTasks).where(eq(schema.directorPriorityTasks.projectId, p.id)).orderBy(desc(schema.directorPriorityTasks.id)),
+      ]);
+      const priorityTasks = [];
+      for (const link of linkRows) {
+        const [task] = await db.select().from(schema.tasks).where(eq(schema.tasks.id, link.taskId));
+        if (!task) continue; // task deleted elsewhere — no dangling link is shown
+        priorityTasks.push({
+          id: link.id, briefingId: link.briefingId, priorityTitle: link.priorityTitle,
+          priorityUrgency: link.priorityUrgency, agent: link.agent, taskId: task.id,
+          taskTitle: task.title, assignee: task.assignee, taskDone: task.done,
+          createdBy: link.createdBy, createdAt: link.createdAt.toISOString(),
+        });
+      }
+      return {
+        projectId: p.id, currency: p.currency,
+        headline: update.headline, sections: update.sections, priorities,
+        briefings: briefingRows.map((b) => ({
+          id: b.id, kind: b.kind, title: b.title,
+          generatedBy: b.generatedBy, createdAt: b.createdAt.toISOString(),
+        })),
+        priorityTasks,
+      };
+    },
+  }),
+
+  createTaskFromDirectorPriority: defineAction({
+    description:
+      "Turns one AI Project Director priority into a project task with a named owner. The Director proposes and the task is ordinary work — this approves nothing, instructs no construction, and changes no model, BOQ line or drawing. One priority in one briefing makes one task; a second task for the same priority is refused.",
+    request: z.object({
+      briefingId: z.number().int(),
+      priorityTitle: z.string().trim().min(1).max(300),
+      assignee: z.string().trim().min(1, "Name the task owner — who is going to do this?").max(120),
+      dueDate: dateStr.nullable().default(null),
+      createdBy: z.string().trim().min(1, "Who is turning this priority into a task?").max(120),
+    }),
+    response: z.object({ taskId: z.number(), title: z.string(), division: z.string(), note: z.string() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const briefing = await guardEntity(ctx, "directorBriefings", args.briefingId) as unknown as typeof schema.directorBriefings.$inferSelect;
+      requireWriteAccess(ctx, { allowApprover: true });
+      if (!args.assignee.trim()) throw new Error("Name the task owner — who is going to do this?");
+      if (!args.createdBy.trim()) throw new Error("Who is turning this priority into a task? Name the person.");
+      const db = ctx.db<typeof schema>();
+      const [existing] = await db.select().from(schema.directorPriorityTasks)
+        .where(and(
+          eq(schema.directorPriorityTasks.briefingId, args.briefingId),
+          eq(schema.directorPriorityTasks.priorityTitle, args.priorityTitle.trim()),
+        ));
+      if (existing)
+        throw new Error("That priority already has a task from this briefing — open it instead of making a second one.");
+      // The priority as the Director stated it: from the stored briefing
+      // when it is a priorities briefing, otherwise from the live record.
+      let priority: DirectorPriority | undefined;
+      if (briefing.kind === "priorities") {
+        const stored = parseJsonObject(briefing.payload);
+        const list = stored?.priorities;
+        if (Array.isArray(list))
+          priority = (list as DirectorPriority[]).find((x) => x.title === args.priorityTitle.trim());
+      }
+      if (!priority) {
+        const p = await guardProject(ctx, briefing.projectId);
+        const r = await loadProjectRecords(ctx, briefing.projectId);
+        priority = buildDirectorPriorities(p, r, todayStr()).find((x) => x.title === args.priorityTitle.trim());
+      }
+      if (!priority)
+        throw new Error("That priority is no longer on the Director's current list — generate a fresh briefing and use the priority it lists.");
+      const [task] = await db.insert(schema.tasks).values({
+        projectId: briefing.projectId, division: priority.division, title: priority.title,
+        priority: priority.urgency >= 85 ? "high" : priority.urgency >= 70 ? "normal" : "low",
+        dueDate: args.dueDate, assignee: args.assignee,
+      }).returning();
+      if (!task) throw new Error("Couldn't make a task from that priority.");
+      await db.insert(schema.directorPriorityTasks).values({
+        projectId: briefing.projectId, briefingId: briefing.id,
+        priorityTitle: priority.title, priorityUrgency: priority.urgency,
+        agent: priority.agent, division: priority.division,
+        taskId: task.id, createdBy: args.createdBy,
+      });
+      await logActivity(ctx, briefing.projectId, "Director priority became a task", priority.title,
+        `Owner: ${args.assignee} · by ${args.createdBy} · ${priority.agent} agent, urgency ${priority.urgency} — a proposal, not an approval`,
+        { division: "intelligence", entityType: "task", entityId: task.id });
+      ctx.invalidateQueries();
+      return {
+        taskId: task.id, title: priority.title, division: priority.division,
+        note: `Task created for ${args.assignee}. The Director proposed it — it approves nothing and instructs no construction work. The work itself still needs its owner to do it, and anything engineering or construction still needs a named approver.`,
+      };
+    },
+  }),
+
+  getCoordination: defineAction({
+    description:
+      "Professional collaboration for one project, in one read: the team as recorded (name, role, firm, access role — nobody appears who was not added), the invitations and their real access grants (draft/declined/revoked grant nothing), the approvals with who decided what and when, the decisions with their owners, the review-comment tasks, the roles-and-permissions matrix, and the coordination feed — who did what, when — from the audit trail. No fake collaborators: a person appears only when a real record exists.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      projectId: z.number(),
+      team: z.array(z.object({
+        id: z.number(), name: z.string(), role: z.string(), firm: z.string(),
+        contact: z.string(), division: z.string(),
+        accessRole: z.enum(["viewer", "contributor", "approver", "admin"]),
+        openTasks: z.number(), doneTasks: z.number(),
+      })),
+      invitations: z.array(z.object({
+        id: z.number(), name: z.string(), email: z.string(), organisation: z.string(),
+        role: z.string(), status: z.enum(["draft", "sent", "accepted", "declined", "revoked"]),
+        collaboratorType: z.enum(["internal", "external"]),
+        accessLevel: z.enum(["viewer", "contributor", "approver", "admin"]),
+        grantStatus: z.enum(["pending", "active", "revoked", "none"]),
+        sentDate: z.string().nullable(), createdAt: z.string(),
+      })),
+      approvals: z.array(z.object({
+        id: z.number(), division: z.string(), title: z.string(), requestedFrom: z.string(),
+        status: z.enum(["pending", "approved", "changes_requested", "rejected"]),
+        dueDate: z.string().nullable(), decisionNotes: z.string(), decidedBy: z.string(),
+        decidedAt: z.string().nullable(), createdAt: z.string(),
+      })),
+      decisions: z.array(z.object({
+        id: z.number(), division: z.string(), title: z.string(),
+        status: z.enum(["proposed", "approved", "rejected", "superseded"]),
+        decidedBy: z.string(), decidedAt: z.string().nullable(),
+        responsiblePerson: z.string(), decision: z.string(), createdAt: z.string(),
+      })),
+      reviewCommentTasks: z.array(z.object({
+        commentId: z.number(), taskId: z.number(), taskTitle: z.string(),
+        assignee: z.string(), taskDone: z.boolean(), resolvedBy: z.string(),
+      })),
+      roles: z.array(z.string()),
+      capabilities: z.array(z.object({
+        capability: z.string(), label: z.string(), roles: z.array(z.string()),
+      })),
+      feed: z.array(z.object({
+        id: z.number(), actor: z.string(), action: z.string(), entity: z.string(),
+        detail: z.string(), division: z.string(), createdAt: z.string(),
+      })),
+      counts: z.object({
+        pendingApprovals: z.number(), pendingDecisions: z.number(),
+        openTasks: z.number(), invitationsOut: z.number(), grantsActive: z.number(),
+      }),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      const db = ctx.db<typeof schema>();
+      const r = await loadProjectRecords(ctx, args.projectId);
+      const [invRows, grantRows, linkRows] = await Promise.all([
+        db.select().from(schema.invitations).where(eq(schema.invitations.projectId, args.projectId)).orderBy(desc(schema.invitations.id)),
+        db.select().from(schema.projectAccess).where(eq(schema.projectAccess.projectId, args.projectId)).orderBy(desc(schema.projectAccess.id)),
+        db.select().from(schema.reviewCommentTasks).where(eq(schema.reviewCommentTasks.projectId, args.projectId)).orderBy(desc(schema.reviewCommentTasks.id)),
+      ]);
+      const reviewCommentTasks = [];
+      for (const link of linkRows) {
+        const [task] = await db.select().from(schema.tasks).where(eq(schema.tasks.id, link.taskId));
+        if (!task) continue;
+        reviewCommentTasks.push({
+          commentId: link.reviewCommentId, taskId: task.id, taskTitle: task.title,
+          assignee: task.assignee, taskDone: task.done, resolvedBy: link.resolvedBy,
+        });
+      }
+      return {
+        projectId: args.projectId,
+        team: r.team.map((m) => ({
+          id: m.id, name: m.name, role: m.role, firm: m.firm, contact: m.contact,
+          division: m.division, accessRole: m.accessRole,
+          openTasks: r.tasks.filter((t) => t.assignee === m.name && !t.done).length,
+          doneTasks: r.tasks.filter((t) => t.assignee === m.name && t.done).length,
+        })),
+        invitations: invRows.map((i) => ({
+          id: i.id, name: i.name, email: i.email, organisation: i.organisation,
+          role: i.role, status: i.status, collaboratorType: i.collaboratorType,
+          accessLevel: i.accessLevel,
+          grantStatus: grantRows.find((g) => g.invitationId === i.id)?.status ?? "none" as const,
+          sentDate: i.sentDate, createdAt: i.createdAt.toISOString(),
+        })),
+        approvals: r.appr.map((a) => ({
+          id: a.id, division: a.division, title: a.title, requestedFrom: a.requestedFrom,
+          status: a.status, dueDate: a.dueDate, decisionNotes: a.decisionNotes,
+          decidedBy: a.decidedBy,
+          decidedAt: a.decidedAt ? a.decidedAt.toISOString() : null,
+          createdAt: a.createdAt.toISOString(),
+        })),
+        decisions: r.decisions.map((d) => ({
+          id: d.id, division: d.division, title: d.title, status: d.status,
+          decidedBy: d.decidedBy,
+          decidedAt: d.decidedAt ? d.decidedAt.toISOString() : null,
+          responsiblePerson: d.responsiblePerson, decision: d.decision,
+          createdAt: d.createdAt.toISOString(),
+        })),
+        reviewCommentTasks,
+        roles: [...MATRIX_ROLES],
+        capabilities: Object.entries(CAPABILITY_DEFAULTS).map(([capability, roles]) => ({
+          capability, label: CAPABILITY_LABELS[capability] ?? capability, roles: [...roles],
+        })),
+        feed: r.activity.slice(0, 40).map((a) => ({
+          id: a.id, actor: a.actor, action: a.action, entity: a.entity,
+          detail: a.detail, division: a.division, createdAt: a.createdAt.toISOString(),
+        })),
+        counts: {
+          pendingApprovals: r.appr.filter((a) => a.status === "pending").length,
+          pendingDecisions: r.decisions.filter((d) => d.status === "proposed").length,
+          openTasks: r.tasks.filter((t) => !t.done).length,
+          invitationsOut: invRows.filter((i) => i.status === "sent" || i.status === "accepted").length,
+          grantsActive: grantRows.filter((g) => g.status === "active").length,
+        },
+      };
+    },
+  }),
+
+  getOfflineWork: defineAction({
+    description:
+      "Offline-first field work for one project: the offline packs on record (who took what to site, when), the queued offline changes and their sync state, the open conflicts with both versions, and what is available to pack — plus the honest scope of what works offline in this browser version, what needs a connection, and what needs the native app.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      projectId: z.number(),
+      packs: z.array(z.object({
+        id: z.number(), createdBy: z.string(), createdAt: z.string(),
+        documents: z.number(), openTasks: z.number(), fieldRecords: z.number(), note: z.string(),
+      })),
+      changes: z.array(z.object({
+        id: z.number(), recordKind: z.enum(["task", "field_record"]), recordId: z.number().nullable(),
+        action: z.enum(["create", "update"]), status: z.enum(["queued", "synced", "conflict", "resolved"]),
+        payload: z.string(), baseVersion: z.string(), onlineVersion: z.string(),
+        offlineBy: z.string(), offlineAt: z.string().nullable(),
+        onlineBy: z.string(), onlineAt: z.string().nullable(),
+        resolvedBy: z.string(), resolvedAt: z.string().nullable(),
+        resolution: z.enum(["kept_offline", "kept_online"]).nullable(),
+        resolutionNote: z.string(), createdAt: z.string(),
+      })),
+      available: z.object({ documents: z.number(), openTasks: z.number(), fieldRecords: z.number() }),
+      scope: z.object({
+        worksOffline: z.array(z.string()),
+        needsConnection: z.array(z.string()),
+        needsNativeApp: z.array(z.string()),
+      }),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      const db = ctx.db<typeof schema>();
+      const r = await loadProjectRecords(ctx, args.projectId);
+      const [packRows, changeRows] = await Promise.all([
+        db.select().from(schema.offlinePacks).where(eq(schema.offlinePacks.projectId, args.projectId)).orderBy(desc(schema.offlinePacks.id)).limit(5),
+        db.select().from(schema.offlineChanges).where(eq(schema.offlineChanges.projectId, args.projectId)).orderBy(desc(schema.offlineChanges.id)).limit(50),
+      ]);
+      return {
+        projectId: args.projectId,
+        packs: packRows.map((p) => ({
+          id: p.id, createdBy: p.createdBy, createdAt: p.createdAt.toISOString(),
+          documents: parseJsonArray(p.documentIds).length,
+          openTasks: parseJsonArray(p.taskIds).length,
+          fieldRecords: parseJsonArray(p.fieldRecordIds).length,
+          note: p.note,
+        })),
+        changes: changeRows.map((c) => ({
+          id: c.id, recordKind: c.recordKind, recordId: c.recordId, action: c.action,
+          status: c.status, payload: c.payload, baseVersion: c.baseVersion,
+          onlineVersion: c.onlineVersion, offlineBy: c.offlineBy,
+          offlineAt: c.offlineAt ? c.offlineAt.toISOString() : null,
+          onlineBy: c.onlineBy,
+          onlineAt: c.onlineAt ? c.onlineAt.toISOString() : null,
+          resolvedBy: c.resolvedBy,
+          resolvedAt: c.resolvedAt ? c.resolvedAt.toISOString() : null,
+          resolution: c.resolution, resolutionNote: c.resolutionNote,
+          createdAt: c.createdAt.toISOString(),
+        })),
+        available: {
+          documents: r.docs.length,
+          openTasks: r.tasks.filter((t) => !t.done).length,
+          fieldRecords: r.field.length,
+        },
+        scope: {
+          worksOffline: [
+            "Field records (daily logs, inspections, punch items, submittals) — written on the phone with no signal, queued on the phone, synced when you tap Sync.",
+            "Task updates — marking a task done while offline is queued and synced with a conflict check against the live record.",
+            "The offline pack manifest — the list of drawings, tasks and field records taken to site, so everyone can see what the site team was working from.",
+            "Lightweight views — the 2.5D exploded view and plan snapshots are small files that open on a low-bandwidth connection; they are previews of the model, not the full 3D.",
+          ],
+          needsConnection: [
+            "Uploading site photos — they need signal; the written record does not.",
+            "Invitations, approvals and payments — decided online and recorded with a named person.",
+            "Live client review and the Director's briefings — computed from the live project record.",
+          ],
+          needsNativeApp: [
+            "True offline opening of document files themselves — in this browser version documents open when you have a connection. The native app will cache the pack's files on the device.",
+            "Instant background sync — in this browser version sync happens when you tap Sync after reconnecting; nothing syncs silently in the background.",
+          ],
+        },
+      };
+    },
+  }),
+
+  createOfflinePack: defineAction({
+    description:
+      "Records an offline pack for one project: the manifest of what one named person took to site — every document, every open task and every field record on the project at that moment. The pack is the manifest; it does not copy the files offline in this browser version, and it says so.",
+    request: z.object({
+      projectId: z.number().int(),
+      createdBy: z.string().trim().min(1, "Who is taking this pack to site?").max(120),
+      note: z.string().trim().max(500).default(""),
+    }),
+    response: z.object({
+      id: z.number(), documents: z.number(), openTasks: z.number(), fieldRecords: z.number(), note: z.string(),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      if (!args.createdBy.trim()) throw new Error("Who is taking this pack to site? Name the person.");
+      const db = ctx.db<typeof schema>();
+      const r = await loadProjectRecords(ctx, args.projectId);
+      const documentIds = r.docs.map((d) => d.id);
+      const taskIds = r.tasks.filter((t) => !t.done).map((t) => t.id);
+      const fieldRecordIds = r.field.map((f) => f.id);
+      const [row] = await db.insert(schema.offlinePacks).values({
+        projectId: args.projectId, createdBy: args.createdBy,
+        documentIds: JSON.stringify(documentIds),
+        taskIds: JSON.stringify(taskIds),
+        fieldRecordIds: JSON.stringify(fieldRecordIds),
+        note: args.note,
+      }).returning();
+      if (!row) throw new Error("Couldn't save the offline pack.");
+      await logActivity(ctx, args.projectId, "Offline pack saved",
+        `${documentIds.length} documents, ${taskIds.length} open tasks, ${fieldRecordIds.length} field records`,
+        `Packed by ${args.createdBy}${args.note ? ` — ${args.note}` : ""}`,
+        { division: "build", entityType: "offline-pack", entityId: row.id });
+      ctx.invalidateQueries();
+      return {
+        id: row.id, documents: documentIds.length, openTasks: taskIds.length,
+        fieldRecords: fieldRecordIds.length,
+        note: "Pack manifest saved. In this browser version the files themselves still need a connection to open — the written field records and task updates are what truly work offline on the phone.",
+      };
+    },
+  }),
+
+  queueOfflineChange: defineAction({
+    description:
+      "Queues one change made while offline: a task update, or a field record (new, or an update to one). The payload is the change; the base version is the record as the offline editor saw it, and the sync compares the live record against it — so a record that moved online becomes a conflict, never a silent overwrite. Task creation is not queued offline: a new task is created online, where its owner and division are recorded at once.",
+    request: z.object({
+      projectId: z.number().int(),
+      recordKind: z.enum(["task", "field_record"]),
+      recordId: z.number().int().nullable().default(null),
+      action: z.enum(["create", "update"]),
+      payload: z.string().trim().min(2, "The change itself is missing.").max(20000),
+      baseVersion: z.string().trim().max(20000).default("null"),
+      offlineBy: z.string().trim().min(1, "Who made this change offline?").max(120),
+      offlineAt: z.string().trim().min(1, "When was it made offline?").max(40),
+    }),
+    response: z.object({ id: z.number(), status: z.enum(["queued"]) }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      if (!args.offlineBy.trim()) throw new Error("Who made this change offline? Name the person.");
+      const offlineAt = new Date(args.offlineAt);
+      if (Number.isNaN(offlineAt.getTime())) throw new Error("When was it made offline? Give a real date and time.");
+      const payload = parseJsonObject(args.payload);
+      if (!payload) throw new Error("The change could not be read — it must be one record's new values.");
+      const base = args.baseVersion === "null" ? null : parseJsonObject(args.baseVersion);
+      if (args.baseVersion !== "null" && !base) throw new Error("The base version could not be read — it must be the record as it was seen offline.");
+      const db = ctx.db<typeof schema>();
+      if (args.recordKind === "task") {
+        if (args.action !== "update" || args.recordId == null)
+          throw new Error("Only a task update can be queued offline — create the task online, where its owner and division are recorded at once.");
+        await guardEntity(ctx, "tasks", args.recordId);
+        if (base == null) throw new Error("A task update needs its base version — the task as it was seen offline — or the sync cannot tell whether it moved online.");
+      } else {
+        if (args.action === "create") {
+          if (args.recordId != null) throw new Error("A new field record has no record yet — leave its id blank.");
+          if (!["daily_log", "inspection", "punch", "submittal"].includes(String(payload.kind ?? "")))
+            throw new Error("A field record needs a kind — daily log, inspection, punch item or submittal.");
+          if (!String(payload.title ?? "").trim()) throw new Error("A field record needs a title.");
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(String(payload.date ?? ""))) throw new Error("A field record needs a real date (YYYY-MM-DD).");
+        } else {
+          if (args.recordId == null) throw new Error("Which field record was updated offline? Its id is missing.");
+          await guardEntity(ctx, "fieldRecords", args.recordId);
+          if (base == null) throw new Error("A field record update needs its base version — the record as it was seen offline.");
+        }
+      }
+      const [row] = await db.insert(schema.offlineChanges).values({
+        projectId: args.projectId, recordKind: args.recordKind, recordId: args.recordId,
+        action: args.action, payload: args.payload,
+        baseVersion: args.baseVersion, offlineBy: args.offlineBy, offlineAt,
+      }).returning();
+      if (!row) throw new Error("Couldn't queue the offline change.");
+      ctx.invalidateQueries();
+      return { id: row.id, status: "queued" as const };
+    },
+  }),
+
+  syncOfflineChange: defineAction({
+    description:
+      "Syncs one queued offline change into the project record. A new field record is filed as a new record. An update applies only when the live record still matches the base version the offline editor saw; when it moved online, the change is held as a conflict with BOTH versions on record and a named person resolves it — the offline change is never applied over the online one silently.",
+    request: z.object({
+      id: z.number().int(),
+      syncedBy: z.string().trim().min(1, "Who is syncing this?").max(120),
+    }),
+    response: z.object({
+      id: z.number(), status: z.enum(["synced", "conflict"]),
+      note: z.string(), recordId: z.number().nullable(),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      if (!args.syncedBy.trim()) throw new Error("Who is syncing this? Name the person.");
+      const change = await guardEntity(ctx, "offlineChanges", args.id) as unknown as typeof schema.offlineChanges.$inferSelect;
+      requireWriteAccess(ctx, { allowApprover: true });
+      if (change.status === "synced" || change.status === "resolved")
+        throw new Error("That change is already synced — syncing it again would file it twice.");
+      if (change.status === "conflict")
+        throw new Error("That change has a conflict — resolve it first; syncing over a conflict would hide it.");
+      const db = ctx.db<typeof schema>();
+      const payload = parseJsonObject(change.payload) ?? {};
+      const base = change.baseVersion === "null" ? null : parseJsonObject(change.baseVersion);
+      const markConflict = async (onlineVersion: string, onlineBy: string, onlineAt: Date | null, why: string) => {
+        await db.update(schema.offlineChanges).set({
+          status: "conflict", onlineVersion, onlineBy, onlineAt,
+        }).where(eq(schema.offlineChanges.id, change.id));
+        await logActivity(ctx, change.projectId, "Offline sync conflict flagged",
+          `${change.recordKind} #${change.recordId ?? "new"} — offline by ${change.offlineBy}, online ${why}`,
+          "Both versions are held on the change. A named person chooses which one stands — nothing is overwritten.",
+          { division: "build", entityType: "offline-change", entityId: change.id });
+        ctx.invalidateQueries();
+        return { id: change.id, status: "conflict" as const, note: `Held as a conflict — the record moved online (${why}). Both versions are shown; a named person chooses which one stands.`, recordId: change.recordId };
+      };
+      if (change.recordKind === "field_record" && change.action === "create") {
+        const [row] = await db.insert(schema.fieldRecords).values({
+          projectId: change.projectId,
+          kind: payload.kind as "daily_log" | "inspection" | "punch" | "submittal",
+          title: String(payload.title ?? ""),
+          date: String(payload.date ?? ""),
+          status: String(payload.status ?? "open"),
+          location: String(payload.location ?? ""),
+          assignee: String(payload.assignee ?? ""),
+          weather: String(payload.weather ?? ""),
+          crew: typeof payload.crew === "number" ? payload.crew : null,
+          detail: String(payload.detail ?? ""),
+          documentId: typeof payload.documentId === "number" ? payload.documentId : null,
+          roomId: typeof payload.roomId === "number" ? payload.roomId : null,
+        }).returning();
+        if (!row) throw new Error("Couldn't file the offline field record.");
+        await db.update(schema.offlineChanges).set({
+          status: "synced", syncedAt: new Date(), recordId: row.id,
+        }).where(eq(schema.offlineChanges.id, change.id));
+        await logActivity(ctx, change.projectId, "Offline field record synced",
+          `${row.title} — recorded offline by ${change.offlineBy}, synced by ${args.syncedBy}`,
+          "", { division: "build", entityType: "field-record", entityId: row.id });
+        ctx.invalidateQueries();
+        return { id: change.id, status: "synced" as const, note: `Filed as field record #${row.id}.`, recordId: row.id };
+      }
+      if (change.recordKind === "task") {
+        const [task] = await db.select().from(schema.tasks).where(eq(schema.tasks.id, change.recordId!));
+        if (!task) return markConflict("null", "", null, "deleted online since the offline copy was taken");
+        if (!base || !offlineBaseMatches("task", base, offlineTaskState(task))) {
+          const last = await lastOnlineActor(ctx, "task", task.id);
+          return markConflict(JSON.stringify(offlineTaskState(task)), last.by, last.at, "changed online since the offline copy was taken");
+        }
+        await db.update(schema.tasks).set({
+          done: typeof payload.done === "boolean" ? payload.done : task.done,
+          assignee: typeof payload.assignee === "string" ? payload.assignee : task.assignee,
+        }).where(eq(schema.tasks.id, task.id));
+        await db.update(schema.offlineChanges).set({ status: "synced", syncedAt: new Date() })
+          .where(eq(schema.offlineChanges.id, change.id));
+        await logActivity(ctx, change.projectId, "Offline task update synced",
+          `${task.title} — recorded offline by ${change.offlineBy}, synced by ${args.syncedBy}`,
+          "", { division: "build", entityType: "task", entityId: task.id });
+        ctx.invalidateQueries();
+        return { id: change.id, status: "synced" as const, note: "Applied — the live record had not moved since the offline copy.", recordId: task.id };
+      }
+      const [rec] = await db.select().from(schema.fieldRecords).where(eq(schema.fieldRecords.id, change.recordId!));
+      if (!rec) return markConflict("null", "", null, "deleted online since the offline copy was taken");
+      if (!base || !offlineBaseMatches("field_record", base, offlineFieldState(rec))) {
+        const last = await lastOnlineActor(ctx, "field-record", rec.id);
+        return markConflict(JSON.stringify(offlineFieldState(rec)), last.by, last.at, "changed online since the offline copy was taken");
+      }
+      await db.update(schema.fieldRecords).set({
+        title: typeof payload.title === "string" && payload.title.trim() ? payload.title : rec.title,
+        status: typeof payload.status === "string" && payload.status.trim() ? payload.status : rec.status,
+        location: typeof payload.location === "string" ? payload.location : rec.location,
+        assignee: typeof payload.assignee === "string" ? payload.assignee : rec.assignee,
+        detail: typeof payload.detail === "string" ? payload.detail : rec.detail,
+      }).where(eq(schema.fieldRecords.id, rec.id));
+      await db.update(schema.offlineChanges).set({ status: "synced", syncedAt: new Date() })
+        .where(eq(schema.offlineChanges.id, change.id));
+      await logActivity(ctx, change.projectId, "Offline field update synced",
+        `${rec.title} — recorded offline by ${change.offlineBy}, synced by ${args.syncedBy}`,
+        "", { division: "build", entityType: "field-record", entityId: rec.id });
+      ctx.invalidateQueries();
+      return { id: change.id, status: "synced" as const, note: "Applied — the live record had not moved since the offline copy.", recordId: rec.id };
+    },
+  }),
+
+  resolveOfflineConflict: defineAction({
+    description:
+      "Resolves an offline sync conflict by a named person: keep the offline version (it is applied to the live record — or re-created when the record was deleted online) or keep the online version (the offline change is set aside, not applied). The choice, who made it and when are recorded on the change, with both versions kept, so the decision can be audited.",
+    request: z.object({
+      id: z.number().int(),
+      resolution: z.enum(["kept_offline", "kept_online"]),
+      resolvedBy: z.string().trim().min(1, "Who is resolving this conflict?").max(120),
+      note: z.string().trim().max(500).default(""),
+    }),
+    response: z.object({ id: z.number(), status: z.enum(["resolved"]), resolution: z.enum(["kept_offline", "kept_online"]), note: z.string() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      if (!args.resolvedBy.trim()) throw new Error("Who is resolving this conflict? Name the person.");
+      const change = await guardEntity(ctx, "offlineChanges", args.id) as unknown as typeof schema.offlineChanges.$inferSelect;
+      requireWriteAccess(ctx, { allowApprover: true });
+      if (change.status !== "conflict")
+        throw new Error("That change has no conflict to resolve — only a held conflict can be resolved.");
+      const db = ctx.db<typeof schema>();
+      const payload = parseJsonObject(change.payload) ?? {};
+      const base = change.baseVersion === "null" ? null : parseJsonObject(change.baseVersion);
+      let note = "";
+      if (args.resolution === "kept_offline") {
+        if (change.recordKind === "task") {
+          const [task] = change.recordId != null
+            ? await db.select().from(schema.tasks).where(eq(schema.tasks.id, change.recordId))
+            : [];
+          if (task) {
+            await db.update(schema.tasks).set({
+              done: typeof payload.done === "boolean" ? payload.done : task.done,
+              assignee: typeof payload.assignee === "string" ? payload.assignee : task.assignee,
+            }).where(eq(schema.tasks.id, task.id));
+            note = `Offline version kept — ${task.title} now ${typeof payload.done === "boolean" && payload.done ? "done" : "open"}${typeof payload.assignee === "string" && payload.assignee ? `, owner ${payload.assignee}` : ""}.`;
+          } else {
+            const [recreated] = await db.insert(schema.tasks).values({
+              projectId: change.projectId,
+              division: String(base?.division ?? "build"),
+              title: String(base?.title ?? "Task re-created from an offline change"),
+              priority: "normal", assignee: String(payload.assignee ?? base?.assignee ?? ""),
+              done: typeof payload.done === "boolean" ? payload.done : false,
+            }).returning();
+            if (recreated) {
+              await db.update(schema.offlineChanges).set({ recordId: recreated.id }).where(eq(schema.offlineChanges.id, change.id));
+              note = `Offline version kept — the task had been deleted online, so it was re-created as task #${recreated.id} from the offline change.`;
+            }
+          }
+        } else if (change.action === "create") {
+          const [row] = await db.insert(schema.fieldRecords).values({
+            projectId: change.projectId,
+            kind: payload.kind as "daily_log" | "inspection" | "punch" | "submittal",
+            title: String(payload.title ?? ""),
+            date: String(payload.date ?? ""),
+            status: String(payload.status ?? "open"),
+            location: String(payload.location ?? ""),
+            assignee: String(payload.assignee ?? ""),
+            weather: String(payload.weather ?? ""),
+            crew: typeof payload.crew === "number" ? payload.crew : null,
+            detail: String(payload.detail ?? ""),
+            documentId: typeof payload.documentId === "number" ? payload.documentId : null,
+            roomId: typeof payload.roomId === "number" ? payload.roomId : null,
+          }).returning();
+          if (row) {
+            await db.update(schema.offlineChanges).set({ recordId: row.id }).where(eq(schema.offlineChanges.id, change.id));
+            note = `Offline version kept — filed as field record #${row.id}.`;
+          }
+        } else {
+          const [rec] = change.recordId != null
+            ? await db.select().from(schema.fieldRecords).where(eq(schema.fieldRecords.id, change.recordId))
+            : [];
+          if (rec) {
+            await db.update(schema.fieldRecords).set({
+              title: typeof payload.title === "string" && payload.title.trim() ? payload.title : rec.title,
+              status: typeof payload.status === "string" && payload.status.trim() ? payload.status : rec.status,
+              location: typeof payload.location === "string" ? payload.location : rec.location,
+              assignee: typeof payload.assignee === "string" ? payload.assignee : rec.assignee,
+              detail: typeof payload.detail === "string" ? payload.detail : rec.detail,
+            }).where(eq(schema.fieldRecords.id, rec.id));
+            note = `Offline version kept — ${rec.title} updated from the offline change.`;
+          } else {
+            const [row] = await db.insert(schema.fieldRecords).values({
+              projectId: change.projectId,
+              kind: (typeof payload.kind === "string" ? payload.kind : "daily_log") as "daily_log" | "inspection" | "punch" | "submittal",
+              title: String(payload.title ?? base?.title ?? "Field record re-created from an offline change"),
+              date: String(payload.date ?? base?.date ?? todayStr()),
+              status: String(payload.status ?? base?.status ?? "open"),
+              location: String(payload.location ?? base?.location ?? ""),
+              assignee: String(payload.assignee ?? base?.assignee ?? ""),
+              weather: String(payload.weather ?? ""),
+              crew: typeof payload.crew === "number" ? payload.crew : null,
+              detail: String(payload.detail ?? base?.detail ?? ""),
+              documentId: typeof payload.documentId === "number" ? payload.documentId : null,
+              roomId: typeof payload.roomId === "number" ? payload.roomId : null,
+            }).returning();
+            if (row) {
+              await db.update(schema.offlineChanges).set({ recordId: row.id }).where(eq(schema.offlineChanges.id, change.id));
+              note = `Offline version kept — the record had been deleted online, so it was re-created as field record #${row.id} from the offline change.`;
+            }
+          }
+        }
+      } else {
+        note = "Online version kept — the offline change was set aside and applied to nothing.";
+      }
+      await db.update(schema.offlineChanges).set({
+        status: "resolved", resolution: args.resolution,
+        resolvedBy: args.resolvedBy, resolvedAt: new Date(),
+        resolutionNote: args.note, syncedAt: args.resolution === "kept_offline" ? new Date() : null,
+      }).where(eq(schema.offlineChanges.id, change.id));
+      await logActivity(ctx, change.projectId, "Offline conflict resolved",
+        `${change.recordKind} #${change.recordId ?? "new"} — ${args.resolution === "kept_offline" ? "offline version kept" : "online version kept"} by ${args.resolvedBy}${args.note ? ` — ${args.note}` : ""}`,
+        "Both versions stay on the change record.",
+        { division: "build", entityType: "offline-change", entityId: change.id });
+      ctx.invalidateQueries();
+      return { id: change.id, status: "resolved" as const, resolution: args.resolution, note };
+    },
+  }),
+
+  /* ---------------------------------------------------------------- */
+  /* Global Directive Phase 6 — Building Lifecycle Intelligence.       */
+  /*                                                                     */
+  /* A Building Passport is the secure digital record of one           */
+  /* completed building, drawn from the same project record (model,    */
+  /* drawings, BOQ, procurement chains, approvals, change proposals,  */
+  /* Twin assets and maintenance) and carried into operation after     */
+  /* construction finishes. A document filed in the Passport is        */
+  /* labelled "uploaded, not verified" until a named verifier records  */
+  /* verification with evidence — an uploaded file is never presented  */
+  /* as a verified certificate. Performance data is recorded only as   */
+  /* recorded samples (manual readings, or a named sensor where one    */
+  /* recorded it) with consent, and compared with design expectations  */
+  /* as a prompt to investigate — never as a certified result and      */
+  /* never as a prediction. Lessons from real occupied buildings       */
+  /* surface in the Director's priorities and in Studio, so a future   */
+  /* design can learn from them. No flagship list is published here —  */
+  /* Fatai has not decided five or seven.                              */
+  /* ---------------------------------------------------------------- */
+
+  getLifecycle: defineAction({
+    description:
+      "Building Lifecycle Intelligence for one project: the Building Passport (identity, location, handover, owner/manager — sensitive records only as given), the documents filed in it with their verification state, who has been granted access to which sections, the design expectations, the recorded performance readings with the design-vs-actual comparison, the lessons learned from the occupied building, and what the Passport draws on from the project record (model, drawings, BOQ, procurement, approvals, change proposals, Twin assets and maintenance). Nothing is invented: a project with no Passport, no expectations and no readings says so.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      projectId: z.number(),
+      projectName: z.string(),
+      projectLocation: z.string(),
+      projectType: z.string(),
+      currency: z.string(),
+      passport: z.object({
+        id: z.number(), buildingName: z.string(), address: z.string(), city: z.string(),
+        country: z.string(), handoverDate: z.string().nullable(),
+        status: z.enum(["in_construction", "handed_over", "operating"]),
+        ownerName: z.string(), ownerContact: z.string(), managerName: z.string(),
+        notes: z.string(), createdBy: z.string(), createdAt: z.string(),
+      }).nullable(),
+      documents: z.array(z.object({
+        id: z.number(), documentId: z.number(), documentName: z.string(),
+        documentCategory: z.string(), section: z.string(), sectionLabel: z.string(),
+        verificationStatus: z.enum(["uploaded_not_verified", "verified"]),
+        verifiedBy: z.string(), verifiedAt: z.string().nullable(),
+        verificationEvidence: z.string(), createdAt: z.string(),
+      })),
+      availableDocuments: z.array(z.object({
+        id: z.number(), name: z.string(), category: z.string(), status: z.string(),
+      })),
+      grants: z.array(z.object({
+        id: z.number(), personName: z.string(), email: z.string(),
+        role: z.enum(["facilities_manager", "buyer", "inspector", "owner"]),
+        permittedSections: z.array(z.string()), grantedBy: z.string(),
+        grantedAt: z.string(), expiresAt: z.string().nullable(),
+        status: z.enum(["active", "revoked"]), revokedBy: z.string(),
+        revokedAt: z.string().nullable(),
+      })),
+      expectations: z.array(z.object({
+        id: z.number(), kind: z.string(), metric: z.string(), expectedValue: z.number(),
+        unit: z.string(), basis: z.string(), recordedBy: z.string(), createdAt: z.string(),
+      })),
+      readings: z.array(z.object({
+        id: z.number(), kind: z.string(), kindLabel: z.string(), value: z.number(),
+        unit: z.string(), date: z.string(), source: z.string(), recordedBy: z.string(),
+        notes: z.string(), createdAt: z.string(),
+      })),
+      comparisons: z.array(z.object({
+        expectationId: z.number(), metric: z.string(), kind: z.string(),
+        expectedValue: z.number(), unit: z.string(), basis: z.string(),
+        readingCount: z.number(), average: z.number().nullable(),
+        minimum: z.number().nullable(), maximum: z.number().nullable(),
+        latestDate: z.string().nullable(), delta: z.number().nullable(),
+        reading: z.string(),
+      })),
+      comparisonNote: z.string(),
+      lessons: z.array(z.object({
+        id: z.number(), title: z.string(), detail: z.string(), evidence: z.string(),
+        status: z.enum(["recorded", "applied", "dismissed"]),
+        recordedBy: z.string(), resolvedBy: z.string(), resolvedAt: z.string().nullable(),
+        resolutionNote: z.string(), createdAt: z.string(),
+      })),
+      recordSummary: z.object({
+        spacesModelled: z.number(), modelElements: z.number(), drawings: z.number(),
+        boqLines: z.number(), boqTotal: z.number(), procurementChains: z.number(),
+        approvals: z.number(), approvalsPending: z.number(),
+        changeProposals: z.number(), changeProposalsPending: z.number(),
+        assets: z.number(), maintenanceRecords: z.number(), meterReadings: z.number(),
+        handoverItems: z.number(), handoverItemsReceived: z.number(),
+      }),
+      otherProjectLessons: z.array(z.object({
+        id: z.number(), projectId: z.number(), projectName: z.string(), title: z.string(),
+        detail: z.string(), evidence: z.string(),
+        status: z.enum(["recorded", "applied", "dismissed"]),
+        recordedBy: z.string(), resolutionNote: z.string(), createdAt: z.string(),
+      })),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const p = await guardProject(ctx, args.projectId);
+      const db = ctx.db<typeof schema>();
+      const r = await loadProjectRecords(ctx, args.projectId);
+      const [passportRows, expectationRows, readingRows, lessonRows, chainRows] = await Promise.all([
+        db.select().from(schema.buildingPassports).where(eq(schema.buildingPassports.projectId, p.id)),
+        db.select().from(schema.designExpectations).where(eq(schema.designExpectations.projectId, p.id)).orderBy(desc(schema.designExpectations.id)),
+        db.select().from(schema.performanceReadings).where(eq(schema.performanceReadings.projectId, p.id)).orderBy(desc(schema.performanceReadings.date)),
+        db.select().from(schema.performanceLessons).where(eq(schema.performanceLessons.projectId, p.id)).orderBy(desc(schema.performanceLessons.id)),
+        db.select().from(schema.procurementChains).where(eq(schema.procurementChains.projectId, p.id)),
+      ]);
+      const passport = passportRows[0] ?? null;
+      const [linkRows, grantRows] = passport ? await Promise.all([
+        db.select().from(schema.passportDocuments).where(eq(schema.passportDocuments.passportId, passport.id)).orderBy(desc(schema.passportDocuments.id)),
+        db.select().from(schema.passportAccessGrants).where(eq(schema.passportAccessGrants.passportId, passport.id)).orderBy(desc(schema.passportAccessGrants.id)),
+      ]) : [[], []];
+      const filedDocIds = new Set(linkRows.map((l) => l.documentId));
+      const fmt = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+      const comparisons = expectationRows.map((e) => {
+        const same = readingRows.filter((rd) => rd.kind === e.kind && rd.unit === e.unit);
+        if (same.length === 0)
+          return {
+            expectationId: e.id, metric: e.metric, kind: e.kind,
+            expectedValue: e.expectedValue, unit: e.unit, basis: e.basis,
+            readingCount: 0, average: null, minimum: null, maximum: null,
+            latestDate: null, delta: null,
+            reading: "No readings recorded yet for this expectation.",
+          };
+        const values = same.map((x) => x.value);
+        const avg = values.reduce((a, b) => a + b, 0) / values.length;
+        const delta = avg - e.expectedValue;
+        const latest = same.map((x) => x.date).sort().at(-1) ?? null;
+        const reading = delta > 0
+          ? `Recorded readings average ${fmt(avg)} ${e.unit} — ${fmt(delta)} ${e.unit} above the design expectation of ${fmt(e.expectedValue)} ${e.unit}. Worth investigating why, not a verdict on the building.`
+          : delta < 0
+            ? `Recorded readings average ${fmt(avg)} ${e.unit} — ${fmt(Math.abs(delta))} ${e.unit} below the design expectation of ${fmt(e.expectedValue)} ${e.unit}.`
+            : `Recorded readings average ${fmt(avg)} ${e.unit} — matching the design expectation of ${fmt(e.expectedValue)} ${e.unit}.`;
+        return {
+          expectationId: e.id, metric: e.metric, kind: e.kind,
+          expectedValue: e.expectedValue, unit: e.unit, basis: e.basis,
+          readingCount: same.length, average: avg,
+          minimum: Math.min(...values), maximum: Math.max(...values),
+          latestDate: latest, delta, reading,
+        };
+      });
+      // Lessons from the owner's other buildings, so a future design
+      // can learn from more than this one project.
+      const otherProjects = await db.select().from(schema.projects)
+        .where(and(eq(schema.projects.workspaceKey, p.workspaceKey), ne(schema.projects.id, p.id)));
+      const otherProjectLessons: OtherProjectLesson[] = [];
+      for (const op of otherProjects) {
+        const rows = await db.select().from(schema.performanceLessons)
+          .where(eq(schema.performanceLessons.projectId, op.id)).orderBy(desc(schema.performanceLessons.id));
+        for (const l of rows)
+          otherProjectLessons.push({
+            id: l.id, projectId: op.id, projectName: op.name, title: l.title,
+            detail: l.detail, evidence: l.evidence, status: l.status,
+            recordedBy: l.recordedBy, resolutionNote: l.resolutionNote,
+            createdAt: l.createdAt.toISOString(),
+          });
+      }
+      const totals = boqTotals(r.boq, p.contingencyPct, p.taxPct);
+      return {
+        projectId: p.id, projectName: p.name, projectLocation: p.location,
+        projectType: p.type, currency: p.currency,
+        passport: passport ? {
+          id: passport.id, buildingName: passport.buildingName, address: passport.address,
+          city: passport.city, country: passport.country, handoverDate: passport.handoverDate,
+          status: passport.status, ownerName: passport.ownerName,
+          ownerContact: passport.ownerContact, managerName: passport.managerName,
+          notes: passport.notes, createdBy: passport.createdBy,
+          createdAt: passport.createdAt.toISOString(),
+        } : null,
+        documents: linkRows.map((l) => {
+          const doc = r.docs.find((d) => d.id === l.documentId);
+          return {
+            id: l.id, documentId: l.documentId, documentName: doc?.name ?? "Removed document",
+            documentCategory: doc?.category ?? "", section: l.section,
+            sectionLabel: PASSPORT_SECTION_LABELS[l.section] ?? l.section,
+            verificationStatus: l.verificationStatus, verifiedBy: l.verifiedBy,
+            verifiedAt: l.verifiedAt?.toISOString() ?? null,
+            verificationEvidence: l.verificationEvidence,
+            createdAt: l.createdAt.toISOString(),
+          };
+        }),
+        availableDocuments: r.docs.filter((d) => !filedDocIds.has(d.id)).map((d) => ({
+          id: d.id, name: d.name, category: d.category, status: d.status,
+        })),
+        grants: grantRows.map((g) => ({
+          id: g.id, personName: g.personName, email: g.email, role: g.role,
+          permittedSections: parseJsonStringArray(g.permittedSections),
+          grantedBy: g.grantedBy, grantedAt: g.grantedAt.toISOString(),
+          expiresAt: g.expiresAt, status: g.status, revokedBy: g.revokedBy,
+          revokedAt: g.revokedAt?.toISOString() ?? null,
+        })),
+        expectations: expectationRows.map((e) => ({
+          id: e.id, kind: e.kind, metric: e.metric, expectedValue: e.expectedValue,
+          unit: e.unit, basis: e.basis, recordedBy: e.recordedBy,
+          createdAt: e.createdAt.toISOString(),
+        })),
+        readings: readingRows.map((rd) => ({
+          id: rd.id, kind: rd.kind, kindLabel: PERFORMANCE_KIND_LABELS[rd.kind] ?? rd.kind,
+          value: rd.value, unit: rd.unit, date: rd.date, source: rd.source,
+          recordedBy: rd.recordedBy, notes: rd.notes,
+          createdAt: rd.createdAt.toISOString(),
+        })),
+        comparisons,
+        comparisonNote:
+          "Readings are recorded samples — manual readings, or a named sensor where one recorded them — not a live feed and not a certified performance assessment. A comparison is a prompt to investigate, not a verdict on the building.",
+        lessons: lessonRows.map((l) => ({
+          id: l.id, title: l.title, detail: l.detail, evidence: l.evidence,
+          status: l.status, recordedBy: l.recordedBy, resolvedBy: l.resolvedBy,
+          resolvedAt: l.resolvedAt?.toISOString() ?? null,
+          resolutionNote: l.resolutionNote, createdAt: l.createdAt.toISOString(),
+        })),
+        recordSummary: {
+          spacesModelled: r.rooms.length, modelElements: r.elements.length,
+          drawings: r.revs.length, boqLines: r.boq.length, boqTotal: totals.total,
+          procurementChains: chainRows.length,
+          approvals: r.appr.length, approvalsPending: r.appr.filter((a) => a.status === "pending").length,
+          changeProposals: r.proposals.length,
+          changeProposalsPending: r.proposals.filter((c) => c.status === "pending").length,
+          assets: r.assets.length, maintenanceRecords: r.maintenance.length,
+          meterReadings: r.readings.length,
+          handoverItems: r.hand.length,
+          handoverItemsReceived: r.hand.filter((h) => h.status === "received").length,
+        },
+        otherProjectLessons,
+      };
+    },
+  }),
+
+  createBuildingPassport: defineAction({
+    description:
+      "Creates the Building Passport for one project — the secure digital record of the building, with its identity, location, handover date and status, and the owner and facilities manager as named. One Passport per project; the identity comes from the project record and what the owner gives, never invented.",
+    request: z.object({
+      projectId: z.number().int(),
+      buildingName: z.string().trim().min(1, "Name the building as the Passport will call it.").max(200),
+      address: z.string().trim().max(300).default(""),
+      city: z.string().trim().max(120).default(""),
+      country: z.string().trim().max(120).default(""),
+      handoverDate: dateStr.nullable().default(null),
+      status: z.enum(["in_construction", "handed_over", "operating"]).default("in_construction"),
+      ownerName: z.string().trim().max(120).default(""),
+      ownerContact: z.string().trim().max(200).default(""),
+      managerName: z.string().trim().max(120).default(""),
+      notes: z.string().trim().max(1000).default(""),
+      createdBy: z.string().trim().min(1, "Who is creating this Passport? Name the person.").max(120),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
+      if (!args.buildingName.trim()) throw new Error("Name the building as the Passport will call it.");
+      if (!args.createdBy.trim()) throw new Error("Who is creating this Passport? Name the person.");
+      const db = ctx.db<typeof schema>();
+      const [existing] = await db.select().from(schema.buildingPassports)
+        .where(eq(schema.buildingPassports.projectId, args.projectId));
+      if (existing) throw new Error("This project already has a Building Passport — open it and update it instead of making a second one.");
+      const [row] = await db.insert(schema.buildingPassports).values({
+        projectId: args.projectId, buildingName: args.buildingName, address: args.address,
+        city: args.city, country: args.country, handoverDate: args.handoverDate,
+        status: args.status, ownerName: args.ownerName, ownerContact: args.ownerContact,
+        managerName: args.managerName, notes: args.notes, createdBy: args.createdBy,
+      }).returning();
+      if (!row) throw new Error("Couldn't create the Building Passport.");
+      await logActivity(ctx, args.projectId, "Building Passport created", args.buildingName,
+        `Created by ${args.createdBy}.`,
+        { division: "twin", entityType: "passport", entityId: row.id });
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  updateBuildingPassport: defineAction({
+    description:
+      "Updates the Building Passport's identity, location, handover date, status, owner and manager. Approved information is never changed silently — the change is written to the audit trail.",
+    request: z.object({
+      id: z.number().int(),
+      buildingName: z.string().trim().min(1).max(200),
+      address: z.string().trim().max(300).default(""),
+      city: z.string().trim().max(120).default(""),
+      country: z.string().trim().max(120).default(""),
+      handoverDate: dateStr.nullable().default(null),
+      status: z.enum(["in_construction", "handed_over", "operating"]),
+      ownerName: z.string().trim().max(120).default(""),
+      ownerContact: z.string().trim().max(200).default(""),
+      managerName: z.string().trim().max(120).default(""),
+      notes: z.string().trim().max(1000).default(""),
+      updatedBy: z.string().trim().min(1, "Who is updating this Passport? Name the person.").max(120),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const passport = await guardEntity(ctx, "buildingPassports", args.id) as unknown as typeof schema.buildingPassports.$inferSelect;
+      requireWriteAccess(ctx);
+      if (!args.buildingName.trim()) throw new Error("Name the building as the Passport will call it.");
+      if (!args.updatedBy.trim()) throw new Error("Who is updating this Passport? Name the person.");
+      const db = ctx.db<typeof schema>();
+      await db.update(schema.buildingPassports).set({
+        buildingName: args.buildingName, address: args.address, city: args.city,
+        country: args.country, handoverDate: args.handoverDate, status: args.status,
+        ownerName: args.ownerName, ownerContact: args.ownerContact,
+        managerName: args.managerName, notes: args.notes,
+      }).where(eq(schema.buildingPassports.id, passport.id));
+      await logActivity(ctx, passport.projectId, "Building Passport updated", args.buildingName,
+        `Updated by ${args.updatedBy}; status is now ${args.status}.`,
+        { division: "twin", entityType: "passport", entityId: passport.id });
+      ctx.invalidateQueries();
+      return { id: passport.id };
+    },
+  }),
+
+  addPassportDocument: defineAction({
+    description:
+      "Files one project document in the Building Passport under one of its sections. The document starts as \"uploaded, not verified\" — it is never presented as a verified certificate until a named verifier records verification with evidence.",
+    request: z.object({
+      passportId: z.number().int(),
+      documentId: z.number().int(),
+      section: z.enum(["identity", "drawings", "specifications", "materials", "assets",
+        "inspections", "maintenance", "warranty", "renovations", "permits", "ownership"]),
+    }),
+    response: z.object({ id: z.number(), verificationStatus: z.string() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const passport = await guardEntity(ctx, "buildingPassports", args.passportId) as unknown as typeof schema.buildingPassports.$inferSelect;
+      const doc = await guardEntity(ctx, "documents", args.documentId) as unknown as typeof schema.documents.$inferSelect;
+      requireWriteAccess(ctx);
+      if (doc.projectId !== passport.projectId)
+        throw new Error("That document belongs to a different project — a Passport only files its own building's documents.");
+      const db = ctx.db<typeof schema>();
+      const [existing] = await db.select().from(schema.passportDocuments).where(and(
+        eq(schema.passportDocuments.passportId, passport.id),
+        eq(schema.passportDocuments.documentId, doc.id),
+      ));
+      if (existing) throw new Error("That document is already filed in this Passport — verify it or file it under a different section by removing it first.");
+      const [row] = await db.insert(schema.passportDocuments).values({
+        passportId: passport.id, documentId: doc.id, section: args.section,
+        verificationStatus: "uploaded_not_verified",
+      }).returning();
+      if (!row) throw new Error("Couldn't file that document in the Passport.");
+      await logActivity(ctx, passport.projectId, "Document filed in the Passport", doc.name,
+        `Filed under ${PASSPORT_SECTION_LABELS[args.section]} — uploaded, not verified.`,
+        { division: "twin", entityType: "passport-document", entityId: row.id });
+      ctx.invalidateQueries();
+      return { id: row.id, verificationStatus: "uploaded_not_verified" };
+    },
+  }),
+
+  verifyPassportDocument: defineAction({
+    description:
+      "Records that a named verifier has checked a document filed in the Building Passport and found it authentic, with the evidence in words. Until this is recorded, the document stays labelled \"uploaded, not verified\" and is never shown as a verified certificate.",
+    request: z.object({
+      id: z.number().int(),
+      verifiedBy: z.string().trim().min(1, "Who verified this document? Name the verifier.").max(120),
+      evidence: z.string().trim().min(1, "Say what was checked — the evidence for this verification.").max(1000),
+    }),
+    response: z.object({ id: z.number(), verificationStatus: z.string() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const link = await guardEntity(ctx, "passportDocuments", args.id) as unknown as typeof schema.passportDocuments.$inferSelect;
+      requireWriteAccess(ctx);
+      if (!args.verifiedBy.trim()) throw new Error("Who verified this document? Name the verifier.");
+      if (!args.evidence.trim()) throw new Error("Say what was checked — the evidence for this verification.");
+      if (link.verificationStatus === "verified")
+        throw new Error("That document is already recorded as verified — verification is recorded once, with the verifier and evidence on the record.");
+      const db = ctx.db<typeof schema>();
+      await db.update(schema.passportDocuments).set({
+        verificationStatus: "verified", verifiedBy: args.verifiedBy,
+        verifiedAt: new Date(), verificationEvidence: args.evidence,
+      }).where(eq(schema.passportDocuments.id, link.id));
+      const [passport] = await db.select().from(schema.buildingPassports)
+        .where(eq(schema.buildingPassports.id, link.passportId));
+      if (passport)
+        await logActivity(ctx, passport.projectId, "Passport document verified", `Document #${link.documentId}`,
+          `Verified by ${args.verifiedBy} — ${args.evidence}`,
+          { division: "twin", entityType: "passport-document", entityId: link.id });
+      ctx.invalidateQueries();
+      return { id: link.id, verificationStatus: "verified" };
+    },
+  }),
+
+  grantPassportAccess: defineAction({
+    description:
+      "The owner gives a named person access to the Building Passport: an authorised facilities manager to operate the property, or a future buyer or authorised inspector to review the sections listed. Ownership and management records are never opened by default — the ownership section may only be granted to someone recorded as the owner.",
+    request: z.object({
+      passportId: z.number().int(),
+      personName: z.string().trim().min(1, "Name the person being given access.").max(120),
+      email: z.string().trim().max(200).default(""),
+      role: z.enum(["facilities_manager", "buyer", "inspector", "owner"]),
+      permittedSections: z.array(z.string()).min(1, "List at least one section this person may see."),
+      grantedBy: z.string().trim().min(1, "Who is granting this access? Name the person.").max(120),
+      expiresAt: dateStr.nullable().default(null),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const passport = await guardEntity(ctx, "buildingPassports", args.passportId) as unknown as typeof schema.buildingPassports.$inferSelect;
+      requireWriteAccess(ctx);
+      if (!args.personName.trim()) throw new Error("Name the person being given access.");
+      if (!args.grantedBy.trim()) throw new Error("Who is granting this access? Name the person.");
+      const sections = [...new Set(args.permittedSections.map((s) => s.trim()).filter(Boolean))];
+      if (sections.length === 0) throw new Error("List at least one section this person may see.");
+      const unknown = sections.filter((s) => !(s in PASSPORT_SECTION_LABELS));
+      if (unknown.length) throw new Error(`Not a Passport section: ${unknown.join(", ")}.`);
+      if (sections.includes("ownership") && args.role !== "owner")
+        throw new Error("Ownership records may only be opened to someone recorded as the owner — a facilities manager, buyer or inspector never sees them.");
+      const db = ctx.db<typeof schema>();
+      const [row] = await db.insert(schema.passportAccessGrants).values({
+        passportId: passport.id, personName: args.personName, email: args.email,
+        role: args.role, permittedSections: JSON.stringify(sections),
+        grantedBy: args.grantedBy, expiresAt: args.expiresAt,
+      }).returning();
+      if (!row) throw new Error("Couldn't grant Passport access.");
+      await logActivity(ctx, passport.projectId, "Passport access granted", args.personName,
+        `${args.role} — may see ${sections.map((s) => PASSPORT_SECTION_LABELS[s]).join(", ")} — granted by ${args.grantedBy}.`,
+        { division: "twin", entityType: "passport-grant", entityId: row.id });
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  revokePassportAccess: defineAction({
+    description:
+      "Revokes a person's access to the Building Passport, by a named person. The grant stays on the record as revoked, so who had access and when is never erased.",
+    request: z.object({
+      id: z.number().int(),
+      revokedBy: z.string().trim().min(1, "Who is revoking this access? Name the person.").max(120),
+    }),
+    response: z.object({ id: z.number(), status: z.string() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const grant = await guardEntity(ctx, "passportAccessGrants", args.id) as unknown as typeof schema.passportAccessGrants.$inferSelect;
+      requireWriteAccess(ctx);
+      if (!args.revokedBy.trim()) throw new Error("Who is revoking this access? Name the person.");
+      if (grant.status === "revoked") throw new Error("That access is already revoked.");
+      const db = ctx.db<typeof schema>();
+      await db.update(schema.passportAccessGrants).set({
+        status: "revoked", revokedBy: args.revokedBy, revokedAt: new Date(),
+      }).where(eq(schema.passportAccessGrants.id, grant.id));
+      const [passport] = await db.select().from(schema.buildingPassports)
+        .where(eq(schema.buildingPassports.id, grant.passportId));
+      if (passport)
+        await logActivity(ctx, passport.projectId, "Passport access revoked", grant.personName,
+          `Revoked by ${args.revokedBy}.`,
+          { division: "twin", entityType: "passport-grant", entityId: grant.id });
+      ctx.invalidateQueries();
+      return { id: grant.id, status: "revoked" };
+    },
+  }),
+
+  recordDesignExpectation: defineAction({
+    description:
+      "Records what the design expects the occupied building to do — one measurable expectation (energy, water, indoor temperature, humidity, equipment duty), with the basis it came from and who recorded it. Readings are only ever compared with an expectation of the same kind and unit.",
+    request: z.object({
+      projectId: z.number().int(),
+      kind: z.enum(["indoor_temperature", "humidity", "energy", "water", "equipment", "indoor_condition"]),
+      metric: z.string().trim().min(1, "Name what is expected — e.g. Annual energy use.").max(200),
+      expectedValue: z.number().finite(),
+      unit: z.string().trim().min(1, "Give the unit — kWh, litres, °C, %.").max(20),
+      basis: z.string().trim().max(500).default(""),
+      recordedBy: z.string().trim().min(1, "Who recorded this expectation? Name the person.").max(120),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
+      if (!args.metric.trim()) throw new Error("Name what is expected — e.g. Annual energy use.");
+      if (!Number.isFinite(args.expectedValue)) throw new Error("Give the expected value as a number.");
+      if (!args.unit.trim()) throw new Error("Give the unit — kWh, litres, °C, %.");
+      if (!args.recordedBy.trim()) throw new Error("Who recorded this expectation? Name the person.");
+      const db = ctx.db<typeof schema>();
+      const [row] = await db.insert(schema.designExpectations).values({
+        projectId: args.projectId, kind: args.kind, metric: args.metric,
+        expectedValue: args.expectedValue, unit: args.unit, basis: args.basis,
+        recordedBy: args.recordedBy,
+      }).returning();
+      if (!row) throw new Error("Couldn't record that design expectation.");
+      await logActivity(ctx, args.projectId, "Design expectation recorded", args.metric,
+        `Expected ${args.expectedValue} ${args.unit} — recorded by ${args.recordedBy}.`,
+        { division: "twin", entityType: "design-expectation", entityId: row.id });
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  recordPerformanceReading: defineAction({
+    description:
+      "Records one performance reading from the occupied building — indoor temperature, humidity, energy, water, equipment performance or an indoor condition. The source names the sensor or meter where one recorded it, and is \"Manual reading\" otherwise. There is no live sensor feed, and the record never implies one.",
+    request: z.object({
+      projectId: z.number().int(),
+      kind: z.enum(["indoor_temperature", "humidity", "energy", "water", "equipment", "indoor_condition"]),
+      value: z.number().finite(),
+      unit: z.string().trim().min(1, "Give the unit — kWh, litres, °C, %.").max(20),
+      date: dateStr,
+      source: z.string().trim().max(200).default("Manual reading"),
+      recordedBy: z.string().trim().min(1, "Who took this reading? Name the person.").max(120),
+      notes: z.string().trim().max(500).default(""),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
+      if (!Number.isFinite(args.value)) throw new Error("Give the reading as a number.");
+      if (!args.unit.trim()) throw new Error("Give the unit — kWh, litres, °C, %.");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(args.date)) throw new Error("Use a real date.");
+      if (!args.recordedBy.trim()) throw new Error("Who took this reading? Name the person.");
+      const db = ctx.db<typeof schema>();
+      const [row] = await db.insert(schema.performanceReadings).values({
+        projectId: args.projectId, kind: args.kind, value: args.value,
+        unit: args.unit, date: args.date, source: args.source || "Manual reading",
+        recordedBy: args.recordedBy, notes: args.notes,
+      }).returning();
+      if (!row) throw new Error("Couldn't record that reading.");
+      await logActivity(ctx, args.projectId, "Performance reading recorded",
+        `${PERFORMANCE_KIND_LABELS[args.kind]} — ${args.value} ${args.unit}`,
+        `${args.date}, ${args.source || "Manual reading"} — recorded by ${args.recordedBy}.`,
+        { division: "twin", entityType: "performance-reading", entityId: row.id });
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  recordPerformanceLesson: defineAction({
+    description:
+      "Records a lesson learned from the real occupied building, with the evidence it rests on (which readings or comparison). A lesson is a recorded lesson for future designs — never a prediction and never a certified performance claim. It surfaces in the Director's priorities and in Studio until a named person applies it or dismisses it with a reason.",
+    request: z.object({
+      projectId: z.number().int(),
+      title: z.string().trim().min(1, "Name the lesson in one line.").max(200),
+      detail: z.string().trim().max(2000).default(""),
+      evidence: z.string().trim().max(1000).default(""),
+      recordedBy: z.string().trim().min(1, "Who recorded this lesson? Name the person.").max(120),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
+      if (!args.title.trim()) throw new Error("Name the lesson in one line.");
+      if (!args.recordedBy.trim()) throw new Error("Who recorded this lesson? Name the person.");
+      const db = ctx.db<typeof schema>();
+      const [row] = await db.insert(schema.performanceLessons).values({
+        projectId: args.projectId, title: args.title, detail: args.detail,
+        evidence: args.evidence, recordedBy: args.recordedBy,
+      }).returning();
+      if (!row) throw new Error("Couldn't record that lesson.");
+      await logActivity(ctx, args.projectId, "Performance lesson recorded", args.title,
+        `Recorded by ${args.recordedBy}${args.evidence ? ` — evidence: ${args.evidence}` : ""}.`,
+        { division: "twin", entityType: "performance-lesson", entityId: row.id });
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  resolvePerformanceLesson: defineAction({
+    description:
+      "Marks a recorded lesson as applied to a future design — with a note saying how it will be used — or dismissed, with the reason. Either way the lesson, who decided and the note stay on the record.",
+    request: z.object({
+      id: z.number().int(),
+      resolution: z.enum(["applied", "dismissed"]),
+      resolvedBy: z.string().trim().min(1, "Who is deciding this lesson? Name the person.").max(120),
+      note: z.string().trim().min(1, "Say how the lesson will be used — or why it is dismissed.").max(1000),
+    }),
+    response: z.object({ id: z.number(), status: z.string() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const lesson = await guardEntity(ctx, "performanceLessons", args.id) as unknown as typeof schema.performanceLessons.$inferSelect;
+      requireWriteAccess(ctx);
+      if (!args.resolvedBy.trim()) throw new Error("Who is deciding this lesson? Name the person.");
+      if (!args.note.trim()) throw new Error("Say how the lesson will be used — or why it is dismissed.");
+      if (lesson.status !== "recorded")
+        throw new Error(`That lesson is already ${lesson.status} — a decided lesson is not decided again.`);
+      const db = ctx.db<typeof schema>();
+      await db.update(schema.performanceLessons).set({
+        status: args.resolution, resolvedBy: args.resolvedBy,
+        resolvedAt: new Date(), resolutionNote: args.note,
+      }).where(eq(schema.performanceLessons.id, lesson.id));
+      await logActivity(ctx, lesson.projectId, `Performance lesson ${args.resolution}`, lesson.title,
+        `${args.resolvedBy} — ${args.note}`,
+        { division: "twin", entityType: "performance-lesson", entityId: lesson.id });
+      ctx.invalidateQueries();
+      return { id: lesson.id, status: args.resolution };
+    },
+  }),
+
+  getStudioLessons: defineAction({
+    description:
+      "Lessons from occupied buildings for Studio: the lessons recorded on this project, and the lessons from the owner's other buildings, so a future design can learn from real performance instead of starting blind. Each lesson carries its evidence, who recorded it, and whether it has been applied or dismissed — never a prediction.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      projectId: z.number(),
+      lessons: z.array(z.object({
+        id: z.number(), projectId: z.number(), projectName: z.string(),
+        ownProject: z.boolean(), title: z.string(), detail: z.string(),
+        evidence: z.string(), status: z.enum(["recorded", "applied", "dismissed"]),
+        recordedBy: z.string(), resolutionNote: z.string(), createdAt: z.string(),
+      })),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const p = await guardProject(ctx, args.projectId);
+      const db = ctx.db<typeof schema>();
+      const ownRows = await db.select().from(schema.performanceLessons)
+        .where(eq(schema.performanceLessons.projectId, p.id)).orderBy(desc(schema.performanceLessons.id));
+      const otherProjects = await db.select().from(schema.projects)
+        .where(and(eq(schema.projects.workspaceKey, p.workspaceKey), ne(schema.projects.id, p.id)));
+      const lessons = ownRows.map((l) => ({
+        id: l.id, projectId: p.id, projectName: p.name, ownProject: true,
+        title: l.title, detail: l.detail, evidence: l.evidence, status: l.status,
+        recordedBy: l.recordedBy, resolutionNote: l.resolutionNote,
+        createdAt: l.createdAt.toISOString(),
+      }));
+      for (const op of otherProjects) {
+        const rows = await db.select().from(schema.performanceLessons)
+          .where(eq(schema.performanceLessons.projectId, op.id)).orderBy(desc(schema.performanceLessons.id));
+        for (const l of rows)
+          lessons.push({
+            id: l.id, projectId: op.id, projectName: op.name, ownProject: false,
+            title: l.title, detail: l.detail, evidence: l.evidence, status: l.status,
+            recordedBy: l.recordedBy, resolutionNote: l.resolutionNote,
+            createdAt: l.createdAt.toISOString(),
+          });
+      }
+      return { projectId: p.id, lessons };
+    },
+  }),
+
+  /* ---------------------------------------------------------------- */
+  /* Global Directive Phase 7 — Advanced Innovation (28 Dec 2026).    */
+  /* The capstone, built on Phases 2–6, not a replacement for them.    */
+  /* Three parts, all drawn from the project's own record:             */
+  /*  1. Urban Intelligence — the neighbourhood around the building,  */
+  /*     from recorded site data, the GIS snapshot and recorded       */
+  /*     observations. What is not available is listed as not         */
+  /*     available, with the source that would provide it — no city   */
+  /*     data is invented and no live city feed is claimed.           */
+  /*  2. What-If Simulation Engine — a scenario is a computed         */
+  /*     comparison from the BOQ, schedule, model and change record,  */
+  /*     with its assumptions, sources and unknowns stated. It is a   */
+  /*     decision-support tool, never a forecast and never certified  */
+  /*     engineering.                                                 */
+  /*  3. Autonomous Project Workflows — a run inspects the record,    */
+  /*     organises findings and prepares review tasks. It approves    */
+  /*     nothing, instructs nothing and changes nothing: a named      */
+  /*     authoriser starts it, a named reviewer approves or rejects   */
+  /*     it, and only an approval creates the prepared tasks.         */
+  /* No flagship list is published here — Fatai has not decided       */
+  /* five or seven.                                                   */
+  /* ---------------------------------------------------------------- */
+
+  getUrbanIntelligence: defineAction({
+    description:
+      "Urban Intelligence for one project: how the development fits into its neighbourhood, from the recorded site analysis, the latest GIS snapshot (place and nearby features, with its fetch date), parcels linked to the project, and recorded urban observations. Authoritative data that is not available — zoning maps, cadastral boundaries, drainage networks, live city feeds — is listed as not available with the source that would provide it. Nothing about the city is invented.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      projectId: z.number(),
+      projectName: z.string(),
+      projectLocation: z.string(),
+      currency: z.string(),
+      site: z.object({
+        plotLength: z.number().nullable(), plotWidth: z.number().nullable(),
+        orientation: z.string(), terrain: z.string(), soil: z.string(),
+        floodRisk: z.string(), accessRoad: z.string(), zoning: z.string(),
+        setbackFront: z.number().nullable(), setbackSide: z.number().nullable(),
+        setbackRear: z.number().nullable(), maxCoveragePct: z.number().nullable(),
+        maxFloors: z.number().nullable(), utilities: z.string(),
+        constraints: z.string(), nearbyInfrastructure: z.string(),
+        drainageNotes: z.string(), planningNotes: z.string(),
+        latitude: z.number().nullable(), longitude: z.number().nullable(),
+        sourceName: z.string(), confidence: z.string(),
+      }).nullable(),
+      gis: z.object({
+        placeName: z.string(), nearbyCounts: z.array(z.object({ kind: z.string(), count: z.number() })),
+        nearbyTotal: z.number(), latitude: z.number(), longitude: z.number(),
+        status: z.string(), fetchedAt: z.string(),
+      }).nullable(),
+      parcels: z.array(z.object({
+        id: z.number(), parcelRef: z.string(), areaM2: z.number(), locality: z.string(),
+        landUse: z.string(), permitStatus: z.string(), floodplain: z.boolean().nullable(),
+        sourceName: z.string(),
+      })),
+      observations: z.array(z.object({
+        id: z.number(), category: z.string(), categoryLabel: z.string(),
+        title: z.string(), detail: z.string(), source: z.string(),
+        recordedBy: z.string(), createdAt: z.string(),
+      })),
+      unavailable: z.array(z.object({ layer: z.string(), note: z.string(), neededSource: z.string() })),
+      fitNote: z.string(),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const p = await guardProject(ctx, args.projectId);
+      const db = ctx.db<typeof schema>();
+      const r = await loadProjectRecords(ctx, args.projectId);
+      const [gisRows, parcelRows, obsRows] = await Promise.all([
+        db.select().from(schema.gisSnapshots).where(eq(schema.gisSnapshots.projectId, p.id))
+          .orderBy(desc(schema.gisSnapshots.id)).limit(1),
+        db.select().from(schema.parcels).where(eq(schema.parcels.projectId, p.id)),
+        db.select().from(schema.urbanObservations).where(eq(schema.urbanObservations.projectId, p.id))
+          .orderBy(desc(schema.urbanObservations.id)),
+      ]);
+      const gisRow = gisRows[0] ?? null;
+      let gis = null;
+      if (gisRow) {
+        const nearby = parseJsonArr(gisRow.nearbyJson);
+        const counts = new Map<string, number>();
+        for (const item of nearby) {
+          const kind = typeof item === "object" && item !== null && "kind" in item
+            ? String((item as Record<string, unknown>).kind) : "feature";
+          counts.set(kind, (counts.get(kind) ?? 0) + 1);
+        }
+        const place = parseJsonObj(gisRow.placeJson);
+        gis = {
+          placeName: typeof place.display_name === "string" ? place.display_name : "",
+          nearbyCounts: [...counts.entries()].map(([kind, count]) => ({ kind, count })),
+          nearbyTotal: nearby.length,
+          latitude: gisRow.latitude, longitude: gisRow.longitude,
+          status: gisRow.status, fetchedAt: gisRow.fetchedAt.toISOString(),
+        };
+      }
+      const site = r.site;
+      const fitParts: string[] = [];
+      if (!site) {
+        fitParts.push("No site analysis is recorded for this project, so how the development fits its neighbourhood cannot be assessed yet — record the site first.");
+      } else {
+        if (site.plotLength && site.plotWidth)
+          fitParts.push(`The recorded plot is ${site.plotWidth} m by ${site.plotLength} m.`);
+        if (site.maxFloors != null)
+          fitParts.push(`The recorded planning limit is ${site.maxFloors} floor${site.maxFloors === 1 ? "" : "s"}.`);
+        if (site.maxCoveragePct != null)
+          fitParts.push(`The recorded coverage cap is ${site.maxCoveragePct}%.`);
+        if (site.zoning) fitParts.push(`Recorded zoning: ${site.zoning}.`);
+        if (site.floodRisk && site.floodRisk !== "unknown")
+          fitParts.push(`Recorded flood risk: ${site.floodRisk}.`);
+        if (site.accessRoad) fitParts.push(`Recorded access: ${site.accessRoad}.`);
+        if (site.nearbyInfrastructure) fitParts.push(`Recorded nearby infrastructure: ${site.nearbyInfrastructure}.`);
+        if (site.drainageNotes) fitParts.push(`Recorded drainage: ${site.drainageNotes}.`);
+        if (site.planningNotes) fitParts.push(`Recorded planning notes: ${site.planningNotes}.`);
+        if (site.constraints) fitParts.push(`Recorded constraints: ${site.constraints}.`);
+        if (fitParts.length === 1 && site.plotLength == null)
+          fitParts.push("Only part of the site record is filled in — the more that is recorded, the more this assessment can say.");
+      }
+      fitParts.push("This panel shows recorded site data, the GIS snapshot and recorded observations only. Anything not listed here is not yet available — it is not assumed, and no live city feed is connected.");
+      return {
+        projectId: p.id, projectName: p.name, projectLocation: p.location, currency: p.currency,
+        site: site ? {
+          plotLength: site.plotLength ?? null, plotWidth: site.plotWidth ?? null,
+          orientation: site.orientation, terrain: site.terrain, soil: site.soil,
+          floodRisk: site.floodRisk, accessRoad: site.accessRoad, zoning: site.zoning,
+          setbackFront: site.setbackFront ?? null, setbackSide: site.setbackSide ?? null,
+          setbackRear: site.setbackRear ?? null, maxCoveragePct: site.maxCoveragePct ?? null,
+          maxFloors: site.maxFloors ?? null, utilities: site.utilities,
+          constraints: site.constraints, nearbyInfrastructure: site.nearbyInfrastructure,
+          drainageNotes: site.drainageNotes, planningNotes: site.planningNotes,
+          latitude: site.latitude ?? null, longitude: site.longitude ?? null,
+          sourceName: site.sourceName, confidence: site.confidence,
+        } : null,
+        gis,
+        parcels: parcelRows.map((pc) => ({
+          id: pc.id, parcelRef: pc.parcelRef, areaM2: pc.areaM2, locality: pc.locality,
+          landUse: pc.landUse, permitStatus: pc.permitStatus, floodplain: pc.floodplain,
+          sourceName: pc.sourceName,
+        })),
+        observations: obsRows.map((o) => ({
+          id: o.id, category: o.category,
+          categoryLabel: URBAN_CATEGORY_LABELS[o.category] ?? o.category,
+          title: o.title, detail: o.detail, source: o.source,
+          recordedBy: o.recordedBy, createdAt: o.createdAt.toISOString(),
+        })),
+        unavailable: URBAN_UNAVAILABLE,
+        fitNote: fitParts.join(" "),
+      };
+    },
+  }),
+
+  recordUrbanObservation: defineAction({
+    description:
+      "Records one observation about the neighbourhood around a project — a road, drainage, land use, density, infrastructure, environmental or planning fact — with its source in words and the named person who recorded it. Only what was actually observed is recorded; nothing is guessed.",
+    request: z.object({
+      projectId: z.number().int(),
+      category: z.enum(["road", "drainage", "land_use", "density", "infrastructure", "environment", "planning", "note"]),
+      title: z.string().trim().min(1, "Name the observation.").max(200),
+      detail: z.string().trim().max(2000).default(""),
+      source: z.string().trim().min(1, "Say where this observation came from — a site visit, a GIS snapshot, a planning document.").max(300),
+      recordedBy: z.string().trim().min(1, "Who recorded this observation? Name the person.").max(120),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
+      if (!args.title.trim()) throw new Error("Name the observation.");
+      if (!args.source.trim()) throw new Error("Say where this observation came from — a site visit, a GIS snapshot, a planning document.");
+      if (!args.recordedBy.trim()) throw new Error("Who recorded this observation? Name the person.");
+      const db = ctx.db<typeof schema>();
+      const [row] = await db.insert(schema.urbanObservations).values({
+        projectId: args.projectId, category: args.category, title: args.title,
+        detail: args.detail, source: args.source, recordedBy: args.recordedBy,
+      }).returning();
+      if (!row) throw new Error("Couldn't record the observation.");
+      await logActivity(ctx, args.projectId, "Urban observation recorded", args.title,
+        `Recorded by ${args.recordedBy}; source: ${args.source}.`,
+        { division: "site", entityType: "urban-observation", entityId: row.id });
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  deleteUrbanObservation: defineAction({
+    description: "Removes a recorded urban observation.",
+    request: idOnly,
+    response: ok,
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const obs = await guardEntity(ctx, "urbanObservations", args.id) as unknown as typeof schema.urbanObservations.$inferSelect;
+      requireWriteAccess(ctx);
+      await ctx.db<typeof schema>().delete(schema.urbanObservations)
+        .where(eq(schema.urbanObservations.id, obs.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  getWhatIf: defineAction({
+    description:
+      "The What-If Simulation Engine for one project: the baseline the scenarios compare against (priced BOQ total, budget, floors, programme span) and every stored scenario with its computed comparison — or a plain statement that no scenario exists yet. A scenario is a decision-support comparison from the project's own record, never a forecast.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      projectId: z.number(),
+      projectName: z.string(),
+      currency: z.string(),
+      baseline: z.object({
+        boqTotal: z.number(), budget: z.number().nullable(), floors: z.number(),
+        scheduleDays: z.number().nullable(), scheduleEnd: z.string().nullable(),
+        scheduleItems: z.number(), boqLines: z.number(),
+      }),
+      scenarios: z.array(z.object({
+        id: z.number(), name: z.string(), kind: z.string(), kindLabel: z.string(),
+        parameters: z.record(z.string(), z.unknown()),
+        status: z.enum(["draft", "computed"]),
+        createdBy: z.string(), computedAt: z.string().nullable(), createdAt: z.string(),
+        result: z.object({
+          kind: z.string(), title: z.string(),
+          baseline: z.object({
+            boqTotal: z.number(), budget: z.number().nullable(), floors: z.number(),
+            scheduleDays: z.number().nullable(), scheduleEnd: z.string().nullable(),
+            scheduleItems: z.number(),
+          }),
+          effects: z.array(z.object({ area: z.string(), text: z.string() })),
+          assumptions: z.array(z.string()), sources: z.array(z.string()),
+          unknowns: z.array(z.string()), disclaimer: z.string(),
+        }).nullable(),
+      })),
+      disclaimer: z.string(),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const p = await guardProject(ctx, args.projectId);
+      const db = ctx.db<typeof schema>();
+      const r = await loadProjectRecords(ctx, args.projectId);
+      const rows = await db.select().from(schema.whatIfScenarios)
+        .where(eq(schema.whatIfScenarios.projectId, p.id)).orderBy(desc(schema.whatIfScenarios.id));
+      const totals = boqTotals(r.boq, p.contingencyPct, p.taxPct);
+      const maxRoomFloor = r.rooms.reduce((m, room) => Math.max(m, room.floor), -1);
+      const floors = maxRoomFloor >= 0 ? maxRoomFloor + 1 : (p.floors ?? 1);
+      const starts = r.schedule.map((s) => s.startDate).sort();
+      const ends = r.schedule.map((s) => s.endDate).sort();
+      return {
+        projectId: p.id, projectName: p.name, currency: p.currency,
+        baseline: {
+          boqTotal: totals.total, budget: p.budget ?? null, floors,
+          scheduleDays: starts.length && ends.length ? daysBetween(starts[0]!, ends[ends.length - 1]!) + 1 : null,
+          scheduleEnd: ends.length ? ends[ends.length - 1]! : null,
+          scheduleItems: r.schedule.length, boqLines: r.boq.length,
+        },
+        scenarios: rows.map((s) => {
+          const resultRaw = s.resultsJson ? parseJsonObj(s.resultsJson) : null;
+          const result = resultRaw && typeof resultRaw.kind === "string" ? {
+            kind: String(resultRaw.kind), title: String(resultRaw.title ?? ""),
+            baseline: {
+              boqTotal: Number(resultRaw.baseline ? (resultRaw.baseline as Record<string, unknown>).boqTotal ?? 0 : 0),
+              budget: (resultRaw.baseline as Record<string, unknown> | null)?.budget as number | null ?? null,
+              floors: Number((resultRaw.baseline as Record<string, unknown> | null)?.floors ?? 0),
+              scheduleDays: (resultRaw.baseline as Record<string, unknown> | null)?.scheduleDays as number | null ?? null,
+              scheduleEnd: (resultRaw.baseline as Record<string, unknown> | null)?.scheduleEnd as string | null ?? null,
+              scheduleItems: Number((resultRaw.baseline as Record<string, unknown> | null)?.scheduleItems ?? 0),
+            },
+            effects: parseJsonArr(JSON.stringify(resultRaw.effects ?? []))
+              .filter((e): e is Record<string, unknown> => typeof e === "object" && e !== null)
+              .map((e) => ({ area: String(e.area ?? ""), text: String(e.text ?? "") })),
+            assumptions: parseJsonStringArray(JSON.stringify(resultRaw.assumptions ?? [])),
+            sources: parseJsonStringArray(JSON.stringify(resultRaw.sources ?? [])),
+            unknowns: parseJsonStringArray(JSON.stringify(resultRaw.unknowns ?? [])),
+            disclaimer: String(resultRaw.disclaimer ?? ""),
+          } : null;
+          return {
+            id: s.id, name: s.name, kind: s.kind,
+            kindLabel: WHAT_IF_KIND_LABELS[s.kind] ?? s.kind,
+            parameters: parseJsonObj(s.parametersJson),
+            status: s.status, createdBy: s.createdBy,
+            computedAt: s.computedAt?.toISOString() ?? null,
+            createdAt: s.createdAt.toISOString(), result,
+          };
+        }),
+        disclaimer: WHAT_IF_DISCLAIMER,
+      };
+    },
+  }),
+
+  createWhatIfScenario: defineAction({
+    description:
+      "Creates a what-if scenario on a project — the question to test, with its parameters. The scenario starts as a draft; computing it compares it against the project's own record. Nothing in the project is changed by creating a scenario.",
+    request: z.object({
+      projectId: z.number().int(),
+      name: z.string().trim().min(1, "Name the scenario — the decision being tested.").max(200),
+      kind: z.enum(["add_floor", "structural_change", "budget_cut", "material_unavailable", "delay", "facade_alternative"]),
+      percent: z.number().int().min(1).max(90).nullable().default(null),
+      weeks: z.number().int().min(1).max(52).nullable().default(null),
+      floors: z.number().int().min(1).max(3).nullable().default(null),
+      material: z.string().trim().max(120).default(""),
+      system: z.string().trim().max(200).default(""),
+      description: z.string().trim().max(500).default(""),
+      createdBy: z.string().trim().min(1, "Who is testing this scenario? Name the person.").max(120),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
+      if (!args.name.trim()) throw new Error("Name the scenario — the decision being tested.");
+      if (!args.createdBy.trim()) throw new Error("Who is testing this scenario? Name the person.");
+      const params: Record<string, unknown> = {};
+      if (args.kind === "budget_cut") {
+        if (args.percent == null) throw new Error("A budget cut needs a percentage — how far does the budget fall?");
+        params.percent = args.percent;
+      }
+      if (args.kind === "delay") {
+        if (args.weeks == null) throw new Error("A delay needs a length in weeks.");
+        params.weeks = args.weeks;
+      }
+      if (args.kind === "add_floor") params.floors = args.floors ?? 1;
+      if (args.kind === "material_unavailable") {
+        if (!args.material.trim()) throw new Error("Name the material that is unavailable.");
+        params.material = args.material;
+      }
+      if (args.kind === "facade_alternative") {
+        if (!args.system.trim()) throw new Error("Name the alternative façade system being tested.");
+        params.system = args.system;
+      }
+      if (args.kind === "structural_change") {
+        if (!args.description.trim()) throw new Error("Describe the structural change being tested.");
+        params.description = args.description;
+      }
+      const db = ctx.db<typeof schema>();
+      const [row] = await db.insert(schema.whatIfScenarios).values({
+        projectId: args.projectId, name: args.name, kind: args.kind,
+        parametersJson: JSON.stringify(params), status: "draft",
+        createdBy: args.createdBy,
+      }).returning();
+      if (!row) throw new Error("Couldn't create the scenario.");
+      await logActivity(ctx, args.projectId, "What-if scenario created", args.name,
+        `Created by ${args.createdBy}. Nothing in the project was changed.`,
+        { division: "intelligence", entityType: "what-if-scenario", entityId: row.id });
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  computeWhatIfScenario: defineAction({
+    description:
+      "Computes a what-if scenario against the project's own record — BOQ, programme, model, walls, checks, procurement and site analysis — and stores the comparison: effects on cost, time, design, engineering and procurement, with assumptions, sources and unknowns. The project itself is not changed, and the result is a comparison, not a forecast.",
+    request: z.object({ id: z.number().int() }),
+    response: z.object({ id: z.number(), status: z.enum(["draft", "computed"]) }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const scenario = await guardEntity(ctx, "whatIfScenarios", args.id) as unknown as typeof schema.whatIfScenarios.$inferSelect;
+      requireWriteAccess(ctx);
+      const db = ctx.db<typeof schema>();
+      const p = await guardProject(ctx, scenario.projectId);
+      const r = await loadProjectRecords(ctx, scenario.projectId);
+      const [walls, runs] = await Promise.all([
+        db.select().from(schema.walls).where(eq(schema.walls.projectId, scenario.projectId)),
+        db.select().from(schema.structuralRuns).where(eq(schema.structuralRuns.projectId, scenario.projectId)),
+      ]);
+      const result = computeWhatIfResult(
+        scenario.kind, parseJsonObj(scenario.parametersJson), p, r,
+        { loadBearingWalls: walls.filter((w) => w.role === "load_bearing").length, structuralRuns: runs.length },
+      );
+      await db.update(schema.whatIfScenarios).set({
+        resultsJson: JSON.stringify(result), status: "computed", computedAt: new Date(),
+      }).where(eq(schema.whatIfScenarios.id, scenario.id));
+      await logActivity(ctx, scenario.projectId, "What-if scenario computed", scenario.name,
+        `Compared against the project record. The project itself was not changed.`,
+        { division: "intelligence", entityType: "what-if-scenario", entityId: scenario.id });
+      ctx.invalidateQueries();
+      return { id: scenario.id, status: "computed" as const };
+    },
+  }),
+
+  deleteWhatIfScenario: defineAction({
+    description: "Removes a what-if scenario and its computed comparison.",
+    request: idOnly,
+    response: ok,
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const scenario = await guardEntity(ctx, "whatIfScenarios", args.id) as unknown as typeof schema.whatIfScenarios.$inferSelect;
+      requireWriteAccess(ctx);
+      await ctx.db<typeof schema>().delete(schema.whatIfScenarios)
+        .where(eq(schema.whatIfScenarios.id, scenario.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  getAutonomousRuns: defineAction({
+    description:
+      "Autonomous Project Workflows for one project: every controlled run, its template and scope, who authorised it, its status — awaiting human review, approved or rejected — and its report: the findings from the project record and the review tasks it prepared. A run approves nothing and changes nothing by itself.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      projectId: z.number(),
+      projectName: z.string(),
+      runs: z.array(z.object({
+        id: z.number(), template: z.string(), templateLabel: z.string(),
+        scope: z.string(), authoriser: z.string(),
+        status: z.enum(["awaiting_review", "approved", "rejected"]),
+        createdBy: z.string(), createdAt: z.string(),
+        reviewedBy: z.string(), reviewedAt: z.string().nullable(), reviewNote: z.string(),
+        report: z.object({
+          template: z.string(), scope: z.string(), generatedAt: z.string(),
+          findings: z.array(z.object({
+            severity: z.enum(["high", "medium", "low"]), area: z.string(),
+            title: z.string(), detail: z.string(), source: z.string(),
+          })),
+          preparedTasks: z.array(z.object({
+            title: z.string(), division: z.string(),
+            severity: z.enum(["high", "medium", "low"]),
+          })),
+          limits: z.string(), cleanNote: z.string().nullable(),
+        }),
+      })),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const p = await guardProject(ctx, args.projectId);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.autonomousRuns)
+        .where(eq(schema.autonomousRuns.projectId, p.id)).orderBy(desc(schema.autonomousRuns.id));
+      return {
+        projectId: p.id, projectName: p.name,
+        runs: rows.map((run) => ({
+          id: run.id, template: run.template,
+          templateLabel: AUTONOMOUS_TEMPLATE_LABELS[run.template] ?? run.template,
+          scope: run.scope, authoriser: run.authoriser, status: run.status,
+          createdBy: run.createdBy, createdAt: run.createdAt.toISOString(),
+          reviewedBy: run.reviewedBy, reviewedAt: run.reviewedAt?.toISOString() ?? null,
+          reviewNote: run.reviewNote,
+          report: parseAutonomousReport(run.reportJson),
+        })),
+      };
+    },
+  }),
+
+  runAutonomousWorkflow: defineAction({
+    description:
+      "Starts a controlled autonomous workflow run: authorised AI agents inspect the project record, organise findings and prepare review tasks. The run needs a named authoriser and a defined scope. It does not approve engineering work, issue construction instructions or change the project — its report is a proposal that waits for a named human reviewer.",
+    request: z.object({
+      projectId: z.number().int(),
+      template: z.enum(["design_review", "coordination_check"]),
+      scope: z.string().trim().max(1000).default(""),
+      authoriser: z.string().trim().min(1, "Name the person authorising this run.").max(120),
+      createdBy: z.string().trim().min(1, "Who is starting this run? Name the person.").max(120),
+    }),
+    response: z.object({ id: z.number(), findingCount: z.number(), preparedTaskCount: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const p = await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
+      if (!args.authoriser.trim()) throw new Error("Name the person authorising this run.");
+      if (!args.createdBy.trim()) throw new Error("Who is starting this run? Name the person.");
+      const db = ctx.db<typeof schema>();
+      const r = await loadProjectRecords(ctx, args.projectId);
+      const today = new Date().toISOString().slice(0, 10);
+      const findings: AutonomousFinding[] = [];
+      const push = (f: AutonomousFinding) => findings.push(f);
+      const failedChecks = r.checks.filter((c) => c.status === "fail");
+      for (const c of failedChecks)
+        push({ severity: c.severity === "high" ? "high" : "medium", area: "Engineering",
+          title: `Failed check: ${c.title}`,
+          detail: `${c.system} check failed${c.severity === "high" ? " at high severity" : ""}. Nothing downstream can be trusted until a named checker resolves it.`,
+          source: "Engineering checks register" });
+      const pendingApprovals = r.appr.filter((a) => a.status === "pending");
+      for (const a of pendingApprovals.slice(0, 5))
+        push({ severity: "medium", area: "Approvals",
+          title: `Approval still pending: ${a.title}`,
+          detail: "No named approver has decided yet; work that needs this approval should not move to site.",
+          source: "Approvals register" });
+      const pendingProposals = r.proposals.filter((c) => c.status === "pending");
+      for (const c of pendingProposals.slice(0, 5))
+        push({ severity: "medium", area: "Change",
+          title: `Change awaiting approval: ${c.title}`,
+          detail: `Proposed by ${c.proposedBy || "the workspace"}${c.requestedFrom ? `, waiting on ${c.requestedFrom}` : ""}. The model has not been changed.`,
+          source: "Change proposals" });
+      const openIssues = r.iss.filter((i) => i.status === "open" || i.status === "in_review");
+      for (const i of openIssues.filter((x) => x.severity === "high").slice(0, 5))
+        push({ severity: "high", area: "Coordination",
+          title: `Open high-severity issue: ${i.title}`,
+          detail: `${i.discipline} — ${i.description || "no description recorded"}. Assigned to ${i.assignee || "nobody yet"}.`,
+          source: "Issues register" });
+      const openRfis = r.rfis.filter((x) => x.status === "open");
+      for (const x of openRfis.slice(0, 5))
+        push({ severity: "medium", area: "Coordination",
+          title: `Open RFI #${x.number}: ${x.subject}`,
+          detail: `Raised by ${x.raisedBy || "the workspace"}${x.assignedTo ? `, assigned to ${x.assignedTo}` : ", unassigned"}.`,
+          source: "RFI register" });
+      if (args.template === "design_review") {
+        const unpriced = r.boq.filter((b) => b.rate === 0);
+        if (unpriced.length)
+          push({ severity: "medium", area: "Cost",
+            title: `${unpriced.length} BOQ line${unpriced.length === 1 ? "" : "s"} with no rate`,
+            detail: `${unpriced.slice(0, 3).map((b) => b.description).join("; ")}${unpriced.length > 3 ? `; and ${unpriced.length - 3} more` : ""}. The priced total is incomplete until a named QS prices them from a sourced rate.`,
+            source: "Bill of quantities" });
+        const unpricedConfidence = r.boq.filter((b) => b.confidence === "unknown" || b.confidence === "low");
+        if (unpricedConfidence.length)
+          push({ severity: "low", area: "Cost",
+            title: `${unpricedConfidence.length} BOQ rate${unpricedConfidence.length === 1 ? "" : "s"} with unknown or low confidence`,
+            detail: "Rates without a named source and date should be verified before the BOQ is relied on for procurement.",
+            source: "Bill of quantities" });
+        const overdue = r.schedule.filter((s) => s.endDate < today && s.progress < 100);
+        for (const s of overdue.slice(0, 5))
+          push({ severity: "medium", area: "Programme",
+            title: `Programme item past its end date: ${s.name}`,
+            detail: `Ended ${s.endDate} at ${s.progress}% progress${s.assignee ? `, assigned to ${s.assignee}` : ", unassigned"}.`,
+            source: "Programme" });
+        const overdueTasks = r.tasks.filter((t) => !t.done && t.dueDate && t.dueDate < today);
+        for (const t of overdueTasks.slice(0, 3))
+          push({ severity: "medium", area: "Tasks",
+            title: `Overdue task: ${t.title}`,
+            detail: `Due ${t.dueDate}${t.assignee ? `, assigned to ${t.assignee}` : ", unassigned"}.`,
+            source: "Task list" });
+      } else {
+        const [clashRows] = await Promise.all([
+          db.select().from(schema.clashRuns).where(eq(schema.clashRuns.projectId, p.id))
+            .orderBy(desc(schema.clashRuns.id)).limit(1),
+        ]);
+        const latestClash = clashRows[0] ?? null;
+        if (latestClash) {
+          const clashFindings = parseJsonArr(latestClash.findingsJson);
+          if (clashFindings.length)
+            push({ severity: "high", area: "Coordination",
+              title: `Latest clash run found ${clashFindings.length} clash${clashFindings.length === 1 ? "" : "es"}`,
+              detail: "Clashes must be resolved by the design team before the affected drawings are issued.",
+              source: "Clash detection run" });
+        }
+        const pendingReviews = r.docReviews.filter((d) => d.status === "in_review");
+        for (const d of pendingReviews.slice(0, 5))
+          push({ severity: "medium", area: "Documents",
+            title: `Document review pending: ${r.docs.find((doc) => doc.id === d.documentId)?.name ?? `document #${d.documentId}`}`,
+            detail: `Waiting on ${d.reviewer || "a named reviewer"}.`,
+            source: "Document reviews" });
+        const openSubmittals = r.submittals.filter((s) => s.status === "submitted" || s.status === "under_review");
+        for (const s of openSubmittals.slice(0, 5))
+          push({ severity: "medium", area: "Submittals",
+            title: `Submittal awaiting review: ${s.title}`,
+            detail: `Submitted by ${s.submittedBy || "the workspace"}${s.reviewer ? `, reviewer ${s.reviewer}` : ", no reviewer named"}.`,
+            source: "Submittals register" });
+        for (const i of openIssues.filter((x) => x.severity !== "high").slice(0, 5))
+          push({ severity: i.severity === "low" ? "low" : "medium", area: "Coordination",
+            title: `Open issue: ${i.title}`,
+            detail: `${i.discipline} — ${i.description || "no description recorded"}. Assigned to ${i.assignee || "nobody yet"}.`,
+            source: "Issues register" });
+      }
+      const preparedTasks = findings.map((f) => ({
+        title: `Review: ${f.title}`,
+        division: f.area === "Engineering" ? "engineering"
+          : f.area === "Cost" ? "build"
+          : f.area === "Programme" ? "build"
+          : f.area === "Approvals" || f.area === "Documents" || f.area === "Submittals" ? "connect"
+          : f.area === "Change" ? "studio" : "intelligence",
+        severity: f.severity,
+      }));
+      const report: AutonomousReport = {
+        template: args.template, scope: args.scope, generatedAt: new Date().toISOString(),
+        findings, preparedTasks, limits: AUTONOMOUS_LIMITS,
+        cleanNote: findings.length === 0
+          ? "No outstanding items were found in the project record for this review. That means the record is clean — it is not a certification of the design or the coordination."
+          : null,
+      };
+      const [row] = await db.insert(schema.autonomousRuns).values({
+        projectId: p.id, template: args.template, scope: args.scope,
+        authoriser: args.authoriser, status: "awaiting_review",
+        reportJson: JSON.stringify(report), createdBy: args.createdBy,
+      }).returning();
+      if (!row) throw new Error("Couldn't start the run.");
+      await logActivity(ctx, p.id, "Autonomous workflow run started",
+        `${AUTONOMOUS_TEMPLATE_LABELS[args.template] ?? args.template} — ${findings.length} finding${findings.length === 1 ? "" : "s"}`,
+        `Authorised by ${args.authoriser}. Awaiting human review; nothing was applied.`,
+        { division: "intelligence", entityType: "autonomous-run", entityId: row.id });
+      ctx.invalidateQueries();
+      return { id: row.id, findingCount: findings.length, preparedTaskCount: preparedTasks.length };
+    },
+  }),
+
+  reviewAutonomousRun: defineAction({
+    description:
+      "A named human reviews an autonomous workflow run. Approving it creates the prepared review tasks — each as an ordinary project task, in its own division — and nothing else; the run itself never approved engineering work, issued a construction instruction or changed the project. Rejecting it creates nothing. A run can be reviewed once.",
+    request: z.object({
+      id: z.number().int(),
+      decision: z.enum(["approved", "rejected"]),
+      reviewedBy: z.string().trim().min(1, "Who is reviewing this run? Name the person.").max(120),
+      reviewNote: z.string().trim().min(1, "Say what you decided and why — the note is the record.").max(1000),
+    }),
+    response: z.object({ id: z.number(), status: z.enum(["awaiting_review", "approved", "rejected"]), tasksCreated: z.number() }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      const run = await guardEntity(ctx, "autonomousRuns", args.id) as unknown as typeof schema.autonomousRuns.$inferSelect;
+      requireWriteAccess(ctx);
+      if (!args.reviewedBy.trim()) throw new Error("Who is reviewing this run? Name the person.");
+      if (!args.reviewNote.trim()) throw new Error("Say what you decided and why — the note is the record.");
+      if (run.status !== "awaiting_review")
+        throw new Error("This run has already been reviewed — a run can be reviewed once.");
+      const db = ctx.db<typeof schema>();
+      const report = parseAutonomousReport(run.reportJson);
+      let tasksCreated = 0;
+      if (args.decision === "approved") {
+        for (const t of report.preparedTasks) {
+          const [created] = await db.insert(schema.tasks).values({
+            projectId: run.projectId, division: t.division, title: t.title,
+            priority: t.severity === "high" ? "high" : "normal", dueDate: null, assignee: "",
+          }).returning();
+          if (created) tasksCreated++;
+        }
+      }
+      await db.update(schema.autonomousRuns).set({
+        status: args.decision, reviewedBy: args.reviewedBy, reviewedAt: new Date(),
+        reviewNote: args.reviewNote,
+      }).where(eq(schema.autonomousRuns.id, run.id));
+      await logActivity(ctx, run.projectId, "Autonomous workflow run reviewed",
+        `${AUTONOMOUS_TEMPLATE_LABELS[run.template] ?? run.template} — ${args.decision}`,
+        `Reviewed by ${args.reviewedBy}: ${args.reviewNote}${args.decision === "approved" ? ` ${tasksCreated} review task${tasksCreated === 1 ? "" : "s"} created.` : " No tasks were created."}`,
+        { division: "intelligence", entityType: "autonomous-run", entityId: run.id });
+      ctx.invalidateQueries();
+      return { id: run.id, status: args.decision, tasksCreated };
     },
   }),
 
@@ -15007,6 +20756,67 @@ const RawActions = {
       const providers = (["paystack", "flutterwave"] as ProviderKey[])
         .map((provider) => shapeProvider(rows.find((r) => r.provider === provider), provider));
       return { providers, anyConnected: providers.some((x) => x.connected) };
+    },
+  }),
+
+  getDatabaseStatus: defineAction({
+    privileged: [hostContracts.hostTursoStatus],
+    description: "Database backend status for the Turso readiness surface: which database this copy runs on, whether the Turso variables are set (booleans only — the URL and token values are never returned), how many migrations the live database has applied, and the plain-language cutover checklist. The workspace copy always runs on its local file database; Turso only takes effect in the Vercel deployment once both variables are set there.",
+    request: z.object({}),
+    response: z.object({
+      backend: z.enum(["local", "turso"]),
+      tursoUrlConfigured: z.boolean(),
+      tursoTokenConfigured: z.boolean(),
+      tursoConfigured: z.boolean(),
+      /** Host prefix only, e.g. "libsql://archsphere-...". Null when unset. */
+      tursoUrlHostPrefix: z.string().nullable(),
+      migrationCount: z.number().int(),
+      checklist: z.array(z.object({
+        step: z.number().int(), title: z.string(), detail: z.string(),
+      })),
+      note: z.string(),
+    }),
+    async handler(ctx) {
+      requireWorkspace(ctx);
+      // Host layer reads TURSO_DATABASE_URL / TURSO_AUTH_TOKEN and
+      // returns booleans + host prefix only — never the values. If the
+      // host check itself fails, report not configured rather than
+      // failing the whole status read.
+      const config = await ctx
+        .executePrivileged(hostContracts.hostTursoStatus, {})
+        .catch(() => ({
+          urlConfigured: false, tokenConfigured: false,
+          configured: false, urlHostPrefix: null,
+        }));
+      // The workspace copy is served from the SDK's local file database,
+      // so with no Turso variables set this is "local" by construction.
+      const backend = databaseBackend(config);
+      // Applied-migration count from the database's own journal table.
+      // If the journal table is missing (older copy), report 0 rather
+      // than failing the whole status read.
+      let migrationCount = 0;
+      try {
+        const db = ctx.db<typeof schema>();
+        const rows = await db.all<{ n: number }>(
+          sql`SELECT COUNT(*) AS "n" FROM "__drizzle_migrations"`,
+        );
+        const n = Number(rows?.[0]?.n ?? 0);
+        migrationCount = Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+      } catch {
+        migrationCount = 0;
+      }
+      return {
+        backend,
+        tursoUrlConfigured: config.urlConfigured,
+        tursoTokenConfigured: config.tokenConfigured,
+        tursoConfigured: config.configured,
+        tursoUrlHostPrefix: config.urlHostPrefix,
+        migrationCount,
+        checklist: tursoCutoverChecklist(),
+        note: backend === "turso"
+          ? "This copy runs on Turso: TURSO_DATABASE_URL and TURSO_AUTH_TOKEN are both set."
+          : "This copy runs on the local file database that ships with the workspace app. Turso is switched on in the live Vercel deployment by setting TURSO_DATABASE_URL and TURSO_AUTH_TOKEN as environment variables there — setting them here would not move this copy to Turso.",
+      };
     },
   }),
 
@@ -17707,6 +23517,12 @@ const RawActions = {
         tourDone: z.boolean(),
         prefs: prefsShape,
       }).nullable(),
+      /** The founder's own signed-up account (name and email from its
+       * record), returned only to the platform-verified owner identity
+       * so the shell can show boldly who is signed in. Null when the
+       * founder has no account record on this host, and always null
+       * for guests and ordinary account holders. */
+      ownerAccount: z.object({ name: z.string(), email: z.string() }).nullable(),
     }),
     async handler(ctx) {
       const identity = identityOf(ctx);
@@ -17727,8 +23543,16 @@ const RawActions = {
               };
             }))
         : [];
+      const ownerAccount = identity.kind === "owner"
+        ? await ctx.db<typeof schema>().select({
+            name: schema.appUsers.name, email: schema.appUsers.email,
+          }).from(schema.appUsers)
+            .where(eq(schema.appUsers.email, FOUNDER_EMAIL))
+            .then((rows) => rows[0] ?? null)
+        : null;
       return {
         isOwner: identity.kind === "owner",
+        ownerAccount,
         role, capabilities, sharedProjects, sessionDays: SESSION_DAYS,
         mfaSetupRequired: identity.kind === "user" && identity.mfaSetupOnly,
         user: identity.kind === "user"
@@ -17839,6 +23663,641 @@ const RawActions = {
       };
     },
   }),
+  /* ---------------------------------------------------------------- */
+  /* Reference-to-Construction engine (migration 0050).               */
+  /*                                                                     */
+  /* Develops a complete coordinated building from a reference, in 11  */
+  /* steps: reference, brief, site, design, structure, services,       */
+  /* model, coordination, documentation, approval, handover. Every     */
+  /* number returned comes from stored rows or real checks on the       */
+  /* project's rooms, elements, checks and BOQ — nothing is invented,  */
+  /* and stage outputs and documents stay "preliminary" until a named  */
+  /* professional approves them. Billing stays in NGN.                 */
+  /* ---------------------------------------------------------------- */
+
+  r2cGetEngine: defineAction({
+    description: "Reads the whole Reference-to-Construction engine for a project: workflow, references, brief, site report, stage outputs, issues, documents and approvals, plus coordination counts computed from the project's real rooms, elements, checks and BOQ lines, and package readiness.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      workflow: r2cWorkflowSchema.nullable(),
+      references: z.array(r2cReferenceSchema),
+      brief: r2cBriefSchema.nullable(),
+      siteReport: r2cSiteReportSchema.nullable(),
+      stages: z.array(r2cStageSchema),
+      issues: z.array(r2cIssueSchema),
+      documents: z.array(r2cDocumentSchema),
+      approvals: z.array(r2cApprovalSchema),
+      coordination: r2cCoordinationSchema,
+      packageReadiness: r2cPackageReadinessSchema,
+    }),
+    async handler(ctx, args) {
+      await guardProject(ctx, args.projectId);
+      const db = ctx.db<typeof schema>();
+      const [workflows, references, briefs, siteReports, stages, issues, documents, approvals] =
+        await Promise.all([
+          db.select().from(schema.r2cWorkflows).where(eq(schema.r2cWorkflows.projectId, args.projectId)),
+          db.select().from(schema.r2cReferences).where(eq(schema.r2cReferences.projectId, args.projectId)).orderBy(asc(schema.r2cReferences.id)),
+          db.select().from(schema.r2cBriefs).where(eq(schema.r2cBriefs.projectId, args.projectId)),
+          db.select().from(schema.r2cSiteReports).where(eq(schema.r2cSiteReports.projectId, args.projectId)),
+          db.select().from(schema.r2cStageOutputs).where(eq(schema.r2cStageOutputs.projectId, args.projectId)).orderBy(asc(schema.r2cStageOutputs.id)),
+          db.select().from(schema.r2cIssues).where(eq(schema.r2cIssues.projectId, args.projectId)).orderBy(asc(schema.r2cIssues.id)),
+          db.select().from(schema.r2cDocuments).where(eq(schema.r2cDocuments.projectId, args.projectId)).orderBy(asc(schema.r2cDocuments.id)),
+          db.select().from(schema.r2cApprovals).where(eq(schema.r2cApprovals.projectId, args.projectId)).orderBy(asc(schema.r2cApprovals.id)),
+        ]);
+      const coordination = await computeCoordination(ctx, args.projectId);
+      const pkg = computePackageSummary(documents, issues, approvals);
+      return {
+        workflow: workflows[0] ? shapeWorkflow(workflows[0]) : null,
+        references: references.map(shapeReference),
+        brief: briefs[0] ? shapeBrief(briefs[0]) : null,
+        siteReport: siteReports[0] ? shapeSiteReport(siteReports[0]) : null,
+        stages: stages.map(shapeStage),
+        issues: issues.map(shapeIssue),
+        documents: documents.map(shapeDocument),
+        approvals: approvals.map(shapeApproval),
+        coordination,
+        packageReadiness: { documentsTotal: pkg.documentsTotal, approved: pkg.approved, blockers: pkg.blockers },
+      };
+    },
+  }),
+
+  r2cStartWorkflow: defineAction({
+    description: "Starts the Reference-to-Construction engine for a project at step 1. If a workflow already exists it is returned unchanged — starting never wipes progress.",
+    request: z.object({
+      projectId: z.number().int(),
+      buildingType: r2cBuildingTypeSchema,
+    }),
+    response: z.object({ workflow: r2cWorkflowSchema }),
+    async handler(ctx, args) {
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
+      const db = ctx.db<typeof schema>();
+      const [existing] = await db.select().from(schema.r2cWorkflows)
+        .where(eq(schema.r2cWorkflows.projectId, args.projectId));
+      if (existing) return { workflow: shapeWorkflow(existing) };
+      const steps: Record<string, string> = {};
+      for (let i = 1; i <= R2C_STEP_COUNT; i++) steps[String(i)] = i === 1 ? "current" : "todo";
+      const [row] = await db.insert(schema.r2cWorkflows).values({
+        projectId: args.projectId, buildingType: args.buildingType,
+        currentStep: 1, stepsJson: JSON.stringify(steps),
+      }).returning();
+      if (!row) throw new Error("Couldn't start the workflow.");
+      await logActivity(ctx, args.projectId, "Reference-to-Construction started",
+        `${args.buildingType} · step 1 of ${R2C_STEP_COUNT}`, "", {
+          division: "studio", entityType: "r2c_workflow", entityId: row.id,
+        });
+      ctx.invalidateQueries();
+      return { workflow: shapeWorkflow(row) };
+    },
+  }),
+
+  r2cAdvanceStep: defineAction({
+    description: "Moves the engine to the next step, one step at a time, after checking the real prerequisites: step 3 needs a reference, step 4 an approved brief, step 6 an architectural stage output, step 8 a model stage output, step 10 at least one document, step 11 zero open critical issues and at least one approval. Blocked advances change nothing and return the reasons.",
+    request: z.object({
+      projectId: z.number().int(),
+      step: z.number().int().min(1).max(R2C_STEP_COUNT),
+    }),
+    response: z.object({ workflow: r2cWorkflowSchema, blocked: z.array(z.string()) }),
+    async handler(ctx, args) {
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
+      const db = ctx.db<typeof schema>();
+      const [wf] = await db.select().from(schema.r2cWorkflows)
+        .where(eq(schema.r2cWorkflows.projectId, args.projectId));
+      if (!wf) throw new Error("Start the engine first — no workflow exists for this project yet.");
+      if (args.step < wf.currentStep)
+        return { workflow: shapeWorkflow(wf), blocked: [`Step ${args.step} is already complete — the engine moves forward only.`] };
+      if (args.step === wf.currentStep)
+        return { workflow: shapeWorkflow(wf), blocked: [] };
+      if (args.step > wf.currentStep + 1)
+        return { workflow: shapeWorkflow(wf), blocked: [`Finish step ${wf.currentStep} first.`] };
+      const step = args.step;
+      const blocked: string[] = [];
+      if (step === 3) {
+        const refs = await db.select().from(schema.r2cReferences)
+          .where(eq(schema.r2cReferences.projectId, args.projectId));
+        if (!refs.length) blocked.push("Add at least one building reference first (step 2).");
+      }
+      if (step === 4) {
+        const [brief] = await db.select().from(schema.r2cBriefs)
+          .where(eq(schema.r2cBriefs.projectId, args.projectId));
+        if (!brief) blocked.push("Save the project brief first.");
+        else if (brief.status !== "approved") blocked.push("Approve the project brief first — it is still a draft.");
+      }
+      if (step === 6) {
+        const outs = await db.select().from(schema.r2cStageOutputs)
+          .where(and(eq(schema.r2cStageOutputs.projectId, args.projectId),
+            eq(schema.r2cStageOutputs.stage, "architectural")));
+        if (!outs.length) blocked.push("Save the architectural stage output first.");
+      }
+      if (step === 8) {
+        const outs = await db.select().from(schema.r2cStageOutputs)
+          .where(and(eq(schema.r2cStageOutputs.projectId, args.projectId),
+            eq(schema.r2cStageOutputs.stage, "model")));
+        if (!outs.length) blocked.push("Save the model stage output first.");
+      }
+      if (step === 10) {
+        const docs = await db.select().from(schema.r2cDocuments)
+          .where(eq(schema.r2cDocuments.projectId, args.projectId));
+        if (!docs.length) blocked.push("Add at least one package document first.");
+      }
+      if (step === 11) {
+        const [issues, approvals] = await Promise.all([
+          db.select().from(schema.r2cIssues).where(eq(schema.r2cIssues.projectId, args.projectId)),
+          db.select().from(schema.r2cApprovals).where(eq(schema.r2cApprovals.projectId, args.projectId)),
+        ]);
+        const openCritical = issues.filter((i) => i.severity === "critical" && i.status !== "resolved").length;
+        if (openCritical) blocked.push(`${openCritical} open critical issue${openCritical === 1 ? "" : "s"} must be resolved first.`);
+        if (!approvals.some((a) => a.decision === "approved"))
+          blocked.push("Record at least one stage approval first.");
+      }
+      if (blocked.length) return { workflow: shapeWorkflow(wf), blocked };
+      const steps: Record<string, string> = {};
+      for (let i = 1; i <= R2C_STEP_COUNT; i++)
+        steps[String(i)] = i < step ? "done" : i === step ? "current" : "todo";
+      const [updated] = await db.update(schema.r2cWorkflows)
+        .set({ currentStep: step, stepsJson: JSON.stringify(steps), updatedAt: new Date() })
+        .where(eq(schema.r2cWorkflows.id, wf.id)).returning();
+      if (!updated) throw new Error("Couldn't advance the workflow.");
+      ctx.invalidateQueries();
+      return { workflow: shapeWorkflow(updated), blocked: [] };
+    },
+  }),
+
+  r2cSaveReference: defineAction({
+    description: "Saves a building reference the project is developed from: a photo, an ARCHSPHERE design, a drawing, a model, or a written description, with what was observed, what was estimated from it, and what is still unknown. A linked documentId must be a file already uploaded to this project.",
+    request: z.object({
+      projectId: z.number().int(),
+      kind: z.enum(["photo", "archsphere_design", "drawing", "model", "description"]),
+      title: z.string().trim().min(1).max(200),
+      sourceLabel: z.string().trim().max(200).default(""),
+      description: z.string().trim().max(4000).default(""),
+      observed: r2cReferenceDetailSchema.default({}),
+      estimated: r2cReferenceDetailSchema.default({}),
+      unknown: r2cReferenceDetailSchema.default({}),
+      documentId: z.number().int().nullable().default(null),
+    }),
+    response: z.object({ reference: r2cReferenceSchema }),
+    async handler(ctx, args) {
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
+      if (args.documentId) {
+        const doc = await guardEntity(ctx, "documents", args.documentId) as
+          { projectId: number } | null;
+        if (doc && doc.projectId !== args.projectId)
+          throw new Error("That document belongs to another project — link a file uploaded to this project.");
+      }
+      const [row] = await ctx.db<typeof schema>().insert(schema.r2cReferences).values({
+        projectId: args.projectId, kind: args.kind, title: args.title,
+        sourceLabel: args.sourceLabel, description: args.description,
+        observedJson: JSON.stringify(args.observed),
+        estimatedJson: JSON.stringify(args.estimated),
+        unknownJson: JSON.stringify(args.unknown),
+        documentId: args.documentId,
+      }).returning();
+      if (!row) throw new Error("Couldn't save the reference.");
+      ctx.invalidateQueries();
+      return { reference: shapeReference(row) };
+    },
+  }),
+
+  r2cUpdateReference: defineAction({
+    description: "Updates what was observed, estimated or is still unknown about a saved building reference. The reference itself — kind, title, source — is never rewritten here.",
+    request: z.object({
+      id: z.number().int(),
+      observed: r2cReferenceDetailSchema,
+      estimated: r2cReferenceDetailSchema,
+      unknown: r2cReferenceDetailSchema,
+    }),
+    response: z.object({ reference: r2cReferenceSchema }),
+    async handler(ctx, args) {
+      await guardEntity(ctx, "r2cReferences", args.id);
+      requireWriteAccess(ctx);
+      const [row] = await ctx.db<typeof schema>().update(schema.r2cReferences).set({
+        observedJson: JSON.stringify(args.observed),
+        estimatedJson: JSON.stringify(args.estimated),
+        unknownJson: JSON.stringify(args.unknown),
+      }).where(eq(schema.r2cReferences.id, args.id)).returning();
+      if (!row) throw new Error("That reference no longer exists.");
+      ctx.invalidateQueries();
+      return { reference: shapeReference(row) };
+    },
+  }),
+
+  analyseReferenceImage: defineAction({
+    description: "AI design analysis of one Architectural Reference Library picture: identifies only visibly supported architectural features, names what cannot be known from the image (hidden structure, exact construction), and suggests design directions for an original building. Charges 1 AI credit only when an analysis is returned.",
+    request: z.object({
+      projectId: z.number().int().nullable().default(null),
+      title: z.string().trim().min(1).max(200),
+      category: z.string().trim().max(80).default(""),
+      caption: z.string().trim().max(400).default(""),
+      dataBase64: z.string().min(100).max(4_000_000),
+      mimeType: z.enum(["image/jpeg", "image/png"]),
+    }),
+    response: z.object({
+      observed: z.array(z.string()),
+      notVisible: z.array(z.string()),
+      designDirections: z.array(z.string()),
+      limitation: z.string(),
+    }),
+    async handler(ctx, args) {
+      requireWorkspace(ctx);
+      await requireCapability(ctx, "ask_agents");
+      if (args.projectId) await guardProject(ctx, args.projectId);
+      await assertAiCredits(ctx, 1);
+      const result = await ctx.inference.complete(
+        `Analyse this architectural reference picture for a professional design team. Reference: "${args.title}" (${args.category}). Caption: ${args.caption || "none"}.
+
+This picture is reference inspiration belonging to its original creators — it is not the user's project and must never be described as one.
+
+Rules, strictly:
+- "observed": only architectural features visibly supported by the image itself — form, proportions, visible materials, window/door arrangement, roof form, light, landscape elements that can actually be seen. If a feature is not clearly visible, it does not belong here.
+- "notVisible": what cannot be known from this image alone — hidden structural systems, foundations, exact construction build-ups, dimensions, services, approvals, cost. Never present any of these as known or estimated facts.
+- "designDirections": concrete directions for developing an ORIGINAL building inspired by the visible ideas — never instructions to copy this design.
+- Never invent measurements, prices, codes, suppliers or approvals. Never certify anything.
+- Keep every point one short sentence.`,
+        {
+          schema: z.object({
+            observed: z.array(z.string()).min(2).max(6).describe("Only visibly supported features, one short sentence each"),
+            notVisible: z.array(z.string()).min(2).max(5).describe("What cannot be known from the image alone, one short sentence each"),
+            designDirections: z.array(z.string()).min(2).max(5).describe("Directions for an original design inspired by the visible ideas"),
+            limitation: z.string().describe("One sentence: this analysis covers visible features only and is not construction documentation"),
+          }),
+          system: "You are ARCHSPHERE Studio Intelligence. You describe only what an image visibly supports, you name unknowns honestly, and you never infer hidden structure or exact construction from a photograph.",
+          images: [{ dataBase64: args.dataBase64, mimeType: args.mimeType, caption: args.title }],
+          timeout_secs: 40,
+        },
+      );
+      const clean = (rows: string[]) => rows.map((x) => x.trim()).filter(Boolean).slice(0, 6);
+      const observed = clean(result.observed);
+      if (!observed.length)
+        throw new Error("The AI could not identify visible features in that picture — no credit was charged. Try again.");
+      await consumeAiCredits(ctx, 1, "Reference library AI design analysis").catch(() => undefined);
+      return {
+        observed,
+        notVisible: clean(result.notVisible),
+        designDirections: clean(result.designDirections),
+        limitation: result.limitation.trim()
+          || "Visible features only — hidden structure and exact construction cannot be known from a picture, and this is not construction documentation.",
+      };
+    },
+  }),
+
+  r2cSaveBrief: defineAction({
+    description: "Saves the project brief, developed from a reference. One brief per project: saving again updates it. Editing a brief that was already approved returns it to draft with the reviewer cleared, so an approval never silently covers new content.",
+    request: z.object({
+      projectId: z.number().int(),
+      referenceId: z.number().int().nullable().default(null),
+      location: z.string().trim().min(1).max(300),
+      siteAreaSqm: z.number().positive().nullable().default(null),
+      buildingType: r2cBuildingTypeSchema,
+      buildingUse: z.string().trim().min(1).max(200),
+      floors: z.number().int().positive().nullable().default(null),
+      spaces: z.array(z.unknown()).default([]),
+      rooms: z.array(z.unknown()).default([]),
+      occupancy: z.number().int().positive().nullable().default(null),
+      budgetNgn: z.number().nonnegative().nullable().default(null),
+      designPrefs: z.string().trim().max(4000).default(""),
+      materialPrefs: z.string().trim().max(4000).default(""),
+      performance: z.record(z.string(), z.unknown()).default({}),
+    }),
+    response: z.object({ brief: r2cBriefSchema }),
+    async handler(ctx, args) {
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
+      const db = ctx.db<typeof schema>();
+      if (args.referenceId) {
+        const [ref] = await db.select().from(schema.r2cReferences)
+          .where(eq(schema.r2cReferences.id, args.referenceId));
+        if (!ref || ref.projectId !== args.projectId)
+          throw new Error("That reference belongs to another project — pick a reference from this project.");
+      }
+      const values = {
+        projectId: args.projectId, referenceId: args.referenceId,
+        location: args.location, siteAreaSqm: args.siteAreaSqm,
+        buildingType: args.buildingType, buildingUse: args.buildingUse,
+        floors: args.floors, spacesJson: JSON.stringify(args.spaces),
+        roomsJson: JSON.stringify(args.rooms), occupancy: args.occupancy,
+        budgetNgn: args.budgetNgn, designPrefs: args.designPrefs,
+        materialPrefs: args.materialPrefs,
+        performanceJson: JSON.stringify(args.performance),
+      };
+      const [existing] = await db.select().from(schema.r2cBriefs)
+        .where(eq(schema.r2cBriefs.projectId, args.projectId));
+      let row: typeof existing | undefined;
+      if (existing) {
+        const reset = existing.status === "approved"
+          ? { status: "draft" as const, reviewedBy: null }
+          : {};
+        [row] = await db.update(schema.r2cBriefs)
+          .set({ ...values, ...reset, updatedAt: new Date() })
+          .where(eq(schema.r2cBriefs.id, existing.id)).returning();
+      } else {
+        [row] = await db.insert(schema.r2cBriefs).values(values).returning();
+      }
+      if (!row) throw new Error("Couldn't save the brief.");
+      ctx.invalidateQueries();
+      return { brief: shapeBrief(row) };
+    },
+  }),
+
+  r2cApproveBrief: defineAction({
+    description: "Approves the project brief in the name of the reviewer given. The reviewer must be a named person who may approve on this project — a team member recorded as viewer or contributor cannot be written down as the approver.",
+    request: z.object({
+      projectId: z.number().int(),
+      reviewedBy: z.string().trim().min(1).max(120),
+    }),
+    response: z.object({ brief: r2cBriefSchema }),
+    async handler(ctx, args) {
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
+      await requireApproverName(ctx, args.projectId, args.reviewedBy);
+      const db = ctx.db<typeof schema>();
+      const [brief] = await db.select().from(schema.r2cBriefs)
+        .where(eq(schema.r2cBriefs.projectId, args.projectId));
+      if (!brief) throw new Error("There is no brief to approve yet — save the brief first.");
+      const [row] = await db.update(schema.r2cBriefs)
+        .set({ status: "approved", reviewedBy: args.reviewedBy, updatedAt: new Date() })
+        .where(eq(schema.r2cBriefs.id, brief.id)).returning();
+      if (!row) throw new Error("Couldn't approve the brief.");
+      await logActivity(ctx, args.projectId, "Brief approved",
+        `Reviewed by ${args.reviewedBy}`, "", {
+          division: "studio", entityType: "r2c_brief", entityId: row.id,
+          approvalStatus: "approved",
+        });
+      ctx.invalidateQueries();
+      return { brief: shapeBrief(row) };
+    },
+  }),
+
+  r2cSaveSiteReport: defineAction({
+    description: "Saves the site investigation report. One per project: saving again updates only the fields sent. Missing essential items are listed openly — the report never pretends the site is fully known.",
+    request: z.object({
+      projectId: z.number().int(),
+      survey: z.record(z.string(), z.unknown()).optional(),
+      topography: z.record(z.string(), z.unknown()).optional(),
+      boundaries: z.record(z.string(), z.unknown()).optional(),
+      levels: z.record(z.string(), z.unknown()).optional(),
+      soil: z.record(z.string(), z.unknown()).optional(),
+      groundwater: z.string().trim().max(2000).optional(),
+      environment: z.record(z.string(), z.unknown()).optional(),
+      floodRisk: z.string().trim().max(200).optional(),
+      climate: z.record(z.string(), z.unknown()).optional(),
+      regulations: z.record(z.string(), z.unknown()).optional(),
+      missing: z.array(z.string().trim().max(300)).max(100).optional(),
+      status: z.enum(["draft", "complete"]).optional(),
+    }),
+    response: z.object({ siteReport: r2cSiteReportSchema }),
+    async handler(ctx, args) {
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
+      const db = ctx.db<typeof schema>();
+      const jsonField = (v: Record<string, unknown> | undefined) =>
+        v === undefined ? undefined : JSON.stringify(v);
+      const set: Partial<typeof schema.r2cSiteReports.$inferInsert> = { updatedAt: new Date() };
+      const surveyJson = jsonField(args.survey);
+      if (surveyJson !== undefined) set.surveyJson = surveyJson;
+      const topographyJson = jsonField(args.topography);
+      if (topographyJson !== undefined) set.topographyJson = topographyJson;
+      const boundariesJson = jsonField(args.boundaries);
+      if (boundariesJson !== undefined) set.boundariesJson = boundariesJson;
+      const levelsJson = jsonField(args.levels);
+      if (levelsJson !== undefined) set.levelsJson = levelsJson;
+      const soilJson = jsonField(args.soil);
+      if (soilJson !== undefined) set.soilJson = soilJson;
+      if (args.groundwater !== undefined) set.groundwater = args.groundwater;
+      const environmentJson = jsonField(args.environment);
+      if (environmentJson !== undefined) set.environmentJson = environmentJson;
+      if (args.floodRisk !== undefined) set.floodRisk = args.floodRisk;
+      const climateJson = jsonField(args.climate);
+      if (climateJson !== undefined) set.climateJson = climateJson;
+      const regulationsJson = jsonField(args.regulations);
+      if (regulationsJson !== undefined) set.regulationsJson = regulationsJson;
+      if (args.missing !== undefined) set.missingJson = JSON.stringify(args.missing);
+      if (args.status !== undefined) set.status = args.status;
+      const [existing] = await db.select().from(schema.r2cSiteReports)
+        .where(eq(schema.r2cSiteReports.projectId, args.projectId));
+      let row: typeof existing | undefined;
+      if (existing) {
+        [row] = await db.update(schema.r2cSiteReports).set(set)
+          .where(eq(schema.r2cSiteReports.id, existing.id)).returning();
+      } else {
+        [row] = await db.insert(schema.r2cSiteReports).values({
+          projectId: args.projectId,
+          surveyJson: set.surveyJson ?? "{}",
+          topographyJson: set.topographyJson ?? "{}",
+          boundariesJson: set.boundariesJson ?? "{}",
+          levelsJson: set.levelsJson ?? "{}",
+          soilJson: set.soilJson ?? "{}",
+          groundwater: set.groundwater ?? "",
+          environmentJson: set.environmentJson ?? "{}",
+          floodRisk: set.floodRisk ?? "",
+          climateJson: set.climateJson ?? "{}",
+          regulationsJson: set.regulationsJson ?? "{}",
+          missingJson: set.missingJson ?? "[]",
+          status: set.status ?? "draft",
+        }).returning();
+      }
+      if (!row) throw new Error("Couldn't save the site report.");
+      ctx.invalidateQueries();
+      return { siteReport: shapeSiteReport(row) };
+    },
+  }),
+
+  r2cSaveStage: defineAction({
+    description: "Saves one stage output — architectural, structural, services or model. One per project and stage: saving again updates the content and title, never the status, so a saved output stays preliminary until a named professional approves it.",
+    request: z.object({
+      projectId: z.number().int(),
+      stage: z.enum(["architectural", "structural", "services", "model"]),
+      title: z.string().trim().min(1).max(200),
+      content: z.record(z.string(), z.unknown()),
+    }),
+    response: z.object({ stageOutput: r2cStageSchema }),
+    async handler(ctx, args) {
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
+      const db = ctx.db<typeof schema>();
+      const [existing] = await db.select().from(schema.r2cStageOutputs)
+        .where(and(eq(schema.r2cStageOutputs.projectId, args.projectId),
+          eq(schema.r2cStageOutputs.stage, args.stage)));
+      let row: typeof existing | undefined;
+      if (existing) {
+        [row] = await db.update(schema.r2cStageOutputs)
+          .set({ title: args.title, contentJson: JSON.stringify(args.content), updatedAt: new Date() })
+          .where(eq(schema.r2cStageOutputs.id, existing.id)).returning();
+      } else {
+        [row] = await db.insert(schema.r2cStageOutputs).values({
+          projectId: args.projectId, stage: args.stage, title: args.title,
+          status: "preliminary", contentJson: JSON.stringify(args.content),
+        }).returning();
+      }
+      if (!row) throw new Error("Couldn't save the stage output.");
+      ctx.invalidateQueries();
+      return { stageOutput: shapeStage(row) };
+    },
+  }),
+
+  r2cAddIssue: defineAction({
+    description: "Raises a coordination issue on the project, from a coordination, model, drawing or specification check, or by hand. Approvers may raise issues too.",
+    request: z.object({
+      projectId: z.number().int(),
+      title: z.string().trim().min(1).max(200),
+      location: z.string().trim().max(200).default(""),
+      severity: z.enum(["critical", "high", "medium", "low"]),
+      affected: z.array(z.unknown()).default([]),
+      source: z.enum(["coordination", "model_check", "drawing_check", "spec_check", "manual"]),
+    }),
+    response: z.object({ issue: r2cIssueSchema }),
+    async handler(ctx, args) {
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      const [row] = await ctx.db<typeof schema>().insert(schema.r2cIssues).values({
+        projectId: args.projectId, title: args.title, location: args.location,
+        severity: args.severity, affectedJson: JSON.stringify(args.affected),
+        source: args.source, status: "open",
+      }).returning();
+      if (!row) throw new Error("Couldn't raise the issue.");
+      ctx.invalidateQueries();
+      return { issue: shapeIssue(row) };
+    },
+  }),
+
+  r2cUpdateIssue: defineAction({
+    description: "Moves a coordination issue between open, in review and resolved, with an optional resolution note. Approvers may update issues too.",
+    request: z.object({
+      id: z.number().int(),
+      status: z.enum(["open", "in_review", "resolved"]),
+      resolution: z.string().trim().max(4000).optional(),
+    }),
+    response: z.object({ issue: r2cIssueSchema }),
+    async handler(ctx, args) {
+      await guardEntity(ctx, "r2cIssues", args.id);
+      requireWriteAccess(ctx, { allowApprover: true });
+      const set: Partial<typeof schema.r2cIssues.$inferInsert> = {
+        status: args.status, updatedAt: new Date(),
+      };
+      if (args.resolution !== undefined) set.resolution = args.resolution;
+      const [row] = await ctx.db<typeof schema>().update(schema.r2cIssues).set(set)
+        .where(eq(schema.r2cIssues.id, args.id)).returning();
+      if (!row) throw new Error("That issue no longer exists.");
+      ctx.invalidateQueries();
+      return { issue: shapeIssue(row) };
+    },
+  }),
+
+  r2cAddDocument: defineAction({
+    description: "Adds a controlled document to the issue package: a drawing set, detail, schedule, specification, BOQ, calculation or report, with its discipline, revision, source, assumptions, standards and methodology. New documents start as draft.",
+    request: z.object({
+      projectId: z.number().int(),
+      kind: z.enum(["drawing_set", "detail", "schedule", "specification", "boq", "calculation", "report"]),
+      title: z.string().trim().min(1).max(200),
+      discipline: z.string().trim().max(120).default(""),
+      revision: z.string().trim().max(20).default("P01"),
+      statusLabel: z.string().trim().max(200).default(""),
+      source: z.string().trim().max(500).default(""),
+      assumptions: z.array(z.unknown()).default([]),
+      standards: z.array(z.unknown()).default([]),
+      methodology: z.string().trim().max(4000).default(""),
+      responsibleDiscipline: z.string().trim().max(120).default(""),
+    }),
+    response: z.object({ document: r2cDocumentSchema }),
+    async handler(ctx, args) {
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx);
+      const [row] = await ctx.db<typeof schema>().insert(schema.r2cDocuments).values({
+        projectId: args.projectId, kind: args.kind, title: args.title,
+        discipline: args.discipline, revision: args.revision,
+        reviewStatus: "draft", statusLabel: args.statusLabel, source: args.source,
+        assumptionsJson: JSON.stringify(args.assumptions),
+        standardsJson: JSON.stringify(args.standards),
+        methodology: args.methodology,
+        responsibleDiscipline: args.responsibleDiscipline,
+      }).returning();
+      if (!row) throw new Error("Couldn't add the document.");
+      ctx.invalidateQueries();
+      return { document: shapeDocument(row) };
+    },
+  }),
+
+  r2cUpdateDocument: defineAction({
+    description: "Moves a package document through draft, in review, approved and superseded, and optionally records a new revision. Record the named approval with r2cRecordApproval before marking a document approved.",
+    request: z.object({
+      id: z.number().int(),
+      reviewStatus: z.enum(["draft", "in_review", "approved", "superseded"]),
+      revision: z.string().trim().max(20).optional(),
+    }),
+    response: z.object({ document: r2cDocumentSchema }),
+    async handler(ctx, args) {
+      await guardEntity(ctx, "r2cDocuments", args.id);
+      requireWriteAccess(ctx);
+      const set: Partial<typeof schema.r2cDocuments.$inferInsert> = {
+        reviewStatus: args.reviewStatus, updatedAt: new Date(),
+      };
+      if (args.revision !== undefined) set.revision = args.revision;
+      const [row] = await ctx.db<typeof schema>().update(schema.r2cDocuments).set(set)
+        .where(eq(schema.r2cDocuments.id, args.id)).returning();
+      if (!row) throw new Error("That document no longer exists.");
+      ctx.invalidateQueries();
+      return { document: shapeDocument(row) };
+    },
+  }),
+
+  r2cRecordApproval: defineAction({
+    description: "Records a named professional's decision on a stage: approved, rejected, or changes requested. Approver name and role are required — anonymous approvals are refused — and on a shared project a collaborator decides in their own name.",
+    request: z.object({
+      projectId: z.number().int(),
+      stage: z.string().trim().min(1).max(120),
+      approverName: z.string().trim().min(1).max(120),
+      approverRole: z.string().trim().min(1).max(120),
+      decision: z.enum(["approved", "rejected", "changes_requested"]),
+      note: z.string().trim().max(4000).default(""),
+    }),
+    response: z.object({ approval: r2cApprovalSchema }),
+    async handler(ctx, args) {
+      await guardProject(ctx, args.projectId);
+      requireWriteAccess(ctx, { allowApprover: true });
+      await requireApproverName(ctx, args.projectId, args.approverName);
+      const [row] = await ctx.db<typeof schema>().insert(schema.r2cApprovals).values({
+        projectId: args.projectId, stage: args.stage,
+        approverName: args.approverName, approverRole: args.approverRole,
+        decision: args.decision, note: args.note,
+      }).returning();
+      if (!row) throw new Error("Couldn't record the approval.");
+      await logActivity(ctx, args.projectId, `Stage ${args.decision}`,
+        `${args.stage} · ${args.approverName} (${args.approverRole})`, args.note, {
+          division: "studio", entityType: "r2c_approval", entityId: row.id,
+          approvalStatus: args.decision,
+        });
+      ctx.invalidateQueries();
+      return { approval: shapeApproval(row) };
+    },
+  }),
+
+  r2cPackageSummary: defineAction({
+    description: "Summarises the issue package from real rows: document counts by review state, open and open-critical issues, the blockers standing in the way, and whether it is ready — ready only when no critical issue is open, at least one stage was approved by a named person, and at least one document is approved.",
+    request: z.object({ projectId: z.number().int() }),
+    response: z.object({
+      documentsTotal: z.number(),
+      approved: z.number(),
+      inReview: z.number(),
+      draft: z.number(),
+      openCriticalIssues: z.number(),
+      openIssues: z.number(),
+      blockers: z.array(z.string()),
+      ready: z.boolean(),
+    }),
+    async handler(ctx, args) {
+      await guardProject(ctx, args.projectId);
+      const db = ctx.db<typeof schema>();
+      const [documents, issues, approvals] = await Promise.all([
+        db.select().from(schema.r2cDocuments).where(eq(schema.r2cDocuments.projectId, args.projectId)),
+        db.select().from(schema.r2cIssues).where(eq(schema.r2cIssues.projectId, args.projectId)),
+        db.select().from(schema.r2cApprovals).where(eq(schema.r2cApprovals.projectId, args.projectId)),
+      ]);
+      return computePackageSummary(documents, issues, approvals);
+    },
+  }),
+
 } satisfies ActionsModule;
 
 export const Actions = instrumentActions(RawActions);
