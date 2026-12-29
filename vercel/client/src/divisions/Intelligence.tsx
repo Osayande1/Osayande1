@@ -4,8 +4,11 @@ import { api } from "../api";
 import { divisionById } from "../data";
 import { coordinationFlags, type Detail } from "../analysis";
 import { AgentDirectory } from "../Agents";
+import { SharedIntelligencePanel } from "../SharedIntelligence";
+import { DirectorFullPanel } from "../Coordination";
+import { AutonomousWorkflowsPanel, WhatIfPanel } from "../AdvancedInnovation";
 import { ErrorLine, FIELDS, HealthChip, Panel, errMsg, type Rag } from "../ui";
-import { SkeletonRows } from "../DivisionChrome";
+import { SegmentedTabs, SkeletonRows, jumpTo } from "../DivisionChrome";
 
 const BRIEFS = [
   { id: "project", name: "Project brief", what: "Where things stand and what matters at this stage" },
@@ -20,6 +23,7 @@ export function IntelligenceDivision({ data, invalidate, goTab }: {
 }) {
   const p = data.project!;
   const [briefType, setBriefType] = useState<BriefType>("project");
+  const [section, setSection] = useState("director");
   const [focus, setFocus] = useState("");
   const [error, setError] = useState("");
   const [suggested, setSuggested] = useState<{ title: string; division: string }[]>([]);
@@ -61,7 +65,66 @@ export function IntelligenceDivision({ data, invalidate, goTab }: {
         </span>
         <kbd className="shrink-0 rounded border border-[var(--border-strong)] bg-[var(--surface-3)] px-2 py-1 font-mono text-[11px] font-bold">Ctrl/⌘ K</kbd>
       </button>
-      <AgentDirectory data={data} invalidate={invalidate} goTab={goTab} />
+      {/* Phase 4 — Intelligence is the Director plus ten specialist
+          agents, not a generic chatbot. Everything below is labelled by
+          what it is: verified project information, sourced information,
+          assumption, estimate or missing — with its source. Briefs are
+          computed from the project record; there is no live language-model
+          call and no AI credit is spent. Nothing here applies a change:
+          proposals go to Impact & Graph for a named approver. */}
+      <div className="app-panel px-4 py-3" role="status" aria-label="How Intelligence works">
+        <p className="text-sm leading-relaxed">
+          <span className="font-bold">Director + 10 specialist agents.</span>{" "}
+          Architecture, Structural, Civil, MEP, QS, Construction Management, Procurement,
+          Sustainability, Project Coordination and Building Operations — each reads the same
+          project record and shows its sources and confidence. Verified facts, assumptions
+          and estimates are labelled apart; missing information is named, never invented.
+        </p>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          <button type="button" onClick={() => jumpTo("intelligence-director")} className="min-h-9 rounded-md border border-[var(--border-strong)] px-3 text-xs font-bold hover:border-[var(--accent)]">Director brief →</button>
+          <button type="button" onClick={() => jumpTo("intelligence-agents")} className="min-h-9 rounded-md border border-[var(--border-strong)] px-3 text-xs font-bold hover:border-[var(--accent)]">Specialist agents →</button>
+          <button type="button" onClick={() => goTab("system")} className="min-h-9 rounded-md border border-[var(--border-strong)] px-3 text-xs font-bold hover:border-[var(--accent)]">Change impact &amp; approvals →</button>
+        </div>
+      </div>
+      <SegmentedTabs label="Intelligence sections" active={section}
+        tabs={[
+          { id: "director", label: "Director" },
+          { id: "agents", label: "Specialist agents" },
+          { id: "shared", label: "Project intelligence" },
+          { id: "whatif", label: "What-If" },
+          { id: "workflows", label: "Autonomous workflows" },
+          { id: "briefs", label: "Written briefs" },
+          { id: "knowledge", label: "What it knows" },
+        ]}
+        onPick={(id) => {
+          setSection(id);
+          jumpTo(id === "director" ? "intelligence-director" : id === "agents" ? "intelligence-agents"
+            : id === "shared" ? "intelligence-shared" : id === "whatif" ? "intelligence-whatif"
+            : id === "workflows" ? "intelligence-workflows" : id === "briefs" ? "intelligence-briefs" : "intelligence-knowledge");
+        }} />
+      <div id="intelligence-director" className="scroll-mt-3">
+        <DirectorFullPanel projectId={p.id} invalidate={invalidate} goTab={goTab} />
+      </div>
+      <div id="intelligence-agents" className="scroll-mt-3">
+        <AgentDirectory data={data} invalidate={invalidate} goTab={goTab} />
+      </div>
+      <div id="intelligence-shared" className="scroll-mt-3">
+        <SharedIntelligencePanel projectId={p.id} invalidate={invalidate} goTab={goTab} />
+      </div>
+
+      {/* Global Directive Phase 7 — Advanced Innovation: the What-If
+          Simulation Engine (a scenario is a computed comparison from
+          the project's own record, never a forecast) and Autonomous
+          Project Workflows (a run prepares a report and review tasks;
+          a named reviewer approves or rejects it before anything is
+          applied). */}
+      <div id="intelligence-whatif" className="scroll-mt-3">
+        <WhatIfPanel projectId={p.id} invalidate={invalidate} />
+      </div>
+      <div id="intelligence-workflows" className="scroll-mt-3">
+        <AutonomousWorkflowsPanel projectId={p.id} invalidate={invalidate} />
+      </div>
+
       <div id="intelligence-briefs" className="app-panel scroll-mt-3 p-5 text-[var(--text)] sm:p-6">
         <div className="flex flex-wrap items-center gap-3">
           <h3 className="text-lg font-bold">Written briefs</h3>
@@ -104,7 +167,7 @@ export function IntelligenceDivision({ data, invalidate, goTab }: {
                 <span className="font-mono text-[11px] font-bold text-[var(--accent)]">
                   {divisionById(t.division).code} {divisionById(t.division).name.toUpperCase()}
                 </span>
-                <span className="min-w-0 flex-1 font-medium">{t.title}</span>
+                <span className="min-w-0 grow basis-full font-medium sm:basis-0">{t.title}</span>
                 <button type="button" disabled={addTask.isPending || added.has(t.title)} onClick={() => addTask.mutate(t)}
                   className="min-h-10 rounded-lg border border-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent)] disabled:opacity-50">
                   {added.has(t.title) ? "✓ Added" : "Add task"}
@@ -120,7 +183,7 @@ export function IntelligenceDivision({ data, invalidate, goTab }: {
         </Panel>
       )}
 
-      <div className="grid items-start gap-6 lg:grid-cols-2">
+      <div id="intelligence-knowledge" className="grid scroll-mt-3 items-start gap-6 lg:grid-cols-2">
         <Panel title="What Intelligence knows" sub="Briefs get sharper as the workspace fills in. Tap anything missing to go and record it.">
           <ul className="mt-3 divide-y divide-[var(--border)]">
             {known.map(([label, has, tab]) => (

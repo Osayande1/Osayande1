@@ -27,6 +27,10 @@
 //                                      data URIs, ~291 KB; kept out of
 //                                      ./example-images so the main bundle
 //                                      stays under the snapshot-push cap)
+//   client/src/render-images.ts      (Test House / Phase 4 / v6 render gallery
+//                                      images for RenderView.tsx, ~1.1 MB base64)
+//   client/src/reference-images.ts   (reference-board images for
+//                                      ReferenceBoard.tsx, ~1.3 MB base64)
 //   client/dist/manifest.json        (lists every built client file)
 //   client/dist/*                    (every file the manifest lists: the
 //                                      entry, the CSS, and all code-split
@@ -58,6 +62,8 @@ const FILES = [
   "client/src/example-images.ts",
   "client/src/logo-images.ts",
   "client/src/division-images.ts",
+  "client/src/render-images.ts",
+  "client/src/reference-images.ts",
 ];
 
 async function fetchFile(rel) {

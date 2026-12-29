@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { DIVISION_GUIDANCE, FAMILY_LABELS } from "../../server/src/projectTypes";
 import { missingProfileLabels, parseProfileData, profileHeadline, profileRows, projectFamily } from "./global";
+import { placeLabel } from "./data";
 import { Panel } from "./ui";
 
 export type TypeProject = {
@@ -191,7 +192,7 @@ export function TypeProfilePanel({ project, division }: { project: TypeProject; 
   return (
     <Panel
       title={`${FAMILY_LABELS[family]} profile`}
-      sub={`${project.type}${project.location || project.country ? ` · ${[project.location, project.jurisdiction, project.country].filter(Boolean).join(", ")}` : ""}. The divisions below work to this type, not to a house template.`}
+      sub={`${project.type}${placeLabel(project.location, project.country) ? ` · ${placeLabel(project.location, project.country)}` : ""}. The divisions below work to this type, not to a house template.`}
     >
       <div className="mt-4 overflow-hidden rounded-lg border border-[color-mix(in_srgb,var(--accent)_30%,transparent)]">
         <TypeSchematic project={project} className="block aspect-[20/9] w-full" />

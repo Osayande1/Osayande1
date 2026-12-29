@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
-import { divisionById, fmtDate } from "./data";
+import { divisionById, fmtDate, placeLabel } from "./data";
 import { FieldLoop } from "./BuildField";
 import { useProjectRecord, useRecordInvalidate } from "./ProjectRecord";
 import { SystemSummary, useProjectSystem } from "./System";
@@ -76,7 +76,7 @@ export function FieldMode({ projects, currentProjectId, onSelectProject, onCreat
             className={`${inputCls} mt-1 min-h-12 text-base`}>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name}{[p.location, p.country].filter(Boolean).length ? ` — ${[p.location, p.country].filter(Boolean).join(", ")}` : ""}
+                {p.name}{placeLabel(p.location, p.country) ? ` — ${placeLabel(p.location, p.country)}` : ""}
               </option>
             ))}
           </select>

@@ -274,6 +274,83 @@
       "when": 1798396342105,
       "tag": "0039_client_journey_mood_board_review_comments",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "6",
+      "when": 1798470000000,
+      "tag": "0040_workflow_brief_concepts_versions_live_render",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1798409408792,
+      "tag": "0041_test_house_seed_geometry_cleanup",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1798490000000,
+      "tag": "0042_global_phase2_shared_intelligence",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "6",
+      "when": 1798480000000,
+      "tag": "0043_phase5_live_design_changes",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "6",
+      "when": 1798500000000,
+      "tag": "0044_global_phase3_design_intelligence",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "6",
+      "when": 1798510000000,
+      "tag": "0045_global_phase4_cost_construction",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "6",
+      "when": 1798520000000,
+      "tag": "0046_global_phase5_coordination",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "6",
+      "when": 1798530000000,
+      "tag": "0047_global_phase6_lifecycle",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1798540000000,
+      "tag": "0048_global_phase7_innovation",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "6",
+      "when": 1798550000000,
+      "tag": "0049_supplier_messages_calls",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "6",
+      "when": 1798560000000,
+      "tag": "0050_reference_to_construction",
+      "breakpoints": true
     }
   ]
 }

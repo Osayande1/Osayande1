@@ -33,6 +33,48 @@
 //   concurrent-write conflict.
 // A busy production deployment should still move to a hosted
 // libsql/Turso database; this makes the Blob file safe, not fast.
+//
+// TURSO MODE (2026-12-29): when TURSO_DATABASE_URL and
+// TURSO_AUTH_TOKEN are set as environment variables, the app uses the
+// hosted libsql/Turso database instead of the Blob file, and the whole
+// Blob sync/flush machinery below becomes a no-op. Turso is a real
+// server-side database, so parallel sign-ups no longer race over a
+// whole-file upload: every write goes to Turso, and Turso serialises
+// concurrent writers. That is the durable fix for the live sign-up
+// loss (a fresh sign-up erased when parallel requests overwrote the
+// Blob file). When the variables are absent, behaviour is exactly the
+// Blob behaviour above — nothing changes for existing deployments.
+// The token is required for remote (libsql:// / https:// / wss://)
+// URLs; a file: URL is accepted without a token so the Turso code
+// path can be exercised locally in tests.
+
+export const TURSO_DATABASE_URL = (process.env.TURSO_DATABASE_URL || "").trim();
+export const TURSO_AUTH_TOKEN = (process.env.TURSO_AUTH_TOKEN || "").trim();
+
+/** True when the hosted Turso database is configured. */
+export function isTursoMode(): boolean {
+  return TURSO_DATABASE_URL.length > 0;
+}
+
+/** Which database backend this deployment uses. */
+export function databaseBackend(): "turso" | "blob" {
+  return isTursoMode() ? "turso" : "blob";
+}
+
+/** Safe-to-log summary of the Turso configuration: never the token. */
+export function tursoConfigSummary(): { configured: boolean; urlSet: boolean; tokenSet: boolean; urlHost: string | null } {
+  let urlHost: string | null = null;
+  if (TURSO_DATABASE_URL) {
+    const m = TURSO_DATABASE_URL.match(/^[a-z]+:\/\/([^/?#]+)/i);
+    urlHost = m ? m[1].replace(/^[^.]+\./, "*.") : null;
+  }
+  return {
+    configured: isTursoMode() && (TURSO_AUTH_TOKEN.length > 0 || TURSO_DATABASE_URL.startsWith("file:")),
+    urlSet: TURSO_DATABASE_URL.length > 0,
+    tokenSet: TURSO_AUTH_TOKEN.length > 0,
+    urlHost,
+  };
+}
 
 import { createClient, type Client } from "@libsql/client";
 import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
@@ -87,6 +129,9 @@ async function blobAvailable(): Promise<boolean> {
  * a losing attempt's writes that must be discarded).
  */
 export async function syncDbFromBlob(force = false): Promise<void> {
+  // Turso mode: there is no Blob file to sync — reads go straight to
+  // the hosted database, which always holds the latest writes.
+  if (isTursoMode()) return;
   if (!BLOB_TOKEN) return;
   const meta = await head(DB_PATHNAME, { token: BLOB_TOKEN });
   if (!force && meta.etag === syncedEtag) return;
@@ -116,6 +161,9 @@ export async function syncDbFromBlob(force = false): Promise<void> {
  * never be reported to the user as saved. No-op without a token.
  */
 export async function flushDbToBlob(): Promise<void> {
+  // Turso mode: writes are already durable in the hosted database;
+  // there is no file to upload.
+  if (isTursoMode()) return;
   if (!BLOB_TOKEN) return;
   // Fold any WAL back into the main file so the upload is complete.
   if (client) {
@@ -151,6 +199,18 @@ export async function flushDbToBlob(): Promise<void> {
 
 export function getDb(): LibSQLDatabase<Record<string, unknown>> {
   if (!db) {
+    if (isTursoMode()) {
+      const isRemote = /^(libsql|https?|wss?):\/\//i.test(TURSO_DATABASE_URL);
+      if (isRemote && !TURSO_AUTH_TOKEN) {
+        throw new Error("TURSO_DATABASE_URL is set but TURSO_AUTH_TOKEN is missing.");
+      }
+      client = createClient({
+        url: TURSO_DATABASE_URL,
+        ...(TURSO_AUTH_TOKEN ? { authToken: TURSO_AUTH_TOKEN } : {}),
+      });
+      db = drizzle(client);
+      return db;
+    }
     client = createClient({ url: `file:${LOCAL_PATH}` });
     db = drizzle(client);
   }

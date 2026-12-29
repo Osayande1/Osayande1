@@ -10,9 +10,10 @@ Build the client here with `bun ./scripts/build-client.mjs` (Bun +
 Tailwind, same configuration the Hatch SDK uses) and commit the
 resulting `client/dist/` to the GitHub repo. The Vercel build step
 (`node scripts/sync-from-github.mjs`, run from the `build` script in
-`package.json`) fetches the six files too large to upload through the
+`package.json`) fetches the eight files too large to upload through the
 Vercel connector — `server/src/actions.ts`, `server/src/schema.ts` and the three `client/dist/`
-files, plus `client/src/cover-images.ts` — from raw.githubusercontent.com, pinned to one commit SHA in
+files, plus `client/src/cover-images.ts`, `client/src/render-images.ts` and
+`client/src/reference-images.ts` — from raw.githubusercontent.com, pinned to one commit SHA in
 that script; update the SHA there whenever the client is rebuilt or
 `actions.ts` or `schema.ts` changes. `client/src/cover-images.ts` (575 KB, incl. the command-centre image) is one of the fetched files, also fetched at build: the connector's upload takes file
 contents as one CLI argument capped at ~128 KB, so it can never be
@@ -91,6 +92,8 @@ without `--if-missing` against the live database — it replaces the
 whole file. The migrate logic was verified locally on 2026-12-23
 against a simulated 0014 database (0014 → 0036, marker row preserved,
 re-run a no-op) before first use.
+
+Turso (2026-12-29): when `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` are set, `server/src/vercel-db.ts` uses the hosted libsql/Turso database and Blob sync/flush become no-ops; `scripts/build-db.mjs` migrates Turso at build time instead of the Blob file, `scripts/migrate-turso.mjs` migrates an empty Turso database, and `scripts/copy-blob-to-turso.mjs` copies live Blob data into it (verified row counts, never writes to Blob). Migrations in `drizzle/` are synced to 0050. The Hatch Space itself still runs on its local app.db (the SDK owns `ctx.db`); Turso only takes effect in this Vercel port.
 
 Two fixes made while deploying (2026-12-22) — keep them:
 - Server imports use explicit `.js` extensions (Node ESM); Bun resolves

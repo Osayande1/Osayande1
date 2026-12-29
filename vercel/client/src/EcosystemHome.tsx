@@ -1,6 +1,6 @@
 import type { ApiResponse } from "./api";
 import type { api } from "./api";
-import { STAGES, compactMoney, divisionById, dueLabel, fmtArea, fmtDate } from "./data";
+import { STAGES, compactMoney, divisionById, dueLabel, fmtArea, fmtDate, placeLabel } from "./data";
 import { boqSummary, coordinationFlags, gfaOf, siteMetrics, type Detail } from "./analysis";
 import { Model3D } from "./tools";
 import { AppIcon, divisionIcon } from "./AppIcons";
@@ -53,8 +53,8 @@ export function ProjectHero({ data, selected, detail, onOpenTab }: Props) {
           <h1 className="mt-2 text-[28px] font-bold leading-[1.12] tracking-tight sm:text-4xl">{selected.name}</h1>
           <p className="mt-2 text-[15px] leading-relaxed text-[var(--dim)]">
             {selected.type}
-            {[selected.location, selected.jurisdiction, selected.country].filter(Boolean).length
-              ? ` · ${[selected.location, selected.jurisdiction, selected.country].filter(Boolean).join(", ")}` : ""}
+            {placeLabel(selected.location, selected.country)
+              ? ` · ${placeLabel(selected.location, selected.country)}` : ""}
             {profileHeadline(selected.type, selected.profileData, selected.floors)
               ? ` · ${profileHeadline(selected.type, selected.profileData, selected.floors)}` : ""}
             {selected.targetDate ? ` · Target ${fmtDate(selected.targetDate)}` : ""}

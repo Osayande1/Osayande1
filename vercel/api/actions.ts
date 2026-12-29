@@ -21,7 +21,7 @@
 import { z } from "zod";
 import { Actions } from "../server/src/actions.js";
 import { createCtx } from "../server/src/vercel-shim.js";
-import { syncDbFromBlob, flushDbToBlob, getDb, DbConflictError } from "../server/src/vercel-db.js";
+import { syncDbFromBlob, flushDbToBlob, getDb, DbConflictError, isTursoMode, TURSO_AUTH_TOKEN, TURSO_DATABASE_URL } from "../server/src/vercel-db.js";
 
 export const config = {
   maxDuration: 60,
@@ -65,6 +65,23 @@ const handler: Handler = async (req, res) => {
       return;
     }
     throw err;
+  }
+
+  // Turso mode: the two variables must both be present for a remote
+  // database. Fail fast with a clear message instead of reporting the
+  // database as "not initialised".
+  if (
+    isTursoMode() &&
+    /^(libsql|https?|wss?):\/\//i.test(TURSO_DATABASE_URL) &&
+    !TURSO_AUTH_TOKEN
+  ) {
+    res.status(503).json({
+      error: {
+        message: "TURSO_DATABASE_URL is set but TURSO_AUTH_TOKEN is missing. Add both variables in Vercel and redeploy.",
+        code: "action_outcome_unknown",
+      },
+    });
+    return;
   }
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {

@@ -48,19 +48,10 @@ export const DIVISION_ART: Record<string, { src: string; srcSet: string; alt: st
   twin: { src: twinArt, srcSet: `${twinArt640} 640w, ${twinArt} 1024w`, alt: "Concept visual — a completed building as a digital twin at dusk" },
 };
 
-/* Restrained, division-adapted technical backgrounds (Section 5.4):
-   terrain contours for Site, drafting grid for Studio, blueprint
-   geometry for Engineering/Twin/Intelligence, faint blueprint for
-   Build/Connect. Never behind tables or forms — header band only. */
-const DIVISION_BG: Record<string, string> = {
-  intelligence: "bg-blueprint",
-  site: "bg-contour",
-  studio: "bg-drafting",
-  engineering: "bg-blueprint",
-  build: "bg-blueprint-faint",
-  connect: "bg-blueprint-faint",
-  twin: "bg-contour-faint",
-};
+/* Phase 5 — the drafting/blueprint/contour backgrounds were removed
+   from the division header band (pattern over the dusk image read as
+   noise). They remain available in theme.css for the Studio canvas
+   (.bg-drafting) and the Site map header (.bg-contour) only. */
 
 export function DivisionHeader({ divisionId, title, tagline, projectLabel, children }: {
   divisionId: string;
@@ -82,7 +73,10 @@ export function DivisionHeader({ divisionId, title, tagline, projectLabel, child
           className="pointer-events-none absolute inset-y-0 right-0 h-full w-full object-cover opacity-45 sm:w-[62%]" />
       )}
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#102A56] via-[#102A56]/90 to-[#102A56]/25" aria-hidden />
-      <div className={`pointer-events-none absolute inset-0 opacity-50 ${DIVISION_BG[d.id] ?? "bg-blueprint"}`} aria-hidden />
+      {/* Phase 5 — the dusk image plus its legibility scrim is the
+          whole header band. The drafting/blueprint pattern layer that
+          used to sit over the image is gone: pattern over photography
+          read as noise, and the pattern belongs on the Studio canvas. */}
       <div className="relative flex flex-wrap items-center gap-2 px-3 py-3 sm:gap-3 sm:px-4 sm:py-3.5">
       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[color-mix(in_srgb,var(--accent)_55%,transparent)] bg-black/35 text-[var(--accent-soft)] sm:h-12 sm:w-12">
         <AppIcon name={divisionIcon(d.id)} className="h-6 w-6" />
@@ -111,7 +105,8 @@ export function DivisionHeader({ divisionId, title, tagline, projectLabel, child
         <div className="relative [&_.app-tool]:border-[var(--border)] [&_.app-tool]:bg-black/40 [&_.app-tool]:text-[var(--text)]">{children}</div>
       )}
       </div>
-      <div className="relative h-0.5 bg-gradient-to-r from-[var(--accent)] to-transparent" aria-hidden />
+      {/* Phase 5 — flat Precision Blue rule, not a gradient fade. */}
+      <div className="relative h-0.5 bg-[var(--accent)]" aria-hidden />
     </div>
   );
 }

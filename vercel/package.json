@@ -22,7 +22,7 @@
   "name": "archsphere-vercel",
   "private": true,
   "scripts": {
-    "build": "node scripts/sync-from-github.mjs && node scripts/setup-db.mjs --if-missing && node scripts/migrate-live.mjs",
+    "build": "node scripts/sync-from-github.mjs && node scripts/build-db.mjs",
     "build-client": "bun ./scripts/build-client.mjs",
     "setup-db": "bun ./scripts/setup-db.mjs",
     "migrate-live": "node ./scripts/migrate-live.mjs"

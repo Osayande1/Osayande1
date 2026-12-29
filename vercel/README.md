@@ -95,6 +95,43 @@ Other port pieces:
 - `OPENAI_API_KEY` — optional. Without it the chat uses the
   deterministic fallback. Never commit a key; set it in Vercel only.
 - `BLOB_DB_PATHNAME` — optional, default `archsphere/app.db`.
+- `TURSO_DATABASE_URL` — the hosted database URL, e.g. `libsql://archsphere-<username>.aws-eu-central-1.turso.io`. When set (with `TURSO_AUTH_TOKEN`), the app uses Turso instead of the Blob file. Set it only for the cutover (see below).
+- `TURSO_AUTH_TOKEN` — the Read & Write Turso token for that database (never expires if created that way). Secret: Vercel only, never in chat or code. Required for remote Turso URLs.
+
+## Turso cutover (live sign-up fix)
+
+The Blob file is the unit of persistence, so parallel sign-ups can
+race and erase each other (the live bug: 2 of 5 parallel sign-ups
+lost). Turso is a real server-side database, so concurrent writers
+are serialised there and a sign-up cannot be overwritten by another
+request's file upload. The founder's Turso database is named
+`archsphere` (AWS EU Central, Frankfurt).
+
+Cutover steps, in order — do not skip the verification step:
+1. In Vercel → Project Settings → Environment Variables, add
+   `TURSO_DATABASE_URL` (the libsql:// URL) and `TURSO_AUTH_TOKEN`
+   (the Read & Write token), for Production. Do not paste either
+   value in chat, email or code.
+2. From the port root, run `node scripts/migrate-turso.mjs` — it
+   applies migrations 0001–0050 to the empty Turso database
+   (idempotent; a re-run is a no-op).
+3. Run `node scripts/copy-blob-to-turso.mjs` — it downloads the live
+   Blob file (read-only, after writing a timestamped backup to the
+   Blob store), refuses unless Turso is migrated and empty, copies
+   every table (shared columns only — migrations 0040–0050 only add
+   columns), then verifies per-table row counts and foreign keys.
+   Document files stay in the Blob store; only their rows move.
+   `--dry-run` counts without copying.
+4. Deploy (the build step now runs `scripts/build-db.mjs`, which
+   migrates Turso when the variables are set and leaves Blob alone).
+5. Verify on the live app before announcing it: sign up a test
+   account, then fire at least 10 simultaneous sign-ins — all must
+   survive, with the account still present afterwards. Sign-in is
+   only "fixed" when the founder confirms it on his phone.
+6. Rollback: remove the two Turso variables and redeploy — the app
+   falls back to the Blob database exactly as before (the Blob file
+   was never modified by the cutover; the backup in step 3 is the
+   restore point).
 
 ## What is NOT in this repo
 
@@ -119,10 +156,11 @@ The client is prebuilt: after changing client code, run
 `bun ./scripts/build-client.mjs` in this directory and commit
 `client/dist/` to GitHub. The Vercel build step
 (`node scripts/sync-from-github.mjs`, from the `build` script) fetches
-the six files too large for the connector upload — `server/src/actions.ts`,
+the eight files too large for the connector upload — `server/src/actions.ts`,
 `server/src/schema.ts`, `client/src/cover-images.ts`,
-`client/src/example-images.ts`, `client/src/logo-images.ts` and
-`client/src/division-images.ts` — from raw.githubusercontent.com,
+`client/src/example-images.ts`, `client/src/logo-images.ts`,
+`client/src/division-images.ts`, `client/src/render-images.ts` and
+`client/src/reference-images.ts` — from raw.githubusercontent.com,
 pinned to the commit SHA in that script; update the SHA there whenever
 the client is rebuilt or `actions.ts` changes. It then runs
 `scripts/setup-db.mjs --if-missing`, which creates the database in the

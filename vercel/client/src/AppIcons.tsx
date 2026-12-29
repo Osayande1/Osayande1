@@ -99,6 +99,8 @@ export function BrandMark({ className = "w-36", decorative = false, variant = "f
     <img decoding="async" src={compact ? archsphereLogoCompact : archsphereLogo}
       width={compact ? 1420 : 1536} height={compact ? 735 : 1024} draggable={false}
       alt={decorative ? "" : "ARCHSPHERE — Architecture. Intelligence. Engineering. Construction."}
-      className={`${className} h-auto shrink-0 select-none rounded-xl bg-[#102A56] shadow-[0_2px_16px_rgba(16,42,86,0.35)] ring-1 ring-[#2563EB]/40`} />
+      /* Phase 5 — flat logo chip: no glow shadow, no accent ring. The
+         Deep Architectural Blue tile is the mark; nothing around it. */
+      className={`${className} h-auto shrink-0 select-none rounded-xl bg-[#102A56]`} />
   );
 }
