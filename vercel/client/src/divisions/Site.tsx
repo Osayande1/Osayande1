@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
-import { ORIENTATIONS, UTILITIES, money } from "../data";
+import { ORIENTATIONS, UTILITIES, money, placeLabel } from "../data";
 import { feasibility, footprintOf, orientationNote, siteMetrics, type Detail } from "../analysis";
 import { Empty, ErrorLine, FIELDS, Field, Panel, ProgressBar, Stats, errMsg, ghostBtn, inputCls, labelCls, numOrNull, primaryBtn } from "../ui";
 import { SiteSelection } from "../SiteSelection";
 import { buildingVerdict, useProjectWeather } from "../Weather";
-import { InspectorPanel, InspectorRows, Legend, RailPanel, RailSection, SummaryStrip, Workbench, jumpTo } from "../DivisionChrome";
+import { InspectorPanel, InspectorRows, Legend, RailPanel, RailSection, SegmentedTabs, SummaryStrip, Workbench, jumpTo } from "../DivisionChrome";
 import { GisMap } from "../GisMap";
+import { UrbanIntelligencePanel } from "../AdvancedInnovation";
 import { PdfBuilder } from "../pdf";
 import { slugName } from "../tools";
 
@@ -17,6 +18,7 @@ export function SiteDivision({ data, invalidate, goTab }: {
   const p = data.project!;
   const site = data.site;
   const [editing, setEditing] = useState(!site);
+  const [section, setSection] = useState("map");
   const [layers, setLayers] = useState<Set<SiteLayer>>(
     () => new Set(["boundary", "envelope", "model", "access", "sun", "terrain", "planning", "labels"] as SiteLayer[]),
   );
@@ -70,6 +72,22 @@ export function SiteDivision({ data, invalidate, goTab }: {
 
   return (
     <div className="space-y-3">
+      {/* Phase 4 — Site is geography-first: the map is the centre, and
+          this strip jumps between its jobs without scrolling the whole
+          division. Weather lives with the map in the workspace below. */}
+      <SegmentedTabs label="Site sections" active={section}
+        tabs={[
+          { id: "map", label: "Map" },
+          { id: "feasibility", label: "Feasibility" },
+          { id: "analysis", label: "Site analysis" },
+          { id: "gis", label: "Live GIS" },
+          { id: "weather", label: "Weather & climate" },
+        ]}
+        onPick={(id) => {
+          setSection(id);
+          jumpTo(id === "map" ? "site-map" : id === "feasibility" ? "site-feasibility"
+            : id === "analysis" ? "site-analysis" : id === "gis" ? "site-live-gis" : "site-weather");
+        }} />
       {site && !editing && (
         <>
           <Workbench label="Site analysis workbench" centreFirst wideCentre
@@ -107,7 +125,7 @@ export function SiteDivision({ data, invalidate, goTab }: {
               </RailPanel>
             }
             centre={<>
-            <Panel id="site-map" headClassName="bg-contour" title="Map canvas" sub="Drawn to scale from your dimensions, constraints and the Studio footprint/alignment — switch layers to read access, utilities, sun, wind and flood risk. Live GIS loads below from OpenStreetMap for the recorded coordinates; this canvas still draws your own recorded dimensions — contours, neighbours and cadastral boundaries are not drawn from imagination."
+            <Panel id="site-map" headClassName="bg-contour" title="Map canvas" sub="Drawn to scale from your recorded dimensions and the Studio footprint — layers read access, utilities, sun, wind and flood risk. Contours, neighbours and cadastral boundaries are not drawn from imagination."
               action={<button type="button" onClick={() => setEditing(true)} className={ghostBtn}>Edit analysis</button>}>
               {site.plotLength && site.plotWidth ? (
                 <>
@@ -246,6 +264,12 @@ export function SiteDivision({ data, invalidate, goTab }: {
           />
 
           <LiveGisPanel data={data} invalidate={invalidate} />
+
+          {/* Global Directive Phase 7 — Urban Intelligence: the
+              neighbourhood around the building, from the recorded site,
+              the GIS snapshot and recorded observations. What is not
+              available is listed as not available, never assumed. */}
+          <UrbanIntelligencePanel projectId={p.id} invalidate={invalidate} />
 
           <Stats items={[
             ["Place / corridor area", metrics.plotArea ? `${Math.round(metrics.plotArea).toLocaleString()} m²` : "Not set",
@@ -747,7 +771,7 @@ function FeasibilityReport({ data }: { data: Detail }) {
       ``,
       `## Project`,
       `- Type: ${p.type}`,
-      `- Location / jurisdiction: ${[p.location, p.jurisdiction, p.country].filter(Boolean).join(", ") || "not recorded"}${p.countryCode ? ` (${p.countryCode})` : ""}`,
+      `- Location / jurisdiction: ${placeLabel(p.location, p.country) || "not recorded"}${p.countryCode ? ` (${p.countryCode})` : ""}`,
       `- Coordinates / timezone: ${p.latitude ?? "not recorded"}, ${p.longitude ?? "not recorded"} · ${p.timezone || "not recorded"}`,
       `- Budget: ${p.budget != null ? money(p.currency, p.budget) : "not set"}`,
       ``,
@@ -821,7 +845,7 @@ function FeasibilityReport({ data }: { data: Detail }) {
         </div>
         <div className="rounded-xl border border-[var(--border)] px-4 py-3">
           <p className="text-xs font-semibold text-[var(--dim)]">Jurisdiction</p>
-          <p className="mt-1 font-semibold leading-snug">{[p.location, p.jurisdiction, p.country].filter(Boolean).join(", ") || "Not recorded"}</p>
+          <p className="mt-1 font-semibold leading-snug">{placeLabel(p.jurisdiction, p.country) || "Not recorded"}</p>
           <p className="text-xs text-[var(--dim)]">Codes, approvals, costs and materials belong to this jurisdiction/market, in {p.currency} and {p.unitSystem} units.</p>
         </div>
       </div>
@@ -886,7 +910,7 @@ function downloadSitePdf(data: Detail) {
   pdf.frame();
   pdf.text(48, 70, "ARCHSPHERE — SITE ANALYSIS REPORT", 10, true, 0.4);
   pdf.text(48, 98, p.name.slice(0, 52), 22, true, 0.08);
-  pdf.text(48, 120, `${p.type} · ${[p.location, p.jurisdiction, p.country].filter(Boolean).join(", ") || "place not recorded"} · ${date}`, 11, false, 0.35);
+  pdf.text(48, 120, `${p.type} · ${placeLabel(p.location, p.country) || "place not recorded"} · ${date}`, 11, false, 0.35);
   let y = 152;
   const section = (title: string, rows: [string, string][]) => {
     if (y > 700) { pdf.newPage(false).frame(); y = 70; }
@@ -994,7 +1018,14 @@ function LiveGisPanel({ data, invalidate }: { data: Detail; invalidate: () => vo
     onError: (e) => { setError(errMsg(e, "The GIS refresh didn't complete.")); setMessage(""); },
   });
   const hasCoords = p.latitude != null && p.longitude != null;
-  const snap = gis.data?.snapshot ?? data.gis;
+  const rawSnap = gis.data?.snapshot ?? data.gis;
+  /* Never show a snapshot fetched for another place: if the project place
+     moved, the old map/place/features are hidden until Refresh GIS fetches
+     the new coordinates. The server filters the same way; this guards a
+     stale project load cached on the client. */
+  const snapStale = gis.data?.stale === true || (!!rawSnap && hasCoords
+    && (Math.abs(rawSnap.latitude - p.latitude!) > 0.001 || Math.abs(rawSnap.longitude - p.longitude!) > 0.001));
+  const snap = snapStale ? null : rawSnap;
   const unavailable = gis.data?.unavailable ?? [];
   const grouped = new Map<string, NonNullable<typeof snap>["nearby"]>();
   for (const f of snap?.nearby ?? []) {
@@ -1021,7 +1052,7 @@ function LiveGisPanel({ data, invalidate }: { data: Detail; invalidate: () => vo
         <p className="mt-3 text-sm text-[var(--dim)]">Loading live GIS…</p>
       ) : snap ? (
         <div className="mt-4 space-y-5">
-          <GisMap lat={snap.latitude} lon={snap.longitude}
+          <GisMap lat={snap.latitude} lon={snap.longitude} fetchedAt={snap.fetchedAt}
             features={snap.nearby.map((f) => ({ kind: f.kind, name: f.name, distanceM: f.distanceM, lat: f.lat, lon: f.lon }))} />
           <div className="grid gap-5 lg:grid-cols-2">
             <div>
@@ -1145,8 +1176,10 @@ function LiveGisPanel({ data, invalidate }: { data: Detail; invalidate: () => vo
           </div>
         </div>
       ) : (
-        <Empty title="GIS has not loaded yet">
-          {gis.isError ? errMsg(gis.error, "The live GIS couldn't load.") : "Press Refresh GIS to fetch the place and nearby features from OpenStreetMap."}
+        <Empty title={snapStale ? "Project place changed — GIS needs a fresh fetch" : "GIS has not loaded yet"}>
+          {snapStale
+            ? "The saved map belongs to the old place, so it is hidden rather than shown for the new coordinates. Press Refresh GIS to fetch the place and nearby features for the current coordinates."
+            : gis.isError ? errMsg(gis.error, "The live GIS couldn't load.") : "Press Refresh GIS to fetch the place and nearby features from OpenStreetMap."}
         </Empty>
       )}
       {message && <p className="mt-3 text-sm font-medium text-[var(--success)]" role="status">{message}</p>}

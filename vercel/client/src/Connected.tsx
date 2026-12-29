@@ -1,12 +1,13 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
-import { DIVISIONS, compactMoney, fmtDate } from "./data";
+import { DIVISIONS, compactMoney, fmtDate, placeLabel } from "./data";
 import type { Detail } from "./analysis";
 import { DarkEmpty, DarkField, DarkPanel, toolPrimaryBtn, darkBtn, darkInput, useTools } from "./tools";
 import { ErrorLine, FIELDS, ProgressBar, errMsg } from "./ui";
 import { ProjectCover } from "./covers";
 import { AppIcon } from "./AppIcons";
+import { ImpactReport, ProposalReviewers } from "./ChangeImpact";
 
 /**
  * The Connected view — where the ecosystem proves it is one system:
@@ -508,13 +509,14 @@ function ChangeImpact({ data, c, refresh, goTab }: {
         </div>
       )}
 
-      <ProposalRegister c={c} currency={p.currency} refresh={refresh} />
+      <ProposalRegister c={c} currency={p.currency} refresh={refresh} projectId={p.id} goTab={goTab} />
     </DarkPanel>
   );
 }
 
-function ProposalRegister({ c, currency, refresh }: {
+function ProposalRegister({ c, currency, refresh, projectId, goTab }: {
   c: Connected; currency: string; refresh: () => void;
+  projectId: number; goTab: (t: string) => void;
 }) {
   const proposals = c.changeProposals;
   if (!proposals.length)
@@ -531,19 +533,19 @@ function ProposalRegister({ c, currency, refresh }: {
       </p>
       <ul className="mt-3 space-y-2.5">
         {proposals.map((proposal) => (
-          <ProposalRow key={proposal.id} proposal={proposal} currency={currency} refresh={refresh} />
+          <ProposalRow key={proposal.id} proposal={proposal} currency={currency} refresh={refresh} projectId={projectId} goTab={goTab} />
         ))}
       </ul>
     </div>
   );
 }
 
-function ProposalRow({ proposal, currency, refresh }: {
+function ProposalRow({ proposal, currency, refresh, projectId, goTab }: {
   proposal: Proposal; currency: string; refresh: () => void;
+  projectId: number; goTab: (t: string) => void;
 }) {
   const [decidedBy, setDecidedBy] = useState(proposal.requestedFrom);
   const [notes, setNotes] = useState("");
-  const [showImpact, setShowImpact] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const decide = useMutation({
@@ -562,9 +564,6 @@ function ProposalRow({ proposal, currency, refresh }: {
     }
     decide.mutate(decision);
   };
-  let impactSections: SimReport["sections"] = [];
-  try { impactSections = JSON.parse(proposal.impactSummary) as SimReport["sections"]; }
-  catch { impactSections = []; }
   const chipCls =
     proposal.status === "pending" ? "bg-[color-mix(in_srgb,var(--amber)_16%,transparent)] text-[var(--warning-text)]"
     : proposal.status === "applied" ? "bg-[color-mix(in_srgb,var(--success)_16%,transparent)] text-[var(--success)]"
@@ -593,28 +592,11 @@ function ProposalRow({ proposal, currency, refresh }: {
           {proposal.status.toUpperCase()}
         </span>
       </div>
-      {impactSections.length > 0 && (
-        <>
-          <button type="button" onClick={() => setShowImpact(!showImpact)}
-            className="mt-2 min-h-8 font-mono text-[11px] font-bold tracking-wide text-[var(--accent-soft)]">
-            {showImpact ? "Hide impact report" : "View impact report"}
-          </button>
-          {showImpact && (
-            <div className="mt-2 grid items-start gap-2 lg:grid-cols-2">
-              {impactSections.map((s) => (
-                <article key={s.area} className="rounded-md bg-[color-mix(in_srgb,var(--surface)_70%,transparent)] px-3.5 py-2.5">
-                  <h5 className="text-[13px] font-bold">{s.area}</h5>
-                  <ul className="mt-1 space-y-1">
-                    {s.lines.map((line) => (
-                      <li key={line} className="text-[13px] leading-relaxed text-[var(--dim)]">{line}</li>
-                    ))}
-                  </ul>
-                </article>
-              ))}
-            </div>
-          )}
-        </>
-      )}
+      {/* Phase 6 — one shared impact-report renderer (ChangeImpact.tsx)
+          and the named reviewers from Studio, Engineering and Build
+          beside it, read from the impact trail. */}
+      <ImpactReport impactSummary={proposal.impactSummary} />
+      <ProposalReviewers projectId={projectId} proposalId={proposal.id} goTab={goTab} />
       {(proposal.status === "pending" || proposal.status === "approved") && (
         <form className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,220px)_minmax(0,1fr)_auto]"
           onSubmit={(e) => { e.preventDefault(); submit(proposal.status === "pending" ? "approved" : "applied"); }}>
@@ -997,7 +979,7 @@ function JurisdictionAndStandards({ data, c, refresh }: {
   const matching = c.standards.filter((s) => s.matchesProject);
   return (
     <DarkPanel kicker="Global built environment intelligence"
-      title={`${p.jurisdiction ? `${p.jurisdiction}, ` : ""}${p.country || "Country not recorded"} — ${p.currency} · ${p.unitSystem}`}
+      title={`${placeLabel(p.jurisdiction, p.country) || "Country not recorded"} — ${p.currency} · ${p.unitSystem}`}
       sub="Each project reasons with its own country/jurisdiction context — for example Lagos with Nigerian context or Berlin with German, never borrowed blindly. Standards enter the library only from a named, dated source you record — ARCHSPHERE shows which version was used and where uncertainty remains, and never claims compliance because an agent said so."
       action={<button type="button" className={toolPrimaryBtn} onClick={() => start(null)}>Record a standard</button>}>
       <dl className="mb-4 grid grid-cols-2 gap-px overflow-hidden rounded-md border border-[var(--border)] bg-[var(--surface-3)] lg:grid-cols-4">

@@ -1,14 +1,16 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
-import { CURRENCIES, DIRECTORY_KINDS, DIVISIONS, PRODUCT_CATEGORIES, TEAM_ROLES, UNITS, compactMoney, fmtDate, money } from "./data";
+import { CURRENCIES, DIRECTORY_KINDS, DIVISIONS, PRODUCT_CATEGORIES, TEAM_ROLES, UNITS, compactMoney, fmtDate, money, placeLabel } from "./data";
 import type { Detail } from "./analysis";
 import { DeleteBtn, Empty, ErrorLine, FIELDS, Field, Panel, errMsg, ghostBtn, inputCls, primaryBtn } from "./ui";
 import { DivisionHeader } from "./DivisionHeader";
 import { DivisionGuide } from "./Guidance";
-import { Monogram, SegmentedTabs, VerificationBadge } from "./DivisionChrome";
+import { Monogram, SegmentedTabs, VerificationBadge, jumpTo } from "./DivisionChrome";
 import { PartnerHub } from "./PartnerHub";
+import { SupplierContactButtons, SupplierMessagesPanel, type SupplierContact } from "./SupplierContact";
 import { ClientReviewPanel } from "./Experience";
+import { CollaborationPanel } from "./Coordination";
 
 type ConnectData = ApiResponse<typeof api, "getConnect">;
 type Entry = ConnectData["directory"][number];
@@ -51,6 +53,10 @@ export function ConnectPage({ onOpenProject, onBilling, initialTab }: { onOpenPr
           and completed transactions record their commission transparently.
         </p>
       </details>
+
+      <div className="mt-5">
+        <SupplierMessagesPanel />
+      </div>
 
       <div className="mt-5">
         <SegmentedTabs label="Connect sections" active={tab}
@@ -204,7 +210,7 @@ function Directory({ data, invalidate, onBilling }: { data: ConnectData; invalid
                     {kindName(d.kind).toUpperCase()}{d.discipline ? ` · ${d.discipline.toUpperCase()}` : ""}
                   </p>
                   <h3 className="mt-1 text-lg font-bold tracking-tight">{d.name}</h3>
-                  <p className="text-sm text-[var(--dim)]">{[d.location, d.country].filter(Boolean).join(", ") || "Location not recorded"}</p>
+                  <p className="text-sm text-[var(--dim)]">{placeLabel(d.location, d.country) || "Location not recorded"}</p>
                   <p className="mt-2 flex flex-wrap gap-1.5">
                     <span className="rounded-full bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] px-2.5 py-1 font-mono text-[11px] font-bold text-[var(--accent-soft)]">
                       {d.listingTier.toUpperCase()} LISTING
@@ -261,12 +267,11 @@ function Directory({ data, invalidate, onBilling }: { data: ConnectData; invalid
               <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-[var(--dim)]">
                 {d.productCount > 0 && <span>{d.productCount} PRICED LINE{d.productCount === 1 ? "" : "S"}</span>}
                 {d.orderCount > 0 && <span>{d.orderCount} ORDER{d.orderCount === 1 ? "" : "S"} · {compactMoney("", d.orderValue).trim()}</span>}
-                {d.contact && <span>{d.contact}</span>}
+                {d.phoneVisibility === "show" && d.contact && <span>{d.contact}</span>}
+                {d.phoneVisibility === "hide" && d.hasContact && <span>NUMBER HIDDEN — REQUEST A CALL BACK</span>}
               </div>
-              <div className="mt-4 flex flex-wrap gap-2">
-                {d.contact && (
-                  <a href={`tel:${d.contact.replace(/[^\d+]/g, "")}`} className="inline-flex min-h-10 items-center rounded-lg border border-[var(--border)] px-3.5 text-xs font-bold">Call</a>
-                )}
+              <SupplierContactButtons entry={d} />
+              <div className="mt-3 flex flex-wrap gap-2">
                 {d.email && (
                   <a href={`mailto:${d.email}`} className="inline-flex min-h-10 items-center rounded-lg border border-[var(--border)] px-3.5 text-xs font-bold">Email</a>
                 )}
@@ -350,11 +355,11 @@ function VerificationRow({ r, refresh }: { r: QueueEntry; refresh: () => void })
   return (
     <li className="rounded-md border border-[var(--border)] bg-[var(--surface-3)] px-3.5 py-3">
       <div className="flex flex-wrap items-center gap-2">
-        <p className="min-w-0 flex-1 font-bold leading-snug">
+        <p className="min-w-0 grow basis-full font-bold leading-snug sm:basis-0">
           {r.name}
           <span className="font-normal text-[var(--dim)]"> · {kindName(r.kind)}
             {r.discipline ? ` · ${r.discipline}` : ""}
-            {[r.location, r.country].filter(Boolean).length ? ` · ${[r.location, r.country].filter(Boolean).join(", ")}` : ""}
+            {placeLabel(r.location, r.country) ? ` · ${placeLabel(r.location, r.country)}` : ""}
           </span>
         </p>
         <span className="rounded-full bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] px-2.5 py-1 font-mono text-[11px] font-bold text-[var(--accent-soft)]">
@@ -440,6 +445,8 @@ function EntryForm({ entry, invalidate, onDone }: { entry: Entry | null; invalid
     discipline: entry?.discipline ?? "", location: entry?.location ?? "",
     country: entry?.country ?? "", contact: entry?.contact ?? "",
     email: entry?.email ?? "", notes: entry?.notes ?? "",
+    phoneVisibility: entry?.phoneVisibility ?? "show",
+    contactPreference: entry?.contactPreference ?? "message_or_call",
     categories: entry?.categories ?? "", serviceArea: entry?.serviceArea ?? "",
     services: entry?.services ?? "", qualifications: entry?.qualifications ?? "",
     portfolioUrl: entry?.portfolioUrl ?? "",
@@ -470,8 +477,31 @@ function EntryForm({ entry, invalidate, onDone }: { entry: Entry | null; invalid
         <Field label="Discipline / what they do"><input value={f.discipline} onChange={set("discipline")} placeholder="Cement, blocks, aggregates" className={inputCls} {...FIELDS.saveDirectoryEntry.discipline} /></Field>
         <Field label="Location"><input value={f.location} onChange={set("location")} placeholder="City / region" className={inputCls} {...FIELDS.saveDirectoryEntry.location} /></Field>
         <Field label="Country"><input value={f.country} onChange={set("country")} className={inputCls} {...FIELDS.saveDirectoryEntry.country} /></Field>
-        <Field label="Phone / WhatsApp"><input value={f.contact} onChange={set("contact")} placeholder="International format, e.g. +49…" className={inputCls} {...FIELDS.saveDirectoryEntry.contact} /></Field>
+        <Field label="Phone / WhatsApp">
+          <input value={f.contact} onChange={set("contact")}
+            placeholder={entry?.phoneVisibility === "hide" && entry?.hasContact
+              ? "Hidden number on record — leave blank to keep it, or type a new one"
+              : "International format, e.g. +49…"}
+            className={inputCls} {...FIELDS.saveDirectoryEntry.contact} />
+        </Field>
         <Field label="Email"><input value={f.email} onChange={set("email")} className={inputCls} {...FIELDS.saveDirectoryEntry.email} /></Field>
+        <Field label="Phone number: show it, or hide it?">
+          <select value={f.phoneVisibility} onChange={(e) => setF({ ...f, phoneVisibility: e.target.value as "show" | "hide" })} className={inputCls}>
+            <option value="show">Show my number — buyers tap Call and dial directly</option>
+            <option value="hide">Hide my number — buyers ask for a call back instead</option>
+          </select>
+        </Field>
+        <Field label="How do you prefer to be reached?">
+          <select value={f.contactPreference} onChange={(e) => setF({ ...f, contactPreference: e.target.value as typeof f.contactPreference })} className={inputCls}>
+            <option value="message_or_call">Message or call — either is fine</option>
+            <option value="message_only">Messages only — no calls</option>
+            <option value="call_only">Calls only — no messages</option>
+          </select>
+        </Field>
+        <p className="text-[13px] leading-relaxed text-[var(--dim)] sm:col-span-2">
+          Call is tap-to-call on the buyer's phone — there is no voice calling inside ARCHSPHERE.
+          A hidden number is never shown to a buyer: they leave their own number and the supplier calls them back.
+        </p>
         <Field label="Categories"><input value={f.categories} onChange={set("categories")} placeholder="Cement, steel, roofing, equipment rental…" className={inputCls} {...FIELDS.saveDirectoryEntry.categories} /></Field>
         <Field label="Service area"><input value={f.serviceArea} onChange={set("serviceArea")} placeholder="Cities / regions served" className={inputCls} {...FIELDS.saveDirectoryEntry.serviceArea} /></Field>
         <Field label="Services offered"><input value={f.services} onChange={set("services")} placeholder="Structural design, site supervision, BOQ preparation…" className={inputCls} {...FIELDS.saveDirectoryEntry.services} /></Field>
@@ -607,6 +637,12 @@ function Marketplace({ data, invalidate, onOpenProject }: {
                 </div>
               </div>
               <UseProduct product={x} data={data} onOpenProject={onOpenProject} />
+              {(() => {
+                const supplier = x.supplierId != null ? data.directory.find((d) => d.id === x.supplierId) : undefined;
+                return supplier
+                  ? <SupplierContactButtons entry={supplier} productId={x.id} productName={x.name} />
+                  : <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">No supplier linked — link a supplier to message or call them about this product.</p>;
+              })()}
               <div className="mt-2 flex gap-2">
                 <button type="button" onClick={() => setEditing(x)} className="min-h-9 font-mono text-xs font-bold text-[var(--accent-soft)]">Edit price</button>
                 <button type="button" onClick={() => remove.mutate(x.id)} className="min-h-9 font-mono text-xs text-[var(--dim)] hover:text-[var(--danger)]">Remove</button>
@@ -925,7 +961,11 @@ function ProductForm({ product, data, invalidate, onDone }: {
             {[...new Set([f.category, ...PRODUCT_CATEGORIES])].map((c) => <option key={c}>{c}</option>)}
           </select>
         </Field>
-        <div className="grid grid-cols-[minmax(0,1fr)_90px_90px] gap-2">
+        {/* Phase 5 — price, currency and unit stack on a phone: the
+            three-across row squeezed the price input to ~150 px and
+            the selects to their 90 px minimums. Three columns only
+            from sm up, where they fit. */}
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_90px_90px]">
           <Field label="Price"><input inputMode="decimal" step="any" value={f.price} onChange={set("price")} placeholder="650" className={inputCls} {...FIELDS.saveProduct.price} /></Field>
           <Field label="Currency">
             <select value={f.currency} onChange={set("currency")} className={inputCls}>
@@ -979,6 +1019,7 @@ export function ProjectConnect({ data, invalidate, goTab, openConnect }: {
   const [contact, setContact] = useState("");
   const [accessRole, setAccessRole] = useState<"viewer" | "contributor" | "approver" | "admin">("contributor");
   const [error, setError] = useState("");
+  const [section, setSection] = useState("team");
   const [queryText, setQueryText] = useState("");
 
   const addMember = useMutation({
@@ -997,6 +1038,25 @@ export function ProjectConnect({ data, invalidate, goTab, openConnect }: {
 
   return (
     <div className="space-y-6">
+      {/* Phase 4 — Connect split into its four jobs: the team (network),
+          suppliers, marketplace prices, and collaboration (client review,
+          quotations, invitations, discussion). One shared record underneath;
+          Message & Call stays on every supplier row. */}
+      <SegmentedTabs label="Connect sections" active={section}
+        tabs={[
+          { id: "team", label: "Team & network" },
+          { id: "suppliers", label: "Suppliers" },
+          { id: "prices", label: "Marketplace prices", badge: String((connect.data?.products ?? []).length) },
+          { id: "collaboration", label: "Collaboration" },
+          { id: "quotes", label: "Quotation rounds" },
+          { id: "discussion", label: "Discussion" },
+        ]}
+        onPick={(id) => {
+          setSection(id);
+          jumpTo(id === "team" ? "connect-team" : id === "suppliers" ? "connect-suppliers"
+            : id === "prices" ? "connect-prices" : id === "collaboration" ? "connect-collaboration"
+            : id === "quotes" ? "connect-quotes" : "connect-discussion");
+        }} />
       <ClientReviewPanel data={data} invalidate={invalidate} />
       <Panel id="connect-team" title="Project team" sub="Who's responsible for what, and what each person may do: viewer (read), contributor (edit records), approver (approve BOQ proposals and sign-offs), admin (manage the team). Team members become assignees on tasks in every division.">
         {data.team.length === 0 ? (
@@ -1073,24 +1133,41 @@ export function ProjectConnect({ data, invalidate, goTab, openConnect }: {
         )}
       </Panel>
 
-      {suppliersHere.length > 0 && (
-        <Panel title="Suppliers on this project">
+      <div id="connect-collaboration" className="scroll-mt-3">
+        <CollaborationPanel projectId={p.id} invalidate={invalidate} goTab={goTab} />
+      </div>
+
+      <Panel id="connect-suppliers" title="Suppliers on this project — Message & Call"
+        sub="Message a supplier here, call them if they show their number, or request a call back if they hide it.">
+        {suppliersHere.length === 0 ? (
+          <div className="mt-3">
+            <Empty title="No suppliers on this project yet">
+              Suppliers appear here once they are on a procurement order for this project.
+              Every supplier in the directory already has Message and Call — open Connect to reach them.
+            </Empty>
+            <button type="button" onClick={openConnect} className={`${primaryBtn} mt-3`}>
+              Open Connect directory →
+            </button>
+          </div>
+        ) : (
           <ul className="mt-3 divide-y divide-[var(--border)]">
             {suppliersHere.map((s) => {
               const orders = data.procurement.filter((o) => o.directoryId === s.id);
               return (
-                <li key={s.id} className="flex flex-wrap items-baseline gap-x-3 py-2.5">
-                  <span className="min-w-0 flex-1 font-semibold">{s.name}</span>
-                  <span className="font-mono text-xs text-[var(--dim)]">
-                    {orders.length} ORDER{orders.length === 1 ? "" : "S"} · {money(p.currency, orders.reduce((x, o) => x + o.quantity * o.unitCost, 0))}
+                <li key={s.id} className="py-2.5">
+                  <span className="flex flex-wrap items-baseline gap-x-3">
+                    <span className="min-w-0 grow basis-full font-semibold sm:basis-0">{s.name}</span>
+                    <span className="font-mono text-xs text-[var(--dim)]">
+                      {orders.length} ORDER{orders.length === 1 ? "" : "S"} · {money(p.currency, orders.reduce((x, o) => x + o.quantity * o.unitCost, 0))}
+                    </span>
                   </span>
-                  {s.contact && <a href={`tel:${s.contact.replace(/[^\d+]/g, "")}`} className="font-mono text-xs font-bold text-[var(--accent)]">Call</a>}
+                  <SupplierContactButtons entry={s} />
                 </li>
               );
             })}
           </ul>
-        </Panel>
-      )}
+        )}
+      </Panel>
 
       <Panel id="connect-prices" title="Marketplace prices"
         sub="Your recorded quotations, ready to use here. Prices in another currency are flagged — ARCHSPHERE won't silently convert money."
@@ -1106,7 +1183,8 @@ export function ProjectConnect({ data, invalidate, goTab, openConnect }: {
               placeholder="Search materials…" className={`${inputCls} mt-4`} />
             <ul className="mt-4 divide-y divide-[var(--border)]">
               {products.slice(0, 12).map((x) => (
-                <ProjectPrice key={x.id} product={x} data={data} invalidate={invalidate} goTab={goTab} />
+                <ProjectPrice key={x.id} product={x} data={data} invalidate={invalidate} goTab={goTab}
+                  supplier={x.supplierId != null ? (connect.data?.directory.find((d) => d.id === x.supplierId) ?? null) : null} />
               ))}
             </ul>
             {products.length === 0 && <p className="mt-3 text-sm text-[var(--dim)]">Nothing matches that.</p>}
@@ -1120,8 +1198,9 @@ export function ProjectConnect({ data, invalidate, goTab, openConnect }: {
   );
 }
 
-function ProjectPrice({ product, data, invalidate, goTab }: {
+function ProjectPrice({ product, data, invalidate, goTab, supplier }: {
   product: Product; data: Detail; invalidate: () => void; goTab: (t: string) => void;
+  supplier: SupplierContact | null;
 }) {
   const p = data.project!;
   const [quantity, setQuantity] = useState("");
@@ -1143,7 +1222,7 @@ function ProjectPrice({ product, data, invalidate, goTab }: {
   return (
     <li className="py-3">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <span className="min-w-0 flex-1">
+        <span className="min-w-0 grow basis-full sm:basis-0">
           <span className="font-semibold">{product.name}</span>
           <span className="text-sm text-[var(--dim)]"> · {product.supplierName || product.category}</span>
           {foreign && <span className="ml-2 rounded-full bg-[color-mix(in_srgb,var(--amber)_15%,transparent)] px-2 py-0.5 font-mono text-[11px] font-bold text-[var(--warning-text)]">{product.currency}, PROJECT IS {p.currency}</span>}
@@ -1171,6 +1250,9 @@ function ProjectPrice({ product, data, invalidate, goTab }: {
         )}
       </div>
       <ErrorLine error={error} />
+      {supplier
+        ? <SupplierContactButtons entry={supplier} productId={product.id} productName={product.name} />
+        : <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">No supplier linked — link a supplier to message or call them about this product.</p>}
     </li>
   );
 }

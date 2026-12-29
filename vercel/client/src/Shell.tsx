@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import type { ThemeChoice, ThemePref } from "./App";
-import { DIVISIONS, STAGES, compactMoney, divisionById, dueLabel, fmtDate } from "./data";
+import { DIVISIONS, STAGES, compactMoney, divisionById, dueLabel, fmtDate, placeLabel } from "./data";
 import { FIELDS } from "./ui";
 import { AppIcon, BrandMark, divisionIcon, type AppIconName } from "./AppIcons";
 import { blueWhiteVars } from "./brand";
@@ -33,11 +33,29 @@ export type ShellProject = {
 };
 export type Attention = {
   key: string; projectId: number; projectName: string; division: string;
-  kind: string; title: string; date: string; days: number;
+  kind: string; title: string; date: string | null; days: number | null;
   severity: "overdue" | "soon" | "upcoming";
+  /** True when the item belongs to the labelled TEST PROJECT. */
+  test?: boolean;
 };
 
 export type ShellCommand = { label: string; detail: string; run: () => void };
+
+/**
+ * One-line plain description of what each division is for (Restructuring
+ * Directive Phase 2). Shown in navigation — the desktop rail tooltip, the
+ * command palette and the More sheet — never as a change to what the
+ * division does. Route hashes and division ids are unchanged.
+ */
+const DIVISION_RESPONSIBILITY: Record<string, string> = {
+  intelligence: "Project-wide AI and coordination.",
+  site: "Land, location and conditions.",
+  studio: "Architectural design, modelling and drawings.",
+  engineering: "Structural, civil and MEP systems and checks.",
+  build: "Cost, quantities, procurement and construction.",
+  connect: "People, suppliers and marketplace.",
+  twin: "The built building, assets and maintenance.",
+};
 
 /**
  * ARCHSPHERE's native application frame: slim module rail, project browser,
@@ -45,9 +63,9 @@ export type ShellCommand = { label: string; detail: string; run: () => void };
  * phone tab bar. The public launch page remains a separate front door.
  */
 export function Shell({
-  active, viewLabel, theme, themeChoice, onToggleTheme, onThemeChoice, projects, currentProjectId, attention, children,
+  active, viewLabel, theme, onToggleTheme, projects, currentProjectId, attention, children,
   onNavigate, onSwitchProject, onCreate, onLanding, onOpenProjectTab,
-  user, isOwner, onAuth, onSignOut, inWorkspace,
+  user, isOwner, ownerAccount, onAuth, onSignOut, inWorkspace,
 }: {
   active: string;
   viewLabel: string;
@@ -66,6 +84,9 @@ export function Shell({
   onOpenProjectTab: (projectId: number, tab: string) => void;
   user: AppUser | null;
   isOwner: boolean;
+  /** The founder's own account record (name/email) when the owner
+      identity is signed in and that account exists on this host. */
+  ownerAccount: { name: string; email: string } | null;
   onAuth: (mode: "signup" | "signin") => void;
   onSignOut: () => void;
   /** True while the user is inside a project's workspace (Structure,
@@ -75,6 +96,12 @@ export function Shell({
   inWorkspace: boolean;
 }) {
   const [drawer, setDrawer] = useState(false);
+  /* More sheet groups (Restructuring Directive Phase 2): WORKSPACES open
+     by default, PROJECT RESOURCES and ACCOUNT AND ADMINISTRATION
+     collapsed, so the sheet is no longer a 92 dvh ungrouped list. */
+  const [moreOpen, setMoreOpen] = useState({ workspaces: true, resources: false, account: false });
+  const toggleMore = (key: "workspaces" | "resources" | "account") =>
+    setMoreOpen((v) => ({ ...v, [key]: !v[key] }));
   const [menu, setMenu] = useState<"none" | "notifications" | "help" | "profile" | "search" | "inspector">("none");
   const [focusMode, setFocusMode] = useState(false);
   const current = projects.find((p) => p.id === currentProjectId) ?? null;
@@ -103,11 +130,11 @@ export function Shell({
   /* Command-palette actions: searchable by name alongside records. */
   const commands: ShellCommand[] = [
     { label: "New project", detail: "Create a project in any country", run: () => { setMenu("none"); onCreate(); } },
-    { label: "Home", detail: "Command Centre and project health", run: () => go("dashboard") },
+    { label: "Home", detail: "Workspace overview, attention and next actions", run: () => go("dashboard") },
     { label: "Projects", detail: "Browse and switch projects", run: () => go("projects") },
     { label: "Workspace", detail: "Where your projects live and where you work in them", run: () => go("workspace") },
     ...DIVISIONS.map((d) => ({
-      label: d.name, detail: d.tagline, run: () => go(`division:${d.id}`),
+      label: d.name, detail: DIVISION_RESPONSIBILITY[d.id] ?? d.tagline, run: () => go(`division:${d.id}`),
     })),
     { label: "Connected ecosystem", detail: "Timeline, decisions and risks", run: () => openTab("connected") },
     { label: "Impact & Graph", detail: "Downstream reviews and the live graph", run: () => openTab("system") },
@@ -120,6 +147,12 @@ export function Shell({
     { label: "Roadmap", detail: "What is built and what is proposed", run: () => go("roadmap") },
     { label: isOwner ? "Administration" : "Your account", detail: isOwner ? "Accounts, roles, audit and export" : "Profile, password and session", run: () => go("admin") },
     { label: "Settings", detail: "My Account, Workspace, Team and Access, Notifications, Security, Integrations, Billing, Preferences", run: () => go("settings") },
+    { label: "Settings — My Account", detail: "Your name, profession, email address and sign-out", run: () => go("settings:account") },
+    { label: "Settings — Workspace", detail: "Organisation, workspace identity and exporting your data", run: () => go("settings:workspace") },
+    { label: "Settings — Team and Access", detail: "Project team, roles, permissions and administration", run: () => go("settings:team") },
+    { label: "Settings — Notifications", detail: "Choose what reaches you, and your current notifications", run: () => go("settings:notifications") },
+    { label: "Settings — Security", detail: "Password, two-factor authentication, email verification and session", run: () => go("settings:security") },
+    { label: "Settings — Preferences", detail: "Appearance, accessibility, language, region, currency and units", run: () => go("settings:preferences") },
     { label: theme === "dark" ? "Switch to light theme" : "Switch to dark theme", detail: "Same saved choice as Settings", run: () => { setMenu("none"); onToggleTheme(); } },
     { label: "Launch page", detail: "The public ARCHSPHERE front door", run: () => { setMenu("none"); onLanding(); } },
   ];
@@ -149,36 +182,56 @@ export function Shell({
       <aside className="on-dark relative z-20 hidden w-[68px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--ink)] pt-safe md:flex lg:w-[76px] xl:w-20"
         aria-label="ARCHSPHERE modules">
         <div className="h-[104px] shrink-0 border-b border-[var(--border)]" aria-hidden />
-        <nav className="app-thin-scroll flex-1 overflow-y-auto px-0.5 py-2" aria-label="Personal, project, organisation and platform">
-          <span className="sr-only">Personal</span>
-          <RailItem active={active === "dashboard" && !inWorkspace} icon="home" label="Home" onClick={() => go("dashboard")} badge={overdue || undefined} />
-          <RailItem active={active === "projects"} icon="projects" label="Projects" onClick={() => go("projects")} />
-          <RailItem active={inWorkspace} icon="grid" label="Workspace" onClick={() => go("workspace")} />
-          <div className="mt-4" aria-hidden />
-          <span className="sr-only">Project divisions</span>
+        <nav className="app-thin-scroll flex-1 overflow-y-auto px-0.5 py-2" aria-label="Main destinations, project resources, account and administration">
+          {/* Main destinations, in the directive's order: Home,
+              Projects, then the seven divisions (Intelligence first).
+              Nothing removed — Workspace, resources and platform links
+              follow below in their own groups. */}
+          <span className="sr-only">Main destinations</span>
+          <RailItem active={active === "dashboard" && !inWorkspace} icon="home" label="Home"
+            fullLabel="Home — workspace overview, attention and next actions"
+            onClick={() => go("dashboard")} badge={overdue || undefined} />
+          <RailItem active={active === "projects"} icon="projects" label="Projects"
+            fullLabel="Projects — browse and switch projects" onClick={() => go("projects")} />
           {DIVISIONS.map((d) => (
             <RailItem key={d.id} active={active === d.id} icon={divisionIcon(d.id)} label={d.name}
+              fullLabel={`${d.name} — ${DIVISION_RESPONSIBILITY[d.id] ?? d.tagline}`}
               onClick={() => go(`division:${d.id}`)}
               badge={attention.filter((a) => a.division === d.id && a.severity === "overdue").length || undefined} />
           ))}
+          <RailItem active={inWorkspace} icon="grid" label="Workspace"
+            fullLabel="Workspace — the open project's working place" onClick={() => go("workspace")} />
           <div className="mt-4" aria-hidden />
-          <RailItem active={active === "connected"} icon="twin" label="Connected" onClick={() => go("connected")} />
-          <RailItem active={active === "system"} icon="inspector" label="Impact" onClick={() => go("system")}
+          <span className="sr-only">Project resources</span>
+          <RailItem active={active === "connected"} icon="twin" label="Connected"
+            fullLabel="Connected ecosystem — timeline, decisions and risks" onClick={() => go("connected")} />
+          <RailItem active={active === "system"} icon="inspector" label="Impact"
+            fullLabel="Impact & Graph — downstream reviews and the live graph" onClick={() => go("system")}
             badge={current?.pendingImpacts || undefined} badgeTone="amber" />
-          <RailItem active={active === "field"} icon="build" label="Field" onClick={() => go("field")} />
+          <RailItem active={active === "field"} icon="build" label="Field"
+            fullLabel="Field mode — site photos, inspections and approvals" onClick={() => go("field")} />
+          <RailItem active={active === "design"} icon="model" label="Design"
+            fullLabel="Design Studio — concept packs and PDF downloads" onClick={() => go("design")} />
+          <RailItem active={active === "market"} icon="inspector" label="Market"
+            fullLabel="Market intelligence — sourced material prices and indicators" onClick={() => go("market")} />
           <div className="mt-4" aria-hidden />
-          <span className="sr-only">Your workspace and organisation</span>
-          <RailItem active={active === "design"} icon="model" label="Design" onClick={() => go("design")} />
-          <RailItem active={active === "market"} icon="inspector" label="Market" onClick={() => go("market")} />
-          <RailItem active={active === "billing"} icon="money" label="Billing" onClick={() => go("billing")} />
-          <div className="mt-4" aria-hidden />
-          <span className="sr-only">Platform</span>
-          <RailItem active={active === "standards"} icon="record" label="Standards" onClick={() => go("standards")} />
-          <RailItem active={active === "integrations"} icon="layers" label="Integrate" onClick={() => go("integrations")} />
-          <RailItem active={active === "roadmap"} icon="roadmap" label="Roadmap" onClick={() => go("roadmap")} />
-          <RailItem active={active === "settings"} icon="admin" label="Settings" onClick={() => go("settings")} />
-          <RailItem active={active === "admin"} icon="connect" label={isOwner ? "Admin" : "Account"} fullLabel={isOwner ? "Administration" : "Your account"} onClick={() => go("admin")} />
-          <RailItem active={false} icon="external" label="Launch" onClick={onLanding} />
+          <span className="sr-only">Account and administration</span>
+          <RailItem active={active === "settings"} icon="admin" label="Settings"
+            fullLabel="Settings — My Account, Workspace, Team and Access, Notifications, Security, Integrations, Billing, Preferences"
+            onClick={() => go("settings")} />
+          <RailItem active={active === "billing"} icon="money" label="Billing"
+            fullLabel="Billing & plans — subscriptions, seats, invoices and credits" onClick={() => go("billing")} />
+          <RailItem active={active === "admin"} icon="connect" label={isOwner ? "Admin" : "Account"}
+            fullLabel={isOwner ? "Administration — accounts, roles, audit and export" : "Your account — profile, password and session"}
+            onClick={() => go("admin")} />
+          <RailItem active={active === "standards"} icon="record" label="Standards"
+            fullLabel="Global Standards Library — regulations by jurisdiction" onClick={() => go("standards")} />
+          <RailItem active={active === "integrations"} icon="layers" label="Integrate"
+            fullLabel="Integrations — IFC/BCF and partner status" onClick={() => go("integrations")} />
+          <RailItem active={active === "roadmap"} icon="roadmap" label="Roadmap"
+            fullLabel="Roadmap — what is built and what is proposed" onClick={() => go("roadmap")} />
+          <RailItem active={false} icon="external" label="Launch"
+            fullLabel="Launch page — the public ARCHSPHERE front door" onClick={onLanding} />
         </nav>
       </aside>
       )}
@@ -272,10 +325,14 @@ export function Shell({
             </span>
 
             <div className="relative ml-auto flex shrink-0 items-center gap-1.5">
+              {/* Section 24 — tablet and desktop: the rail is collapsible
+                  through focus mode from lg up (it was 2xl-only, so a
+                  tablet or laptop could never reclaim the rail width).
+                  Phone keeps the five-item bottom nav instead. */}
               <button type="button" onClick={() => setFocusMode((v) => !v)} aria-pressed={focusMode}
                 aria-label={focusMode ? "Exit focus mode: show module rail and project browser" : "Focus mode: hide module rail and project browser"}
                 title={focusMode ? "Exit focus mode" : "Focus mode"}
-                className={`hidden min-h-12 min-w-12 items-center justify-center rounded-md border 2xl:flex ${focusMode ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] text-[var(--accent-soft)]" : "border-[var(--border)] text-[var(--text)]"}`}>
+                className={`hidden min-h-12 min-w-12 items-center justify-center rounded-md border lg:flex ${focusMode ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] text-[var(--accent-soft)]" : "border-[var(--border)] text-[var(--text)]"}`}>
                 <AppIcon name="focus" />
               </button>
               <button type="button" onClick={onCreate} aria-label="New project" title="New project"
@@ -309,16 +366,28 @@ export function Shell({
                   <AppIcon name="help" />
                 </IconButton>
               </span>
-              <button type="button" aria-label="Your profile and workspace" aria-pressed={menu === "profile"}
+              <button type="button"
+                aria-label={user || isOwner
+                  ? `Signed in as ${user?.name ?? ownerAccount?.name ?? "Founder"}. Your profile and workspace`
+                  : "Not signed in. Your profile and workspace"}
+                aria-pressed={menu === "profile"}
                 onClick={() => setMenu(menu === "profile" ? "none" : "profile")}
-                className={`flex min-h-12 min-w-12 items-center justify-center gap-2 rounded-md border px-1.5 ${menu === "profile" ? "border-[var(--accent)]" : "border-[var(--border)]"}`}>
-                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-[12px] font-bold text-[var(--accent-soft)]" aria-hidden>
-                  {/* Only the verified founder wears the founder's name.
-                      A guest must never look signed in (2026-12-23). */}
-                  {initials(user?.name ?? (isOwner ? "Fatai Ogianalu" : "Guest"))}
+                className={`flex min-h-12 min-w-12 items-center justify-center gap-2 rounded-md border-2 px-1.5 ${user || isOwner ? "border-[var(--accent)] bg-[var(--surface-2)]" : "border-[var(--border)]"}`}>
+                {/* Bold, full-colour avatar with a green signed-in dot, so
+                    it reads at a glance that you are signed in — the pale
+                    tinted circle was too easy to miss (2026-12-28). A
+                    guest gets a muted avatar and must never look signed
+                    in (2026-12-23). Name and initials come from the
+                    signed-in account record (the founder's own account
+                    for the owner identity), never hard-coded. */}
+                <span className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[13px] font-extrabold tracking-wide ${user || isOwner ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-[var(--surface-3)] text-[var(--dim)]"}`} aria-hidden>
+                  {initials(user?.name ?? ownerAccount?.name ?? (isOwner ? "Founder" : "Guest"))}
+                  {(user || isOwner) && (
+                    <span className="absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full border-2 border-[var(--surface)] bg-[var(--success)]" />
+                  )}
                 </span>
                 <span className="hidden text-left leading-tight min-[1600px]:block">
-                  <span className="block max-w-36 break-words text-[13px] font-semibold">{user?.name ?? (isOwner ? "Fatai Ogianalu" : "Guest")}</span>
+                  <span className="block max-w-36 break-words text-[13px] font-semibold">{user?.name ?? ownerAccount?.name ?? (isOwner ? "Founder" : "Guest")}</span>
                   <span className="block text-[11px] text-[var(--dim)]">
                     {user ? user.profession : isOwner ? "Founder · full access" : "Not signed in"}
                   </span>
@@ -368,7 +437,7 @@ export function Shell({
                       )}
                       {menu === "help" && <Help onNavigate={go} />}
                       {menu === "profile" && (
-                        <Profile projects={projects.length} user={user} isOwner={isOwner}
+                        <Profile projects={projects.length} user={user} isOwner={isOwner} ownerAccount={ownerAccount}
                           onNavigate={go} onLanding={() => { setMenu("none"); onLanding(); }}
                           onAuth={(mode) => { setMenu("none"); onAuth(mode); }}
                           onSignOut={() => { setMenu("none"); onSignOut(); }} />
@@ -385,7 +454,17 @@ export function Shell({
           {children}
         </main>
 
-        <StatusBar current={current} active={active} viewLabel={viewLabel} />
+        {/* Record Live strip (Phase 4): it is hidden on workspace Home,
+            where it adds nothing — Home already shows the project, and
+            with no project it only says "No project selected". It stays
+            on every project screen, the Projects browser, Intelligence,
+            the Workspace hub and account screens, where the current
+            project and stage are live information. The same status is
+            always reachable from the header (project switcher) and, on
+            wide screens, the inspector. */}
+        {!(active === "dashboard" && !inWorkspace) && (
+          <StatusBar current={current} active={active} viewLabel={viewLabel} />
+        )}
 
         {/* Phone tab bar: exactly five — Home, Projects, Intelligence,
             Workspace, More. The seven divisions are never squeezed in
@@ -413,7 +492,7 @@ export function Shell({
       )}
 
       {drawer && (
-        <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label="More: Workspace and all ARCHSPHERE modules">
+        <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label="More: workspaces, project resources, account and administration">
           <button type="button" aria-label="Dismiss modules" onClick={() => setDrawer(false)} className="absolute inset-0 bg-black/68" />
           <div style={blueWhiteVars(theme)} className="absolute inset-x-0 bottom-0 max-h-[92dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl border-t border-[var(--border-strong)] bg-[var(--bg)] px-4 pb-safe pt-3 text-[var(--text)] shadow-2xl">
             <div className="mx-auto h-1 w-12 rounded-full bg-[var(--surface-3)]" aria-hidden />
@@ -422,7 +501,7 @@ export function Shell({
                 <p className="text-xs font-semibold text-[var(--accent-soft)]">ARCHSPHERE ecosystem</p>
                 <h2 className="mt-1 text-xl font-bold tracking-tight">More</h2>
                 <p className="mt-0.5 text-sm text-[var(--dim)]">
-                  {current ? `Workspace and the seven divisions open inside ${current.name}.` : "Workspace, the seven divisions, plus the rest of the platform."}
+                  {current ? `Workspaces open inside ${current.name}. Intelligence stays on the bottom tab.` : "Workspaces, project resources, and account settings. Intelligence stays on the bottom tab."}
                 </p>
               </div>
               <button type="button" onClick={() => setDrawer(false)} aria-label="Close modules"
@@ -431,55 +510,83 @@ export function Shell({
               </button>
             </div>
 
-            <p className="mt-4 text-xs font-bold text-[var(--dim)]">Account &amp; settings</p>
-            <div className="mt-2">
-              <SheetLink icon="admin" title="Settings"
-                detail="My Account, Workspace, Team and Access, Notifications, Security, Integrations, Billing and Preferences — appearance included"
-                onClick={() => go("settings")} />
+            {/* The signed-in block stays at the top of the sheet — added
+                in the 2026-12-28 Google/sign-in build, never removed. */}
+            <div className="mt-4">
+              <SignedInBlock user={user} isOwner={isOwner} ownerAccount={ownerAccount} projects={projects.length}
+                onSignOut={() => { setDrawer(false); onSignOut(); }}
+                onAuth={(mode) => { setDrawer(false); onAuth(mode); }} />
             </div>
-<p className="mt-4 text-xs font-bold text-[var(--dim)]">Seven divisions</p>
-            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {DIVISIONS.map((d) => {
-                const count = attention.filter((a) => a.division === d.id && a.severity === "overdue").length;
-                return (
-                  <button key={d.id} type="button" onClick={() => go(`division:${d.id}`)} aria-pressed={active === d.id}
-                    className={`flex min-h-16 min-w-0 items-start gap-3 rounded-lg border p-3 text-left ${active === d.id ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_12%,transparent)]" : "border-[var(--border)] bg-[var(--surface-2)]"}`}>
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] text-[var(--accent-soft)]">
-                      <AppIcon name={divisionIcon(d.id)} />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block font-bold leading-tight"><span className="mr-1.5 font-mono text-[11px] font-bold text-[var(--accent-soft)]">{d.code}</span>{d.name}</span>
-                      <span className="mt-0.5 block text-[13px] leading-snug text-[var(--dim)]">
-                        {count ? `${count} overdue` : d.tagline}
+
+            {/* Three collapsible groups, in the directive's order. Every
+                Settings row below deep-links straight to its own Settings
+                screen (settings:security etc.) — never to the generic
+                Settings list (the 2026-12-29 report). Billing and
+                Integrations keep their full working pages. */}
+            <MoreGroup title="WORKSPACES" count={6} open={moreOpen.workspaces}
+              onToggle={() => toggleMore("workspaces")}
+              intro="The six working divisions — each one reads the same project record.">
+              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {DIVISIONS.filter((d) => d.id !== "intelligence").map((d) => {
+                  const count = attention.filter((a) => a.division === d.id && a.severity === "overdue").length;
+                  return (
+                    <button key={d.id} type="button" onClick={() => go(`division:${d.id}`)} aria-pressed={active === d.id}
+                      className={`flex min-h-16 min-w-0 items-start gap-3 rounded-lg border p-3 text-left ${active === d.id ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_12%,transparent)]" : "border-[var(--border)] bg-[var(--surface-2)]"}`}>
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] text-[var(--accent-soft)]">
+                        <AppIcon name={divisionIcon(d.id)} />
                       </span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-            <p className="mt-4 text-xs font-bold text-[var(--dim)]">Platform</p>
-            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <SheetLink icon="search" title="Search and switch project" detail="Projects, BOQ lines, documents and actions" onClick={() => { setDrawer(false); setMenu("search"); }} />
-              <SheetLink icon="help" title="Help and professional trust" detail="How ARCHSPHERE is organised" onClick={() => { setDrawer(false); setMenu("help"); }} />
-              <SheetLink icon="build" title="Field mode" detail="Site photos, inspections, tasks and approvals" onClick={() => go("field")} />
-              <SheetLink icon="twin" title="Connected ecosystem"
-                detail="Impact engine, timeline, decisions, risks, standards"
-                onClick={() => openTab("connected")} />
-              <SheetLink icon="inspector" title="Impact & Graph"
-                detail={current?.pendingImpacts ? `${current.pendingImpacts} downstream reviews pending` : "Trail, validation and the live graph"}
-                onClick={() => openTab("system")} />
-              <SheetLink icon="record" title="Project record" detail="Files, revisions, approvals and audit" onClick={() => openTab("record")} />
-              <SheetLink icon="documents" title="Documents" detail="Drawings, surveys and site files" onClick={() => openTab("documents")} />
-              <SheetLink icon="model" title="Design Studio" detail="Describe a building, download a conceptual PDF pack" onClick={() => go("design")} />
-              <SheetLink icon="inspector" title="Market intelligence" detail="Material prices & economic indicators, sourced and dated" onClick={() => go("market")} />
-              <SheetLink icon="money" title="Billing & plans" detail="Subscriptions, seats, invoices, credits and organisation" onClick={() => go("billing")} />
-              <SheetLink icon="record" title="Global Standards Library" detail="Regulations by jurisdiction — recorded or unknown" onClick={() => go("standards")} />
-              <SheetLink icon="layers" title="Integrations" detail="IFC/BCF, Revit, Procore, Trimble, Esri — honest status" onClick={() => go("integrations")} />
-              <SheetLink icon="roadmap" title="Roadmap" detail="Built, proposed and integrations" onClick={() => go("roadmap")} />
-              <SheetLink icon="admin" title={isOwner ? "Administration" : "Your account"}
-                detail={isOwner ? "Accounts, access, billing records and export" : "Profile, password and session"}
-                onClick={() => go("admin")} />
-            </div>
+                      <span className="min-w-0">
+                        <span className="block font-bold leading-tight"><span className="mr-1.5 font-mono text-[11px] font-bold text-[var(--accent-soft)]">{d.code}</span>{d.name}</span>
+                        <span className="mt-0.5 block text-[13px] leading-snug text-[var(--dim)]">
+                          {count ? `${count} overdue` : DIVISION_RESPONSIBILITY[d.id] ?? d.tagline}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </MoreGroup>
+
+            <MoreGroup title="PROJECT RESOURCES" count={12} open={moreOpen.resources}
+              onToggle={() => toggleMore("resources")}
+              intro="Everything recorded about the project — files, decisions and the live graph.">
+              <div className="mt-2 grid grid-cols-1 gap-2">
+                <SheetLink icon="documents" title="Documents" detail="Drawings, surveys and site files" onClick={() => openTab("documents")} />
+                <SheetLink icon="studio" title="Drawings" detail="Plans, sections and the 3D model, in Studio" onClick={() => openTab("studio")} />
+                <SheetLink icon="record" title="Project records" detail="Files, revisions, approvals and audit" onClick={() => openTab("record")} />
+                <SheetLink icon="record" title="Revisions" detail="Every superseded version, in the project record" onClick={() => openTab("record")} />
+                <SheetLink icon="record" title="Approvals" detail="Named decisions, in the project record" onClick={() => openTab("record")} />
+                <SheetLink icon="twin" title="Activity" detail="Timeline, decisions and risks" onClick={() => openTab("connected")} />
+                <SheetLink icon="inspector" title="Building Intelligence Graph" detail="Trail, validation and the live graph" onClick={() => openTab("system")} />
+                <SheetLink icon="build" title="Field mode" detail="Site photos, inspections, tasks and approvals" onClick={() => go("field")} />
+                <SheetLink icon="search" title="Search and switch project" detail="Projects, BOQ lines, documents and actions" onClick={() => { setDrawer(false); setMenu("search"); }} />
+                <SheetLink icon="model" title="Design Studio" detail="Concept packs and PDF downloads" onClick={() => go("design")} />
+                <SheetLink icon="inspector" title="Market intelligence" detail="Material prices & economic indicators, sourced and dated" onClick={() => go("market")} />
+                <SheetLink icon="record" title="Global Standards Library" detail="Regulations by jurisdiction — recorded or unknown" onClick={() => go("standards")} />
+              </div>
+            </MoreGroup>
+
+            <MoreGroup title="ACCOUNT AND ADMINISTRATION" count={isOwner ? 11 : 10} open={moreOpen.account}
+              onToggle={() => toggleMore("account")}
+              intro="Your account, this workspace, and the platform — shown by permission where the app gates them.">
+              <div className="mt-2 grid grid-cols-1 gap-2">
+                <SheetLink icon="user" title="My Account"
+                  detail="Your name, profession, email address and sign-out"
+                  onClick={() => go("settings:account")} />
+                <SheetLink icon="building" title="Workspace" detail="Organisation, workspace identity and exporting your data" onClick={() => go("settings:workspace")} />
+                <SheetLink icon="connect" title="Team and Access" detail="Project team members, roles, permissions and administration" onClick={() => go("settings:team")} />
+                <SheetLink icon="layers" title="Integrations" detail="IFC/BCF, Revit, Procore, Trimble, Esri — honest status" onClick={() => go("integrations")} />
+                <SheetLink icon="money" title="Billing" detail="Subscriptions, seats, invoices, credits and organisation" onClick={() => go("billing")} />
+                <SheetLink icon="shield" title="Security" detail="Password, two-factor authentication, email verification and your session" onClick={() => go("settings:security")} />
+                <SheetLink icon="bell" title="Notifications" detail="Choose what reaches you — and see your current notifications" onClick={() => go("settings:notifications")} />
+                <SheetLink icon="palette" title="Preferences" detail="Appearance, accessibility, language, region, currency and units" onClick={() => go("settings:preferences")} />
+                {isOwner && (
+                  <SheetLink icon="admin" title="Administration" detail="Accounts register, access, billing records, audit and export" onClick={() => go("admin")} />
+                )}
+                <SheetLink icon="help" title="Help and professional trust" detail="How ARCHSPHERE is organised" onClick={() => { setDrawer(false); setMenu("help"); }} />
+                <SheetLink icon="roadmap" title="Roadmap" detail="Built, proposed and integrations" onClick={() => go("roadmap")} />
+              </div>
+            </MoreGroup>
 
             <div className="mt-3 grid grid-cols-1 gap-2 pb-4 sm:grid-cols-2">
               <button type="button" onClick={() => { setDrawer(false); onCreate(); }}
@@ -533,6 +640,33 @@ function TabItem({ active, icon, label, badge, onClick }: {
   );
 }
 
+/**
+ * One collapsible group inside the phone More sheet (Restructuring
+ * Directive Phase 2): a heading row with an item count and a chevron,
+ * expanding to its links. The sheet's three groups are WORKSPACES,
+ * PROJECT RESOURCES and ACCOUNT AND ADMINISTRATION, in that order.
+ */
+function MoreGroup({ title, count, open, onToggle, intro, children }: {
+  title: string; count: number; open: boolean; onToggle: () => void; intro?: string; children: ReactNode;
+}) {
+  return (
+    <section className="mt-4">
+      <button type="button" onClick={onToggle} aria-expanded={open}
+        className="flex min-h-12 w-full items-center gap-2 rounded-md px-1 text-left">
+        <span className="text-xs font-bold tracking-wide text-[var(--dim)]">{title}</span>
+        <span className="rounded-full bg-[var(--surface-3)] px-2 py-0.5 text-[11px] font-bold text-[var(--dim)]">{count}</span>
+        <AppIcon name="chevron" className={`ml-auto h-4 w-4 shrink-0 text-[var(--dim)] transition-transform ${open ? "rotate-90" : ""}`} />
+      </button>
+      {open && (
+        <>
+          {intro && <p className="mt-1 px-1 text-[13px] leading-snug text-[var(--dim)]">{intro}</p>}
+          {children}
+        </>
+      )}
+    </section>
+  );
+}
+
 function SheetLink({ icon, title, detail, onClick }: {
   icon: AppIconName; title: string; detail: string; onClick: () => void;
 }) {
@@ -572,8 +706,8 @@ function ProjectBrowser({ current, active, onNavigate, onOpenTab }: {
             <span className="block break-words text-[17px] font-bold leading-tight tracking-tight text-[var(--text)]">{current.name}</span>
             <span className="mt-1 block text-xs leading-snug text-[var(--dim)]">
               {current.type}
-              {[current.location, current.country].filter(Boolean).length
-                ? ` · ${[current.location, current.country].filter(Boolean).join(", ")}` : ""}
+              {placeLabel(current.location, current.country)
+                ? ` · ${placeLabel(current.location, current.country)}` : ""}
             </span>
           </button>
         ) : (
@@ -679,7 +813,7 @@ function InspectorPanel({ current, projects, attention, viewLabel, onNavigate, o
       </h2>
       <p className="mt-0.5 text-[13px] leading-snug text-[var(--dim)]">
         {current
-          ? `${current.type}${[current.location, current.country].filter(Boolean).length ? ` · ${[current.location, current.country].filter(Boolean).join(", ")}` : ""} · viewing ${viewLabel}`
+          ? `${current.type}${placeLabel(current.location, current.country) ? ` · ${placeLabel(current.location, current.country)}` : ""} · viewing ${viewLabel}`
           : `Viewing ${viewLabel}. Open a project and its live data sits here — stage, health, model, money and what needs you.`}
       </p>
       {current ? (
@@ -722,7 +856,7 @@ function InspectorPanel({ current, projects, attention, viewLabel, onNavigate, o
               <button type="button" onClick={() => a.projectId > 0 ? onOpenProjectTab(a.projectId, a.division) : onNavigate("billing")}
                 className="flex w-full flex-wrap items-baseline gap-x-2 py-2.5 text-left">
                 <span className={`font-mono text-[11px] font-bold ${a.severity === "overdue" ? "text-[var(--danger-soft)]" : "text-[var(--warning-text)]"}`}>
-                  {dueLabel(a.days)}
+                  {a.days != null ? dueLabel(a.days) : "Waiting for review"}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block break-words text-[13px] font-semibold leading-snug">{a.title}</span>
@@ -988,7 +1122,8 @@ function Notifications({ attention, onOpen }: {
         Dated work across every project — tasks, programme finishes, materials needed, servicing,
         warranties, downstream reviews and invoices coming due. Control each kind in
         Settings → Notifications. Nothing here is invented; an empty list means nothing
-        is dated or pending.
+        is dated or pending. A downstream review waits for a named person, it is
+        never &quot;overdue&quot;.
       </p>
       {attention.length === 0 ? (
         <p className="mt-4 rounded-md bg-[var(--surface-3)] px-4 py-3 text-sm text-[var(--dim)]">
@@ -1001,7 +1136,7 @@ function Notifications({ attention, onOpen }: {
               <button type="button" onClick={() => onOpen(a.projectId, a.kind === "Downstream review pending" ? "system" : a.division)}
                 className={`w-full rounded-md border px-3 py-2.5 text-left ${a.severity === "overdue" ? "border-[color-mix(in_srgb,var(--danger)_50%,transparent)] bg-[color-mix(in_srgb,var(--danger)_7%,transparent)]" : "border-[var(--border)] bg-[var(--surface-3)]"}`}>
                 <span className={`text-xs font-bold ${a.severity === "overdue" ? "text-[var(--danger-soft)]" : "text-[var(--accent-soft)]"}`}>
-                  {a.kind} · {fmtDate(a.date)} · {dueLabel(a.days)}
+                  {a.kind}{a.test ? " · TEST" : ""} · {a.date ? `${fmtDate(a.date)} · ${dueLabel(a.days ?? 0)}` : "waiting for review — no due date"}
                 </span>
                 <span className="block break-words text-sm font-medium leading-snug">{a.title}</span>
                 <span className="block break-words text-xs text-[var(--dim)]">{a.projectName}</span>
@@ -1051,30 +1186,90 @@ function initials(name: string): string {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "A";
 }
 
-function Profile({ projects, user, isOwner, onNavigate, onLanding, onAuth, onSignOut }: {
-  projects: number; user: AppUser | null; isOwner: boolean;
-  onNavigate: (t: string) => void; onLanding: () => void;
-  onAuth: (mode: "signup" | "signin") => void; onSignOut: () => void;
+/**
+ * The signed-in identity, shown boldly at the top of the Account &
+ * settings sheet and the More menu: full-colour avatar with a green
+ * signed-in dot, "Signed in as [name]" in bold, the account's own email
+ * underneath, and a working Sign out. Name and email come from the
+ * signed-in account record; the verified founder (no password account)
+ * is named as the founder, as elsewhere in the shell. A guest is told
+ * plainly they are not signed in, with Sign in / Sign up actions.
+ */
+function SignedInBlock({ user, isOwner, ownerAccount, projects, onSignOut, onAuth }: {
+  user: AppUser | null; isOwner: boolean;
+  ownerAccount: { name: string; email: string } | null; projects: number;
+  onSignOut: () => void; onAuth: (mode: "signup" | "signin") => void;
 }) {
-  const name = user?.name ?? (isOwner ? "Fatai Ogianalu" : "Guest");
+  const signedIn = Boolean(user) || isOwner;
+  /* Name, email and initials from the signed-in account record — the
+     account holder's own record, or the founder's own account record
+     for the owner identity. With no account record on this host the
+     owner is simply "Founder"; no name or email is hard-coded. */
+  const name = user?.name ?? ownerAccount?.name ?? (isOwner ? "Founder" : "Guest");
+  const email = user?.email ?? ownerAccount?.email ?? null;
   return (
-    <div>
-      <div className="flex items-center gap-3">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] text-sm font-bold text-[var(--accent-soft)]" aria-hidden>
+    <section aria-label={signedIn ? `Signed in as ${name}` : "Not signed in"}
+      className="rounded-lg border-2 border-[var(--accent)] bg-[var(--surface-2)] p-3.5">
+      <div className="flex min-w-0 items-center gap-3">
+        <span className={`relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-base font-extrabold tracking-wide ${signedIn ? "bg-[var(--accent)] text-[var(--on-accent)]" : "bg-[var(--surface-3)] text-[var(--dim)]"}`} aria-hidden>
           {initials(name)}
+          {signedIn && (
+            <span className="absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full border-2 border-[var(--surface-2)] bg-[var(--success)]" />
+          )}
         </span>
-        <div className="min-w-0">
-          <h2 className="break-words font-bold leading-tight tracking-tight">{name}</h2>
-          <p className="text-xs font-semibold text-[var(--dim)]">
+        <div className="min-w-0 flex-1">
+          <p className={`text-[13px] font-extrabold leading-tight ${signedIn ? "text-[var(--success)]" : "text-[var(--danger-soft)]"}`}>
+            {signedIn ? "● Signed in" : "Not signed in"}
+          </p>
+          <h2 className="mt-0.5 break-words text-lg font-extrabold leading-tight tracking-tight text-[var(--text)]">
+            {signedIn ? `Signed in as ${name}` : "You are not signed in"}
+          </h2>
+          {email && (
+            <p className="mt-0.5 break-all text-sm font-semibold leading-snug text-[var(--dim)]">{email}</p>
+          )}
+          <p className="mt-0.5 text-[13px] font-semibold leading-snug text-[var(--dim)]">
             {user
               ? `${user.profession} · ${projects} project${projects === 1 ? "" : "s"}`
               : isOwner
                 ? `Founder · full access · ${projects} project${projects === 1 ? "" : "s"}`
-                : "Not signed in"}
+                : "Sign in to reach your projects."}
           </p>
-          {user && <p className="break-words text-xs text-[var(--dim)]">{user.email}</p>}
         </div>
       </div>
+      {signedIn ? (
+        <button type="button" onClick={onSignOut}
+          className="mt-3 flex min-h-12 w-full items-center justify-center rounded-md border border-[color-mix(in_srgb,var(--danger)_55%,transparent)] bg-[var(--surface)] px-4 text-[15px] font-extrabold text-[var(--danger-soft)] hover:bg-[color-mix(in_srgb,var(--danger)_10%,transparent)]">
+          Sign out
+        </button>
+      ) : (
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <button type="button" onClick={() => onAuth("signin")}
+            className="flex min-h-12 items-center justify-center rounded-md border border-[var(--border-strong)] bg-[var(--surface)] px-4 text-[15px] font-bold text-[var(--text)]">
+            Sign in
+          </button>
+          <button type="button" onClick={() => onAuth("signup")}
+            className="flex min-h-12 items-center justify-center rounded-md bg-[var(--accent)] px-4 text-[15px] font-extrabold text-[var(--on-accent)]">
+            Sign up
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Profile({ projects, user, isOwner, ownerAccount, onNavigate, onLanding, onAuth, onSignOut }: {
+  projects: number; user: AppUser | null; isOwner: boolean;
+  ownerAccount: { name: string; email: string } | null;
+  onNavigate: (t: string) => void; onLanding: () => void;
+  onAuth: (mode: "signup" | "signin") => void; onSignOut: () => void;
+}) {
+  return (
+    <div>
+      {/* Bold signed-in block at the very top of the sheet: full-colour
+          avatar, "Signed in as …" and the account email, with Sign out
+          right there — never buried at the bottom (2026-12-28). */}
+      <SignedInBlock user={user} isOwner={isOwner} ownerAccount={ownerAccount} projects={projects}
+        onSignOut={onSignOut} onAuth={onAuth} />
       <p className="mt-3 text-sm leading-relaxed text-[var(--dim)]">
         {user
           ? "This workspace is yours alone — separated on the server from the founder's workspace and from every other account. Your projects, directory and Intelligence conversations stay private to you."
@@ -1085,11 +1280,18 @@ function Profile({ projects, user, isOwner, onNavigate, onLanding, onAuth, onSig
       <p className="mt-4 text-xs font-bold text-[var(--dim)]">Account &amp; settings</p>
       <div className="mt-2 grid gap-1.5">
         {([
-          ["admin", "Settings", "My Account, Workspace, Team and Access, Notifications, Security, Integrations, Billing, Preferences — appearance included", "settings"],
-          ["money", "Billing & plans", "Subscriptions, invoices, credits", "billing"],
+          ["admin", "Settings — all categories", "Every setting, in one list", "settings"],
+          ["user", "My Account", "Your name, profession, email address and sign-out", "settings:account"],
+          ["building", "Workspace", "Organisation, workspace identity and exporting your data", "settings:workspace"],
+          ["connect", "Team and Access", "Project team members, roles, permissions and administration", "settings:team"],
+          ["bell", "Notifications", "Choose what reaches you — and see your current notifications", "settings:notifications"],
+          ["shield", "Security", "Password, two-factor authentication, email verification and your session", "settings:security"],
+          ["layers", "Integrations", "Google and Apple sign-in, and the tools ARCHSPHERE connects to", "integrations"],
+          ["money", "Billing", "Your plan, usage, invoices and credits", "billing"],
+          ["palette", "Preferences", "Appearance, accessibility, language, region, currency and units", "settings:preferences"],
           ...(isOwner
-            ? []
-            : [["user", "Your account", "Profile, password and session", "admin"] as [AppIconName, string, string, string]]),
+            ? [["admin", "Administration", "Accounts register, access, billing records, audit and export", "admin"] as [AppIconName, string, string, string]]
+            : []),
         ] as [AppIconName, string, string, string][]).map(([icon, title, detail, target]) => (
           <SheetLink key={target} icon={icon} title={title} detail={detail}
             onClick={() => onNavigate(target)} />
@@ -1110,12 +1312,9 @@ function Profile({ projects, user, isOwner, onNavigate, onLanding, onAuth, onSig
           className="min-h-12 rounded-md border border-[var(--border)] px-3.5 text-left text-[15px] font-semibold hover:border-[var(--accent)]">
           View the public launch page ↗
         </button>
-        {user ? (
-          <button type="button" onClick={onSignOut}
-            className="min-h-12 rounded-md border border-[color-mix(in_srgb,var(--danger)_50%,transparent)] px-3.5 text-left text-[15px] font-bold text-[var(--danger-soft)] hover:bg-[color-mix(in_srgb,var(--danger)_10%,transparent)]">
-            Sign out
-          </button>
-        ) : (
+        {/* Sign out lives in the signed-in block at the top of this
+            sheet. A guest gets Sign in / Sign up here instead. */}
+        {!user && !isOwner && (
           <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
             <button type="button" onClick={() => onAuth("signin")}
               className="min-h-12 rounded-md border border-[var(--border)] px-3.5 text-[15px] font-semibold hover:border-[var(--accent)]">
