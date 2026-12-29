@@ -51,9 +51,9 @@ const OWNER = "Osayande1";
 const REPO = "Osayande1";
 // Pinned commit: the port as pushed to main. Update this SHA whenever
 // the client is rebuilt or actions.ts changes, then redeploy.
-// Pinned to the 0039 sync commit (STYLARC upgrade, 27 Dec 2026): every file
+// Pinned to the post-0039 resync commit (29 Dec 2026): every file
 // this script fetches is present at that SHA.
-const COMMIT = process.env.ARCHSPHERE_GITHUB_COMMIT || "a4bf8a99cd1e15a3371ade438675ad88425b8eee";
+const COMMIT = process.env.ARCHSPHERE_GITHUB_COMMIT || "c4f7210cba7237b09678b8621df16fc99adb03bd";
 
 const FILES = [
   "server/src/actions.ts",
