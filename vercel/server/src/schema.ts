@@ -288,6 +288,17 @@ export const directoryEntries = sqliteTable("directory_entries", {
   contact: text("contact").notNull().default(""),
   email: text("email").notNull().default(""),
   notes: text("notes").notNull().default(""),
+  /** Marketplace contact: does this supplier show their phone number to
+   * buyers, or hide it? "show" — the number is visible and Call dials
+   * it directly. "hide" — the number is never shown; buyers ask for a
+   * call back instead, and their own number is shared only with this
+   * supplier for that one request. Default: show. */
+  phoneVisibility: text("phone_visibility", { enum: ["show", "hide"] }).notNull().default("show"),
+  /** How this supplier prefers to be reached: message or call, message
+   * only, or call only. Never a claim that in-app voice calling exists
+   * — Call is always tap-to-call on the buyer's phone. */
+  contactPreference: text("contact_preference", { enum: ["message_or_call", "message_only", "call_only"] })
+    .notNull().default("message_or_call"),
   /** Marketplace listing tier: basic (free) / professional / premium. */
   listingTier: text("listing_tier", { enum: ["basic", "professional", "premium"] }).notNull().default("basic"),
   verificationStatus: text("verification_status", { enum: ["unverified", "pending", "verified"] }).notNull().default("unverified"),
@@ -333,6 +344,40 @@ export const products = sqliteTable("products", {
   specification: text("specification").notNull().default(""),
   availability: text("availability").notNull().default(""),
   delivery: text("delivery").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/** Marketplace messaging — in-app enquiries between a buyer and a
+ * supplier listing. Every message is typed by a real person and saved
+ * with who sent it; nothing is invented. A thread is one supplier plus
+ * one product (or no product, for a general enquiry). senderRole tells
+ * which side of the conversation wrote it: "buyer" (the workspace
+ * asking) or "supplier" (the person managing that supplier listing,
+ * replying as the listing). */
+export const supplierMessages = sqliteTable("supplier_messages", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  workspaceKey: text("workspace_key").notNull().default("owner"),
+  directoryId: integer("directory_id").notNull(),
+  productId: integer("product_id"),
+  senderRole: text("sender_role", { enum: ["buyer", "supplier"] }).notNull().default("buyer"),
+  senderName: text("sender_name").notNull().default(""),
+  body: text("body").notNull(),
+  createdAt: createdAt(),
+});
+
+/** Call-back requests — used when a supplier hides their number. The
+ * buyer asks to be called back; the supplier sees the buyer's name,
+ * number and note, and marks the request called or done. The hidden
+ * supplier number is never stored in, or returned by, this record. */
+export const supplierCallbackRequests = sqliteTable("supplier_callback_requests", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  workspaceKey: text("workspace_key").notNull().default("owner"),
+  directoryId: integer("directory_id").notNull(),
+  productId: integer("product_id"),
+  requesterName: text("requester_name").notNull(),
+  requesterPhone: text("requester_phone").notNull(),
+  note: text("note").notNull().default(""),
+  status: text("status", { enum: ["requested", "called", "done"] }).notNull().default("requested"),
   createdAt: createdAt(),
 });
 
@@ -1829,6 +1874,68 @@ export const changeProposals = sqliteTable("change_proposals", {
 });
 
 /* ------------------------------------------------------------------ */
+/* Global Phase 2 — Shared Intelligence Foundation (28 Dec 2026).     */
+/* The four core capabilities are shared technologies, not a new      */
+/* division: the Building Intelligence Engine reads the one project    */
+/* record (graph, impact trail, lifecycle — already in this schema),   */
+/* Design-to-Cost compares priced options from recorded BOQ rates      */
+/* only, the Change Impact Engine's reports live in changeProposals,   */
+/* and the AI Project Director stores briefings computed from the      */
+/* record (deterministic, no LLM, no invented facts). Nothing here     */
+/* seeds data: briefings and cost options exist only when a user       */
+/* asks for them on a real project.                                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * A computed AI Project Director briefing, stored so it can be re-read.
+ * `payload` is JSON: complete-update sections, or the ranked priorities
+ * with their reasoning and proposed actions. Computed from the project
+ * record at generation time; a later briefing re-reads the record.
+ */
+export const directorBriefings = sqliteTable("director_briefings", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  kind: text("kind", { enum: ["complete_update", "priorities"] }).notNull(),
+  title: text("title").notNull(),
+  payload: text("payload").notNull().default("{}"),
+  generatedBy: text("generated_by").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/**
+ * A Design-to-Cost comparison option. The original is the priced BOQ
+ * as it stands; an alternative prices ONE BOQ line (or one section)
+ * at a different, sourced rate. `total` is the whole-project total
+ * with that one line re-priced — never a whole new invented bill.
+ * `total`/`deltaVsOriginal` are null until a sourced rate is recorded:
+ * an unpriced option is shown as unpriced, never as a quotation.
+ * Approving an option records the decision only; the BOQ itself moves
+ * only through a BOQ change proposal by the QS.
+ */
+export const costOptions = sqliteTable("cost_options", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  name: text("name").notNull(),
+  kind: text("kind", {
+    enum: ["original", "lower_cost_material", "alternative_structure", "different_facade", "different_finishes", "other"],
+  }).notNull().default("other"),
+  basis: text("basis").notNull().default(""),
+  boqItemId: integer("boq_item_id"),
+  boqSection: text("boq_section").notNull().default(""),
+  alternativeRate: real("alternative_rate"),
+  alternativeSource: text("alternative_source").notNull().default(""),
+  alternativeSourceDate: text("alternative_source_date"),
+  total: real("total"),
+  deltaVsOriginal: real("delta_vs_original"),
+  tradeoffs: text("tradeoffs").notNull().default(""),
+  status: text("status", { enum: ["proposed", "approved", "rejected"] }).notNull().default("proposed"),
+  decidedBy: text("decided_by").notNull().default(""),
+  decidedAt: integer("decided_at", { mode: "timestamp_ms" }),
+  decisionNote: text("decision_note").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/* ------------------------------------------------------------------ */
 /* Phase 5 — advanced intelligence (23 Dec 2026). Local material      */
 /* categories a workspace adds for its own market, and price-         */
 /* movement alerts evaluated against the sourced price ledger.        */
@@ -2334,6 +2441,8 @@ export const clientReviewComments = sqliteTable("client_review_comments", {
   roomName: text("room_name").notNull().default(""),
   /** View the client was looking at: orbit, walkthrough, tour stop, picture. */
   viewLabel: text("view_label").notNull().default(""),
+  /** Saved walkthrough viewpoint (camera + light) the comment was pinned to, as JSON; "{}" when none. */
+  viewpointJson: text("viewpoint_json").notNull().default("{}"),
   authorName: text("author_name").notNull(),
   body: text("body").notNull(),
   status: text("status", { enum: ["open", "addressed", "closed"] })
@@ -2351,5 +2460,787 @@ export const journeyDecisions = sqliteTable("journey_decisions", {
   }).notNull().default("in_progress"),
   decidedBy: text("decided_by").notNull().default(""),
   notes: text("notes").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/* ------------------------------------------------------------------ */
+/* Six-phase workflow upgrade (27 Dec 2026, migration 0040).          */
+/* IDEA → REQUIREMENTS → CONCEPT → DESIGN EXPLORATION → DETAILED 3D    */
+/* MODEL → WALKTHROUGH → REVISIONS → PHOTOREALISTIC RENDERING →       */
+/* ENGINEERING → QUANTITIES/COSTS → DOCUMENTATION → CONSTRUCTION.      */
+/* Every row is user-entered or derived from the project record;      */
+/* nothing is seeded, and no price, supplier or regulation is         */
+/* invented here.                                                      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Structured requirements from a plain-language building brief.
+ * One row per project, edited progressively — only the brief text
+ * is needed to start; every other field can be added later.
+ * `details_json` holds the open-ended extras (e.g. home office,
+ * guest room, prayer room, staff quarters) as a string array.
+ */
+export const projectRequirements = sqliteTable("project_requirements", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  briefText: text("brief_text").notNull().default(""),
+  buildingType: text("building_type").notNull().default(""),
+  location: text("location").notNull().default(""),
+  plot: text("plot").notNull().default(""),
+  bedrooms: integer("bedrooms"),
+  bathrooms: integer("bathrooms"),
+  livingRooms: integer("living_rooms"),
+  diningRooms: integer("dining_rooms"),
+  kitchens: integer("kitchens"),
+  studies: integer("studies"),
+  storageRooms: integer("storage_rooms"),
+  utilityRooms: integer("utility_rooms"),
+  parkingSpaces: integer("parking_spaces"),
+  outdoor: text("outdoor").notNull().default(""),
+  floors: integer("floors"),
+  style: text("style").notNull().default(""),
+  accessibility: text("accessibility").notNull().default(""),
+  lifestyle: text("lifestyle").notNull().default(""),
+  budget: real("budget"),
+  budgetText: text("budget_text").notNull().default(""),
+  detailsJson: text("details_json").notNull().default("{}"),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  createdAt: createdAt(),
+});
+
+/** One design concept alternative for a project: form, style, floor-plan arrangement, roof, windows, elevations, finishes. */
+export const designConcepts = sqliteTable("design_concepts", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  name: text("name").notNull(),
+  form: text("form").notNull().default(""),
+  style: text("style").notNull().default(""),
+  arrangement: text("arrangement").notNull().default(""),
+  roof: text("roof").notNull().default(""),
+  windows: text("windows").notNull().default(""),
+  elevations: text("elevations").notNull().default(""),
+  finishes: text("finishes").notNull().default(""),
+  status: text("status", {
+    enum: ["proposed", "selected", "rejected", "changes_requested"],
+  }).notNull().default("proposed"),
+  notes: text("notes").notNull().default(""),
+  decidedBy: text("decided_by").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/**
+ * Non-destructive model versions: a full snapshot (rooms, walls,
+ * elements as JSON) the owner can restore. Restoring replaces the
+ * current model with the snapshot and records the change on the
+ * impact trail; the version rows themselves are never overwritten.
+ */
+export const modelVersions = sqliteTable("model_versions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  versionNo: integer("version_no").notNull(),
+  label: text("label").notNull(),
+  note: text("note").notNull().default(""),
+  snapshotJson: text("snapshot_json").notNull(),
+  createdBy: text("created_by").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/** One stored software-validation run: findings are JSON, re-readable without re-running. Labelled software validation, never professional or regulatory approval. */
+export const validationRuns = sqliteTable("validation_runs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  findingsJson: text("findings_json").notNull(),
+  createdAt: createdAt(),
+});
+
+/**
+ * A shared walkthrough session (ARCHSPHERE Live): a join code and a
+ * named participant list. Sessions are saved records — participants
+ * open the same project and see each other's saved comments after a
+ * refresh; there is no live real-time sync, and the UI says so.
+ */
+export const liveSessions = sqliteTable("live_sessions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  code: text("code").notNull(),
+  name: text("name").notNull(),
+  status: text("status", { enum: ["open", "closed"] }).notNull().default("open"),
+  createdBy: text("created_by").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+export const liveSessionParticipants = sqliteTable("live_session_participants", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  sessionId: integer("session_id").notNull(),
+  projectId: integer("project_id").notNull(),
+  name: text("name").notNull(),
+  role: text("role", { enum: ["viewer", "commenter", "presenter"] }).notNull().default("viewer"),
+  createdAt: createdAt(),
+});
+
+/**
+ * Render queue (ARCHSPHERE Render): a picture job with light scenario
+ * and quality. Jobs advance in steps and never freeze the app — the
+ * browser renderer draws the picture; the job record is the queue,
+ * progress and history. True path-traced output still comes from the
+ * OBJ export into Blender Cycles, labelled as such.
+ */
+export const renderJobs = sqliteTable("render_jobs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  name: text("name").notNull(),
+  light: text("light").notNull().default("day"),
+  quality: text("quality", { enum: ["Draft", "Standard", "High", "Ultra"] }).notNull().default("Standard"),
+  status: text("status", { enum: ["queued", "rendering", "done", "cancelled"] }).notNull().default("queued"),
+  progress: integer("progress").notNull().default(0),
+  resultNote: text("result_note").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/** Saved camera positions for the walkthrough: mode, angles, walk position and light, as JSON. */
+export const walkthroughViewpoints = sqliteTable("walkthrough_viewpoints", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  name: text("name").notNull(),
+  cameraJson: text("camera_json").notNull(),
+  floor: integer("floor"),
+  light: text("light").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/**
+ * Master Directive Phase 5 — ARCHSPHERE LIVE design changes made while
+ * viewing the walkthrough (exterior wall material, window design, roof
+ * finish, flooring, lighting, furniture reposition, alternative
+ * colours). Each row records what changed, the downstream consequences
+ * identified at apply time, and the before-state JSON needed to revert
+ * it. Applied changes write through to the real model (walls, elements,
+ * rooms) — this table is the audit trail, not a paint layer.
+ */
+export const liveDesignChanges = sqliteTable("live_design_changes", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  sessionId: integer("session_id"),
+  kind: text("kind", {
+    enum: ["exterior_wall", "window_design", "roof_finish", "flooring", "lighting", "furniture_move", "colour_alternative"],
+  }).notNull(),
+  targetLabel: text("target_label").notNull().default(""),
+  beforeValue: text("before_value").notNull().default(""),
+  afterValue: text("after_value").notNull().default(""),
+  /** JSON: [{table, id, fields}] — the exact before-state, for revert. */
+  beforeJson: text("before_json").notNull().default("[]"),
+  /** JSON: string[] — downstream consequences identified when applied. */
+  consequencesJson: text("consequences_json").notNull().default("[]"),
+  author: text("author").notNull().default(""),
+  status: text("status", { enum: ["applied", "reverted"] }).notNull().default("applied"),
+  createdAt: createdAt(),
+});
+
+/**
+ * Global Directive Phase 3 — Architectural and Design Intelligence.
+ * One row links a client review comment to the task it became, so no
+ * comment is silently lost: the task carries the owner and status, the
+ * link carries who created it and — when it is resolved — who resolved
+ * it, when, and with what note. The task itself stays an ordinary
+ * project task (division "studio") and the comment stays a comment;
+ * this table is only the link between them.
+ */
+export const reviewCommentTasks = sqliteTable("review_comment_tasks", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  reviewCommentId: integer("review_comment_id").notNull(),
+  taskId: integer("task_id").notNull(),
+  createdBy: text("created_by").notNull().default(""),
+  resolvedBy: text("resolved_by").notNull().default(""),
+  resolvedAt: integer("resolved_at", { mode: "timestamp_ms" }),
+  resolutionNote: text("resolution_note").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+
+/* ------------------------------------------------------------------ */
+/* Global Directive Phase 4 — Cost and Construction Intelligence.      */
+/* Design-to-Procurement-to-Construction: one chain per item, from     */
+/* the model element to inspection. Ten stages, each with its own      */
+/* record — who, when, source/document — so a stage with no record     */
+/* shows as not done, never as done. A quotation exists only as a      */
+/* recorded quotation (supplier, amount, date, source). Outcomes are   */
+/* learned from only when permission is recorded and the record is     */
+/* shared anonymised. Nothing is seeded: a chain exists only when a    */
+/* person starts it from a BOQ line or model element.                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One tracked item: a BOQ line and/or model element carried through
+ * procurement to installation and inspection. `specification` is the
+ * current specified item; when it changes, the quotation and purchase
+ * order stages on the chain are marked affected, never silently kept.
+ */
+export const procurementChains = sqliteTable("procurement_chains", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  boqItemId: integer("boq_item_id"),
+  modelElementId: integer("model_element_id"),
+  requirementId: integer("requirement_id"),
+  itemName: text("item_name").notNull(),
+  quantity: real("quantity").notNull(),
+  unit: text("unit").notNull().default("no."),
+  specification: text("specification").notNull().default(""),
+  status: text("status", { enum: ["in_progress", "complete", "on_hold", "cancelled"] })
+    .notNull().default("in_progress"),
+  /** Approval of the procurement decision, by a named person. */
+  decision: text("decision", { enum: ["pending", "approved", "rejected"] })
+    .notNull().default("pending"),
+  decidedBy: text("decided_by").notNull().default(""),
+  decidedAt: integer("decided_at", { mode: "timestamp_ms" }),
+  decisionNote: text("decision_note").notNull().default(""),
+  createdBy: text("created_by").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/** One stage of one chain. A row exists for every stage from the start;
+ * `status` is not_done until a named person records it. `skipped` needs
+ * a recorded reason; `affected` means the specification changed after
+ * this stage was recorded and it must be re-checked. */
+export const procurementChainStages = sqliteTable("procurement_chain_stages", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  chainId: integer("chain_id").notNull(),
+  projectId: integer("project_id").notNull(),
+  stage: text("stage", {
+    enum: ["model_element", "quantity", "specification", "supplier_search", "quotation",
+      "approval", "purchase_order", "delivery", "installation", "inspection"],
+  }).notNull(),
+  status: text("status", { enum: ["not_done", "done", "skipped", "affected"] })
+    .notNull().default("not_done"),
+  recordedBy: text("recorded_by").notNull().default(""),
+  recordedAt: integer("recorded_at", { mode: "timestamp_ms" }),
+  source: text("source").notNull().default(""),
+  documentId: integer("document_id"),
+  note: text("note").notNull().default(""),
+  /** Quotation detail, recorded only on the quotation stage: a quotation
+   * exists only when supplier, amount, date and source are all recorded. */
+  supplier: text("supplier").notNull().default(""),
+  amount: real("amount"),
+  currency: text("currency").notNull().default(""),
+  amountDate: text("amount_date"),
+  linkedQuoteId: integer("linked_quote_id"),
+  linkedProcurementId: integer("linked_procurement_id"),
+  createdAt: createdAt(),
+});
+
+/**
+ * What actually happened, for learning: quoted vs actual price,
+ * promised vs actual delivery, inspection outcome. Shared into the
+ * aggregated learning view only when permission is recorded
+ * (`permissionGrantedBy` non-empty) and `shareAnonymised` is true —
+ * aggregates never carry a supplier or project name.
+ */
+export const procurementOutcomes = sqliteTable("procurement_outcomes", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  chainId: integer("chain_id").notNull(),
+  projectId: integer("project_id").notNull(),
+  material: text("material").notNull(),
+  region: text("region").notNull().default(""),
+  country: text("country").notNull().default(""),
+  quotedAmount: real("quoted_amount"),
+  actualAmount: real("actual_amount"),
+  currency: text("currency").notNull().default(""),
+  promisedDeliveryDays: integer("promised_delivery_days"),
+  actualDeliveryDays: integer("actual_delivery_days"),
+  inspectionOutcome: text("inspection_outcome", {
+    enum: ["pass", "fail", "partial", "not_recorded"],
+  }).notNull().default("not_recorded"),
+  inspectionNote: text("inspection_note").notNull().default(""),
+  permissionGrantedBy: text("permission_granted_by").notNull().default(""),
+  shareAnonymised: integer("share_anonymised", { mode: "boolean" }).notNull().default(false),
+  createdBy: text("created_by").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/* ------------------------------------------------------------------ */
+/* Global Directive Phase 5 — Project Coordination and Collaboration.  */
+/* The AI Project Director in full (priorities become named tasks,    */
+/* never approvals), professional collaboration (roles, invitations,   */
+/* approvals with a decision trail, one coordination feed), and        */
+/* offline-first field work (offline packs, queued offline changes,    */
+/* explicit conflict resolution — never a silent overwrite). Nothing   */
+/* is seeded: rows exist only when a person records them.              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One Director priority turned into a task. The link is the proof the
+ * Director only proposes: the task is ordinary work with a named owner,
+ * and the briefing that proposed it stays on record. One priority in
+ * one briefing makes one task — a second task for the same priority is
+ * refused, so the same problem is never worked twice by accident.
+ */
+export const directorPriorityTasks = sqliteTable("director_priority_tasks", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  briefingId: integer("briefing_id").notNull(),
+  priorityTitle: text("priority_title").notNull(),
+  priorityUrgency: integer("priority_urgency").notNull().default(0),
+  agent: text("agent").notNull().default(""),
+  division: text("division").notNull().default("connect"),
+  taskId: integer("task_id").notNull(),
+  createdBy: text("created_by").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/**
+ * An offline pack: the manifest of what one person took to site for
+ * offline use — which documents, which open tasks, which field
+ * records. The manifest is the record; the browser version keeps the
+ * written field records and task updates queueing on the phone (see
+ * BuildField), and says plainly that document files themselves need
+ * the native app for true offline opening.
+ */
+export const offlinePacks = sqliteTable("offline_packs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  createdBy: text("created_by").notNull().default(""),
+  /** JSON arrays of ids: documents, open tasks, field records. */
+  documentIds: text("document_ids").notNull().default("[]"),
+  taskIds: text("task_ids").notNull().default("[]"),
+  fieldRecordIds: text("field_record_ids").notNull().default("[]"),
+  note: text("note").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/**
+ * One change made (or meant to be made) while offline. `payload` and
+ * `baseVersion` are JSON: the change, and the record as the offline
+ * editor saw it. At sync the server compares the live record with the
+ * base version — if it moved online, the change becomes a `conflict`
+ * holding BOTH versions, and a named person chooses which one stands.
+ * Nothing here is ever applied silently, and a resolved conflict keeps
+ * both versions on the row so the choice can be audited.
+ */
+export const offlineChanges = sqliteTable("offline_changes", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  recordKind: text("record_kind", { enum: ["task", "field_record"] }).notNull(),
+  recordId: integer("record_id"),
+  action: text("action", { enum: ["create", "update"] }).notNull(),
+  /** JSON: the change itself (task: done/assignee; field record: the record fields). */
+  payload: text("payload").notNull().default("{}"),
+  /** JSON: the record as the offline editor saw it (null for a new record). */
+  baseVersion: text("base_version").notNull().default("null"),
+  offlineBy: text("offline_by").notNull().default(""),
+  offlineAt: integer("offline_at", { mode: "timestamp_ms" }),
+  status: text("status", { enum: ["queued", "synced", "conflict", "resolved"] })
+    .notNull().default("queued"),
+  /** JSON: the live record at the moment the conflict was found. */
+  onlineVersion: text("online_version").notNull().default("null"),
+  /** Who last changed the record online, when known from the audit trail. */
+  onlineBy: text("online_by").notNull().default(""),
+  onlineAt: integer("online_at", { mode: "timestamp_ms" }),
+  resolvedBy: text("resolved_by").notNull().default(""),
+  resolvedAt: integer("resolved_at", { mode: "timestamp_ms" }),
+  resolution: text("resolution", { enum: ["kept_offline", "kept_online"] }),
+  resolutionNote: text("resolution_note").notNull().default(""),
+  syncedAt: integer("synced_at", { mode: "timestamp_ms" }),
+  createdAt: createdAt(),
+});
+
+/**
+ * Global Phase 6 — Building Lifecycle Intelligence.
+ *
+ * A Building Passport is the secure digital record of one completed
+ * building, drawn from the same project record (model, drawings, BOQ,
+ * procurement chains, approvals, change proposals, Twin assets and
+ * maintenance) and carried into operation after construction finishes.
+ * Nothing here is a verified certificate until a named verifier says
+ * so with evidence: a document linked to the Passport is labelled
+ * "uploaded, not verified" until then.
+ */
+export const buildingPassports = sqliteTable("building_passports", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  /** One Passport per project — the building the project delivered. */
+  projectId: integer("project_id").notNull().unique(),
+  buildingName: text("building_name").notNull(),
+  address: text("address").notNull().default(""),
+  city: text("city").notNull().default(""),
+  country: text("country").notNull().default(""),
+  /** Handover date, when the building moved from construction to operation. */
+  handoverDate: text("handover_date"),
+  status: text("status", { enum: ["in_construction", "handed_over", "operating"] })
+    .notNull()
+    .default("in_construction"),
+  /** Owner and manager names are recorded only as given; contact
+   * details are sensitive and are shown only to people the owner
+   * has granted access (see passport_access_grants). */
+  ownerName: text("owner_name").notNull().default(""),
+  ownerContact: text("owner_contact").notNull().default(""),
+  managerName: text("manager_name").notNull().default(""),
+  notes: text("notes").notNull().default(""),
+  createdBy: text("created_by").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/**
+ * One project document filed in the Passport, under one of its
+ * sections. `verificationStatus` is "uploaded_not_verified" until a
+ * named verifier records verification with evidence — the Passport
+ * never presents an uploaded file as a verified certificate.
+ */
+export const passportDocuments = sqliteTable("passport_documents", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  passportId: integer("passport_id").notNull(),
+  documentId: integer("document_id").notNull(),
+  section: text("section", {
+    enum: ["identity", "drawings", "specifications", "materials", "assets",
+      "inspections", "maintenance", "warranty", "renovations", "permits", "ownership"],
+  }).notNull().default("drawings"),
+  verificationStatus: text("verification_status", {
+    enum: ["uploaded_not_verified", "verified"],
+  }).notNull().default("uploaded_not_verified"),
+  verifiedBy: text("verified_by").notNull().default(""),
+  verifiedAt: integer("verified_at", { mode: "timestamp_ms" }),
+  /** What the verifier checked — the evidence, in words. */
+  verificationEvidence: text("verification_evidence").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/**
+ * The owner giving a named person access to the Passport: an
+ * authorised facilities manager to operate the property, a future
+ * buyer or an authorised inspector to review permitted information.
+ * `permittedSections` is a JSON array of Passport sections; anything
+ * not listed stays closed, and ownership/management records are
+ * never opened by default.
+ */
+export const passportAccessGrants = sqliteTable("passport_access_grants", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  passportId: integer("passport_id").notNull(),
+  personName: text("person_name").notNull(),
+  email: text("email").notNull().default(""),
+  role: text("role", { enum: ["facilities_manager", "buyer", "inspector", "owner"] })
+    .notNull()
+    .default("facilities_manager"),
+  permittedSections: text("permitted_sections").notNull().default("[]"),
+  grantedBy: text("granted_by").notNull().default(""),
+  grantedAt: integer("granted_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  expiresAt: text("expires_at"),
+  status: text("status", { enum: ["active", "revoked"] }).notNull().default("active"),
+  revokedBy: text("revoked_by").notNull().default(""),
+  revokedAt: integer("revoked_at", { mode: "timestamp_ms" }),
+  createdAt: createdAt(),
+});
+
+/**
+ * What the design expected the occupied building to do — one
+ * measurable expectation per row (energy, water, indoor temperature,
+ * humidity, equipment duty), with the basis it came from (design
+ * document, calculation, manufacturer figure) and who recorded it.
+ * A reading is only ever compared with an expectation of the same
+ * kind and unit; the comparison is a recorded prompt to investigate,
+ * never a certified performance result.
+ */
+export const designExpectations = sqliteTable("design_expectations", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  kind: text("kind", {
+    enum: ["indoor_temperature", "humidity", "energy", "water", "equipment", "indoor_condition"],
+  }).notNull().default("energy"),
+  metric: text("metric").notNull(),
+  expectedValue: real("expected_value").notNull(),
+  unit: text("unit").notNull(),
+  basis: text("basis").notNull().default(""),
+  recordedBy: text("recorded_by").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/**
+ * One recorded performance reading from the occupied building:
+ * indoor temperature, humidity, energy, water, equipment
+ * performance or an indoor-condition note. `source` names the
+ * sensor or meter where one recorded it, and is "Manual reading"
+ * otherwise — there is no live sensor feed, and the record never
+ * implies one.
+ */
+export const performanceReadings = sqliteTable("performance_readings", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  kind: text("kind", {
+    enum: ["indoor_temperature", "humidity", "energy", "water", "equipment", "indoor_condition"],
+  }).notNull(),
+  value: real("value").notNull(),
+  unit: text("unit").notNull(),
+  date: text("date").notNull(),
+  source: text("source").notNull().default("Manual reading"),
+  recordedBy: text("recorded_by").notNull().default(""),
+  notes: text("notes").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/**
+ * A lesson learned from a real occupied building, recorded so a
+ * future design can learn from it: Design → Construction →
+ * Occupancy → Performance → Lessons → Better Future Designs.
+ * `evidence` names the readings or comparison the lesson rests on.
+ * A lesson is a recorded lesson, never a prediction and never a
+ * certified performance claim. `status` is "recorded" until a named
+ * person marks it applied to a future design (with a note saying
+ * how) or dismissed (with a reason).
+ */
+export const performanceLessons = sqliteTable("performance_lessons", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  title: text("title").notNull(),
+  detail: text("detail").notNull().default(""),
+  evidence: text("evidence").notNull().default(""),
+  status: text("status", { enum: ["recorded", "applied", "dismissed"] })
+    .notNull()
+    .default("recorded"),
+  recordedBy: text("recorded_by").notNull().default(""),
+  resolvedBy: text("resolved_by").notNull().default(""),
+  resolvedAt: integer("resolved_at", { mode: "timestamp_ms" }),
+  resolutionNote: text("resolution_note").notNull().default(""),
+  createdAt: createdAt(),
+});
+
+/* ------------------------------------------------------------------ */
+/* Global Phase 7 — Advanced Innovation (28 Dec 2026). The capstone,  */
+/* not a replacement: Urban Intelligence, the What-If Simulation      */
+/* Engine and Autonomous Project Workflows, built on the Phase 2–6    */
+/* foundation. Nothing here seeds data, invents city data, or makes  */
+/* a prediction: a scenario is a computed comparison from the         */
+/* project's own record with its assumptions, sources and unknowns    */
+/* stated, and an autonomous run is a proposal that waits for a       */
+/* named human reviewer before anything is applied.                   */
+/* ------------------------------------------------------------------ */
+
+/** A recorded observation about the neighbourhood around the project:
+ * roads, drainage, land use, density, infrastructure, environment or
+ * planning. Recorded by a named person, with its source in words —
+ * never a guessed city fact. */
+export const urbanObservations = sqliteTable("urban_observations", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  category: text("category", {
+    enum: ["road", "drainage", "land_use", "density", "infrastructure", "environment", "planning", "note"],
+  }).notNull().default("note"),
+  title: text("title").notNull(),
+  detail: text("detail").notNull().default(""),
+  /** Where this observation came from, in words — e.g. "Recorded site visit, 28 Dec 2026" or "GIS snapshot, OpenStreetMap". */
+  source: text("source").notNull(),
+  recordedBy: text("recorded_by").notNull(),
+  createdAt: createdAt(),
+});
+
+/** A what-if scenario: the question, its parameters, and the computed
+ * comparison once run. `resultsJson` holds the deterministic result —
+ * effects on cost, time, design, engineering and procurement, plus
+ * the assumptions, the sources and what is unknown. A scenario is a
+ * decision-support comparison, never a forecast or a certified
+ * outcome. */
+export const whatIfScenarios = sqliteTable("what_if_scenarios", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  name: text("name").notNull(),
+  kind: text("kind", {
+    enum: ["add_floor", "structural_change", "budget_cut", "material_unavailable", "delay", "facade_alternative"],
+  }).notNull(),
+  parametersJson: text("parameters_json").notNull().default("{}"),
+  status: text("status", { enum: ["draft", "computed"] }).notNull().default("draft"),
+  resultsJson: text("results_json"),
+  createdBy: text("created_by").notNull(),
+  computedAt: integer("computed_at", { mode: "timestamp_ms" }),
+  createdAt: createdAt(),
+});
+
+/** One controlled autonomous workflow run. The run inspects the
+ * project record, organises findings and prepares review tasks — it
+ * never approves engineering work, issues construction instructions
+ * or changes the project itself. `reportJson` holds the findings and
+ * the prepared tasks. Nothing is applied until a named reviewer
+ * approves it, with a note; a rejected run applies nothing either. */
+export const autonomousRuns = sqliteTable("autonomous_runs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  template: text("template", { enum: ["design_review", "coordination_check"] }).notNull(),
+  scope: text("scope").notNull().default(""),
+  /** The named person who authorised this run. No run starts without one. */
+  authoriser: text("authoriser").notNull(),
+  status: text("status", { enum: ["awaiting_review", "approved", "rejected"] })
+    .notNull().default("awaiting_review"),
+  reportJson: text("report_json").notNull().default("{}"),
+  reviewedBy: text("reviewed_by").notNull().default(""),
+  reviewedAt: integer("reviewed_at", { mode: "timestamp_ms" }),
+  reviewNote: text("review_note").notNull().default(""),
+  createdBy: text("created_by").notNull(),
+  createdAt: createdAt(),
+});
+
+/* ------------------------------------------------------------------ */
+/* Reference-to-Construction engine (0050). One workflow per project  */
+/* that develops a complete coordinated building from a reference:    */
+/* site investigation, design, structural, services, documentation    */
+/* and handover. Nothing here is seeded and nothing is invented:      */
+/* stage outputs and documents stay "preliminary" until a named       */
+/* professional approves them, and no AI calculation is presented     */
+/* as certified engineering.                                          */
+/* ------------------------------------------------------------------ */
+
+const r2cUpdatedAt = () =>
+  integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date());
+
+/** The 12 building types the engine supports. */
+export const R2C_BUILDING_TYPES = [
+  "residential", "apartments", "commercial", "office_tower", "skyscraper",
+  "hotel", "hospital", "school", "industrial", "warehouse", "mixed_use",
+  "public_infrastructure",
+] as const;
+
+/** One engine workflow per project; stepsJson maps step 1..11 to
+ * "done" | "current" | "locked" | "todo". */
+export const r2cWorkflows = sqliteTable("r2c_workflows", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull().unique(),
+  buildingType: text("building_type").notNull(),
+  currentStep: integer("current_step").notNull().default(1),
+  stepsJson: text("steps_json").notNull().default("{}"),
+  updatedAt: r2cUpdatedAt(),
+  createdAt: createdAt(),
+});
+
+/** A building reference the project is developed from: a photo, an
+ * ARCHSPHERE design, a drawing, a model, or a written description.
+ * observed / estimated / unknown hold what was seen, what was reasoned
+ * from it, and what is still not known — never presented as fact. */
+export const r2cReferences = sqliteTable("r2c_references", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  kind: text("kind", { enum: ["photo", "archsphere_design", "drawing", "model", "description"] })
+    .notNull(),
+  title: text("title").notNull().default(""),
+  sourceLabel: text("source_label").notNull().default(""),
+  description: text("description").notNull().default(""),
+  observedJson: text("observed_json").notNull().default("{}"),
+  estimatedJson: text("estimated_json").notNull().default("{}"),
+  unknownJson: text("unknown_json").notNull().default("{}"),
+  /** Link to a file uploaded through the existing document control. */
+  documentId: integer("document_id"),
+  createdAt: createdAt(),
+});
+
+/** The project brief, developed from a reference. One per project. */
+export const r2cBriefs = sqliteTable("r2c_briefs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull().unique(),
+  referenceId: integer("reference_id"),
+  location: text("location").notNull().default(""),
+  siteAreaSqm: real("site_area_sqm"),
+  buildingType: text("building_type").notNull(),
+  buildingUse: text("building_use").notNull().default(""),
+  floors: integer("floors"),
+  spacesJson: text("spaces_json").notNull().default("[]"),
+  roomsJson: text("rooms_json").notNull().default("[]"),
+  occupancy: integer("occupancy"),
+  budgetNgn: real("budget_ngn"),
+  designPrefs: text("design_prefs").notNull().default(""),
+  materialPrefs: text("material_prefs").notNull().default(""),
+  performanceJson: text("performance_json").notNull().default("{}"),
+  status: text("status", { enum: ["draft", "approved"] }).notNull().default("draft"),
+  reviewedBy: text("reviewed_by"),
+  updatedAt: r2cUpdatedAt(),
+  createdAt: createdAt(),
+});
+
+/** Site investigation report. missingJson lists essential items not
+ * yet recorded — the report never pretends the site is fully known. */
+export const r2cSiteReports = sqliteTable("r2c_site_reports", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull().unique(),
+  surveyJson: text("survey_json").notNull().default("{}"),
+  topographyJson: text("topography_json").notNull().default("{}"),
+  boundariesJson: text("boundaries_json").notNull().default("{}"),
+  levelsJson: text("levels_json").notNull().default("{}"),
+  soilJson: text("soil_json").notNull().default("{}"),
+  groundwater: text("groundwater").notNull().default(""),
+  environmentJson: text("environment_json").notNull().default("{}"),
+  floodRisk: text("flood_risk").notNull().default(""),
+  climateJson: text("climate_json").notNull().default("{}"),
+  regulationsJson: text("regulations_json").notNull().default("{}"),
+  missingJson: text("missing_json").notNull().default("[]"),
+  status: text("status", { enum: ["draft", "complete"] }).notNull().default("draft"),
+  updatedAt: r2cUpdatedAt(),
+  createdAt: createdAt(),
+});
+
+/** One output per project + stage. A new save keeps "preliminary"
+ * unless the output was already approved — status is never silently
+ * upgraded. Preliminary is never certified engineering. */
+export const r2cStageOutputs = sqliteTable("r2c_stage_outputs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  stage: text("stage", { enum: ["architectural", "structural", "services", "model"] })
+    .notNull(),
+  title: text("title").notNull().default(""),
+  status: text("status", { enum: ["preliminary", "in_review", "approved"] })
+    .notNull().default("preliminary"),
+  contentJson: text("content_json").notNull().default("{}"),
+  updatedAt: r2cUpdatedAt(),
+  createdAt: createdAt(),
+});
+
+/** Coordination issues found by model, drawing or specification checks,
+ * or raised by hand. */
+export const r2cIssues = sqliteTable("r2c_issues", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  title: text("title").notNull(),
+  location: text("location").notNull().default(""),
+  severity: text("severity", { enum: ["critical", "high", "medium", "low"] })
+    .notNull().default("medium"),
+  affectedJson: text("affected_json").notNull().default("[]"),
+  source: text("source", { enum: ["coordination", "model_check", "drawing_check", "spec_check", "manual"] })
+    .notNull().default("manual"),
+  status: text("status", { enum: ["open", "in_review", "resolved"] })
+    .notNull().default("open"),
+  resolution: text("resolution"),
+  updatedAt: r2cUpdatedAt(),
+  createdAt: createdAt(),
+});
+
+/** Controlled issue documents for the package: drawing sets, details,
+ * schedules, specifications, BOQ, calculations and reports. reviewStatus
+ * is the review state; statusLabel is the free-text issue label shown
+ * on the document (e.g. "P01 — Issued for review"). */
+export const r2cDocuments = sqliteTable("r2c_documents", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  kind: text("kind", { enum: ["drawing_set", "detail", "schedule", "specification", "boq", "calculation", "report"] })
+    .notNull(),
+  title: text("title").notNull(),
+  discipline: text("discipline").notNull().default(""),
+  revision: text("revision").notNull().default("P01"),
+  reviewStatus: text("review_status", { enum: ["draft", "in_review", "approved", "superseded"] })
+    .notNull().default("draft"),
+  statusLabel: text("status_label").notNull().default(""),
+  source: text("source").notNull().default(""),
+  assumptionsJson: text("assumptions_json").notNull().default("[]"),
+  standardsJson: text("standards_json").notNull().default("[]"),
+  methodology: text("methodology").notNull().default(""),
+  responsibleDiscipline: text("responsible_discipline").notNull().default(""),
+  updatedAt: r2cUpdatedAt(),
+  createdAt: createdAt(),
+});
+
+/** Named professional decisions on a stage. Anonymous approvals are
+ * refused at the action layer: approverName and approverRole are
+ * required and non-empty. */
+export const r2cApprovals = sqliteTable("r2c_approvals", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  projectId: integer("project_id").notNull(),
+  stage: text("stage").notNull(),
+  approverName: text("approver_name").notNull(),
+  approverRole: text("approver_role").notNull(),
+  decision: text("decision", { enum: ["approved", "rejected", "changes_requested"] })
+    .notNull(),
+  note: text("note").notNull().default(""),
   createdAt: createdAt(),
 });

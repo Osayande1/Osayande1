@@ -10,9 +10,116 @@ import { Empty, ErrorLine, FIELDS, Field, Panel, Stats, errMsg, ghostBtn, inputC
 import { Model3D, useTools, useToolsInvalidate, type Element as PlanElement } from "../tools";
 import { PlanElementsPanel, PlanSnapshotsPanel, elementFill } from "../StudioPlanTools";
 import { RenderView } from "../RenderView";
-import { InfoItem, InfoStrip, InspectorRows, PipelineStrip, RailPanel, RailSection, ToolRibbon, TreeButton, ViewStrip, ViewToggle, jumpTo } from "../DivisionChrome";
+import { FurnishedRoomsPanel, LandscapePanel, MaterialLibraryPanel, RoofSystemPanel } from "../Phase2Design";
+import { WorkflowPanel } from "../Workflow";
+import { LivePanel } from "../LiveExperience";
+import { StudioIntelligencePanel } from "../StudioIntelligence";
+import { DesignIntelligencePanel } from "../DesignIntelligence";
+import { StudioLessonsPanel } from "../Lifecycle";
+import { ReferenceBoard } from "../ReferenceBoard";
+import { InfoItem, InfoStrip, InspectorRows, PipelineStrip, RailPanel, RailSection, SegmentedTabs, ToolRibbon, TreeButton, ViewStrip, ViewToggle, jumpTo } from "../DivisionChrome";
 
 type Wall = Detail["walls"][number];
+
+/* Plan labels: what a label says and how big it is drawn, in plan metres.
+   The whole 30 × 45 m plot squeezed onto a 390 px phone shrank room names
+   to ~3 px, so labels are now fitted to their space instead of shrunk to
+   fit the plot: long names are shortened (a trailing "(…)" qualifier is
+   dropped) and wrapped to at most two lines, narrow-but-long spaces read
+   vertically, and the size/dimension line and small element tags are only
+   drawn when they actually fit. An element whose type is just "Other" is
+   labelled with its real name (e.g. the driveway), never "OTHER". */
+export const shortPlanName = (name: string) => name.replace(/\s*\([^)]*\)\s*$/, "");
+/** Rough width of bold SVG text in plan metres: ~0.62 × font size per char. */
+const textWidthM = (text: string, fontSize: number) => text.length * fontSize * 0.62;
+/** Split a label into at most two lines that fit `maxWidthM` at `fontSize`.
+    A word that still overflows is cut with "…", so callers can tell the
+    label did not fit and fall back to a shorter form. Hyphenated words may
+    break after the hyphen. */
+export function wrapPlanLabel(text: string, maxWidthM: number, fontSize: number): string[] {
+  const maxChars = Math.max(3, Math.floor(maxWidthM / (fontSize * 0.62)));
+  const words = text.split(/\s+/).filter(Boolean)
+    .flatMap((w) => w.split(/(?<=-)/));
+  const lines: string[] = [""];
+  for (const word of words) {
+    const cur = lines[lines.length - 1]!;
+    const next = cur ? `${cur}${cur.endsWith("-") ? "" : " "}${word}` : word;
+    if (next.length <= maxChars) { lines[lines.length - 1] = next; continue; }
+    if (lines.length === 1) {
+      lines.push(word.length > maxChars ? `${word.slice(0, maxChars - 1)}…` : word);
+      continue;
+    }
+    lines[1] = `${lines[1]!.replace(/…$/, "").slice(0, Math.max(0, maxChars - 1))}…`;
+    break;
+  }
+  return lines.filter((l) => l.length > 0);
+}
+
+export type PlanRoomLabel = {
+  lines: string[]; font: number; vertical: boolean;
+  dimsText: string; dimsFont: number; dimsDy: number; showDims: boolean;
+};
+/** The fitted label for one room at `labelSize`: short name, at most two
+    lines (vertical for narrow-but-long spaces, e.g. the staircase), the
+    room-type word when even that will not fit, and a size line only when
+    it fits at a readable size and inside the room. `dimsDy` is the size
+    line's offset below the room centre, so the render and the collision
+    boxes below stay in step. */
+export function planRoomLabel(name: string, width: number, length: number, labelSize: number): PlanRoomLabel {
+  const plainName = shortPlanName(name);
+  const vertical = width < 2.2 && length >= 3;
+  let font = vertical
+    ? Math.max(0.45, Math.min(labelSize, (length * 0.94) / Math.max(1, plainName.length * 0.62)))
+    : Math.max(0.5, Math.min(labelSize, (width * 1.9) / Math.max(4, plainName.length)));
+  let lines = vertical ? [plainName] : wrapPlanLabel(plainName, width * 0.94, font);
+  if (vertical && textWidthM(plainName, font) > length * 0.94) {
+    const maxChars = Math.max(1, Math.floor(length * 0.94 / (font * 0.62)) - 1);
+    lines = [`${plainName.slice(0, maxChars)}…`];
+  }
+  if (!vertical && lines.some((l) => l.endsWith("…"))) {
+    const raw = plainName.split(/\s+/).pop() ?? plainName;
+    const last = raw.charAt(0).toUpperCase() + raw.slice(1);
+    font = Math.max(0.45, Math.min(labelSize, (width * 0.94) / Math.max(1, last.length * 0.62)));
+    lines = [textWidthM(last, font) <= width * 0.94 ? last
+      : `${last.slice(0, Math.max(1, Math.floor(width * 0.94 / (font * 0.62)) - 1))}…`];
+  }
+  const dimsText = `${width}×${length} · ${(width * length).toFixed(1)}m²`;
+  const dimsFont = Math.min(labelSize * 0.85, width * 0.14, (width * 0.92) / (dimsText.length * 0.6));
+  const dimsDy = lines.length > 1 ? font * 2.1 : font * 1.5;
+  const showDims = width >= 3 && dimsFont >= 0.45 && dimsDy + dimsFont * 0.3 <= length / 2 - 0.05;
+  return { lines, font, vertical, dimsText, dimsFont, dimsDy, showDims };
+}
+
+/** The tag drawn on one placed element, fitted to the element. An element
+    whose type is just "Other" is labelled with its real name (e.g. the
+    driveway, parking court and gate), never "OTHER". Small elements get no
+    tag: at plan scale their letters collided with the room names. Returns
+    null when nothing should be drawn. */
+export function planElementTag(
+  e: { elementType: string; name: string; widthM?: number | null; depthM?: number | null },
+  labelSize: number,
+): { lines: string[]; font: number } | null {
+  if (e.elementType === "Note") return null;
+  const w = e.widthM ?? 0.6, d = e.depthM ?? 0.6;
+  if (e.elementType === "Other") {
+    const real = shortPlanName(e.name);
+    /* Shrink until the real name fits on two lines; at the floor it stays
+       truncated rather than shrinking past readability. */
+    let font = Math.max(0.5, labelSize * 0.8);
+    let lines = wrapPlanLabel(real, w * 0.94, font);
+    while (lines.some((l) => l.endsWith("…")) && font > 0.5) {
+      font = Math.max(0.5, font * 0.85);
+      lines = wrapPlanLabel(real, w * 0.94, font);
+    }
+    return { lines, font };
+  }
+  const tag = e.elementType === "Window" ? "WIN"
+    : e.elementType === "Door" ? "D"
+    : e.elementType.slice(0, 9).trim().toUpperCase();
+  const font = Math.min(labelSize * 0.8, w * 0.22);
+  if (w < 1 || d < 0.3 || font < 0.45 || textWidthM(tag, font) > w * 0.9) return null;
+  return { lines: [tag], font };
+}
 type WallInput = {
   id: number | null; level: number; name: string; x1M: number; y1M: number; x2M: number; y2M: number;
   thicknessMm: number; heightM: number; material: string;
@@ -39,6 +146,7 @@ export function StudioDivision({ data, invalidate, goTab }: {
   const linear = isLinearProject(p.type);
   const unitWord = linear ? "components" : "spaces";
   const [floor, setFloor] = useState(0);
+  const [section, setSection] = useState("canvas");
   const [extraFloors, setExtraFloors] = useState(0);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [drag, setDrag] = useState<{ id: number; x: number; y: number } | null>(null);
@@ -162,6 +270,38 @@ export function StudioDivision({ data, invalidate, goTab }: {
   const plotW = data.site?.plotWidth ?? Math.max(20, ...rooms.map((r) => r.x + r.width + 2));
   const plotL = data.site?.plotLength ?? Math.max(20, ...rooms.map((r) => r.y + r.length + 2));
   const pad = Math.max(plotW, plotL) * 0.07;
+  const floorElements = elements.filter((e) => e.level === floor && e.xM != null && e.yM != null);
+
+  /* Plan fit: the whole plot squeezed onto a phone makes every label
+     unreadable, so on a narrow screen the plan opens zoomed to the modelled
+     building and its site elements (driveway included) at a readable size,
+     with "Whole plot" one tap away. Desktop keeps the whole plot. This only
+     changes the viewBox — the model, rooms and sizes are untouched. */
+  const [planFit, setPlanFit] = useState<"model" | "plot">(() =>
+    typeof window !== "undefined" && window.innerWidth < 640 ? "model" : "plot");
+  const contentBounds = useMemo(() => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const include = (x: number, y: number, w: number, l: number) => {
+      x0 = Math.min(x0, x); y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x + w); y1 = Math.max(y1, y + l);
+    };
+    for (const r of floorRooms) include(r.x, r.y, r.width, r.length);
+    for (const e of floorElements) include(e.xM ?? 0, e.yM ?? 0, e.widthM ?? 0.6, e.depthM ?? 0.6);
+    for (const w of floorWalls) include(Math.min(w.x1M, w.x2M), Math.min(w.y1M, w.y2M),
+      Math.abs(w.x2M - w.x1M), Math.abs(w.y2M - w.y1M));
+    if (!isFinite(x0)) return null;
+    return { x0, y0, w: x1 - x0, h: y1 - y0 };
+  }, [floorRooms, floorElements, floorWalls]);
+  /* The viewBox the plan, taps and drags all share, in plan metres. */
+  const vb = planFit === "model" && contentBounds
+    ? (() => {
+        const cPad = Math.max(contentBounds.w, contentBounds.h) * 0.07;
+        return {
+          x: contentBounds.x0 - cPad, y: contentBounds.y0 - cPad * 1.45,
+          w: contentBounds.w + cPad * 2, h: contentBounds.h + cPad * 2.45,
+        };
+      })()
+    : { x: -pad, y: -pad * 1.45, w: plotW + pad * 2, h: plotL + pad * 2.45 };
 
   const update = useMutation({
     mutationFn: (r: Room) => api.updateRoom({
@@ -254,7 +394,7 @@ export function StudioDivision({ data, invalidate, goTab }: {
     if (!rect) return;
     dragStart.current = {
       px: e.clientX, py: e.clientY, x: r.x, y: r.y,
-      scale: Math.max((plotW + pad * 2) / rect.width, (plotL + pad * 2) / rect.height),
+      scale: Math.max(vb.w / rect.width, vb.h / rect.height),
     };
     setDrag({ id: r.id, x: r.x, y: r.y });
   };
@@ -289,7 +429,6 @@ export function StudioDivision({ data, invalidate, goTab }: {
   };
 
   /* Placed elements drag on the same plan. */
-  const floorElements = elements.filter((e) => e.level === floor && e.xM != null && e.yM != null);
   const elPosOf = (e: PlanElement) => (elDrag?.id === e.id ? { x: elDrag.x, y: elDrag.y } : { x: e.xM ?? 0, y: e.yM ?? 0 });
   const onElDown = (ev: PointerEvent, e: PlanElement) => {
     if (measureMode || wallMode) return;
@@ -300,7 +439,7 @@ export function StudioDivision({ data, invalidate, goTab }: {
     if (!rect) return;
     dragStart.current = {
       px: ev.clientX, py: ev.clientY, x: e.xM ?? 0, y: e.yM ?? 0,
-      scale: Math.max((plotW + pad * 2) / rect.width, (plotL + pad * 2) / rect.height),
+      scale: Math.max(vb.w / rect.width, vb.h / rect.height),
     };
     setElDrag({ id: e.id, x: e.xM ?? 0, y: e.yM ?? 0 });
   };
@@ -326,17 +465,18 @@ export function StudioDivision({ data, invalidate, goTab }: {
     setElDrag(null);
   };
 
-  /* Measurement: tap two points on the plan, read the true distance. */
+  /* Measurement: tap two points on the plan, read the true distance.
+     Uses the plan's actual viewBox (model fit or whole plot), so taps land
+     on the right metre in either fit. */
   const toPlan = (ev: PointerEvent) => {
     const rect = svgRef.current?.getBoundingClientRect();
     if (!rect) return null;
-    const vbW = plotW + pad * 2, vbH = plotL + pad * 2;
-    const scale = Math.min(rect.width / vbW, rect.height / vbH);
-    const ox = rect.left + (rect.width - vbW * scale) / 2;
-    const oy = rect.top + (rect.height - vbH * scale) / 2;
+    const scale = Math.min(rect.width / vb.w, rect.height / vb.h);
+    const ox = rect.left + (rect.width - vb.w * scale) / 2;
+    const oy = rect.top + (rect.height - vb.h * scale) / 2;
     return {
-      x: Math.round(((ev.clientX - ox) / scale - pad) * 100) / 100,
-      y: Math.round(((ev.clientY - oy) / scale - pad) * 100) / 100,
+      x: Math.round(((ev.clientX - ox) / scale + vb.x) * 100) / 100,
+      y: Math.round(((ev.clientY - oy) / scale + vb.y) * 100) / 100,
     };
   };
   const onPlanTap = (ev: PointerEvent) => {
@@ -387,12 +527,77 @@ export function StudioDivision({ data, invalidate, goTab }: {
   };
 
   const selected = rooms.find((r) => r.id === selectedId) ?? null;
+  const selectedElement = elements.find((e) => e.id === selectedElementId) ?? null;
   const gfa = gfaOf(rooms);
   const footprint = footprintOf(rooms);
   const gridLines = [];
   for (let i = 0; i <= Math.ceil(plotW); i++) gridLines.push(<line key={`v${i}`} x1={i} y1={0} x2={i} y2={plotL} stroke="color-mix(in srgb, var(--accent) 13%, transparent)" strokeWidth={i % 5 === 0 ? 0.05 : 0.02} />);
   for (let i = 0; i <= Math.ceil(plotL); i++) gridLines.push(<line key={`h${i}`} x1={0} y1={i} x2={plotW} y2={i} stroke="color-mix(in srgb, var(--accent) 13%, transparent)" strokeWidth={i % 5 === 0 ? 0.05 : 0.02} />);
-  const labelSize = Math.max(plotW, plotL) * 0.028;
+  /* Label sizes are in plan metres and scale with the viewBox, so a label
+     that reads at model fit still reads at whole-plot fit on a big screen. */
+  const labelSize = Math.max(vb.w, vb.h) * 0.028;
+  /* Frontage line: just the plot width. The orientation note ("Frontage
+     facing south-west (test record — verify by survey)") is long enough to
+     run off the plan's edges and sit on the wall dimensions, and it already
+     lives in the Site record — so it is not repeated on the plan. */
+  const frontageText = data.site?.plotWidth
+    ? `${plotW} m frontage`
+    : "plot not recorded — 1 square = 1 m";
+  const frontageMaxChars = Math.max(8, Math.floor(vb.w / (labelSize * 0.62)));
+  const frontageLabel = frontageText.length > frontageMaxChars
+    ? `${frontageText.slice(0, frontageMaxChars - 1)}…` : frontageText;
+  /* Where the room names and size lines sit on this level, in plan metres
+     (a little margin included). An element tag that would land on one of
+     them is not drawn — the element keeps its name in the list below. */
+  type LabelRect = { x0: number; y0: number; x1: number; y1: number };
+  const roomLabelRects: LabelRect[] = floorRooms.flatMap((r) => {
+    const p = posOf(r);
+    const rl = planRoomLabel(r.name, r.width, r.length, labelSize);
+    const cx = p.x + r.width / 2, cy = p.y + r.length / 2;
+    const rects: LabelRect[] = [];
+    if (rl.vertical) {
+      const w = textWidthM(rl.lines[0] ?? "", rl.font);
+      rects.push({ x0: cx - rl.font * 0.6, y0: cy - w / 2, x1: cx + rl.font * 0.6, y1: cy + w / 2 });
+    } else {
+      const w = Math.max(...rl.lines.map((l) => textWidthM(l, rl.font)));
+      const yTop = rl.lines.length > 1 ? cy - rl.font * 0.95 : cy - rl.font * 0.8;
+      const yBottom = rl.lines.length > 1 ? cy + rl.font * 1.05 : cy + rl.font * 0.5;
+      rects.push({ x0: cx - w / 2, y0: yTop, x1: cx + w / 2, y1: yBottom });
+    }
+    if (rl.showDims && planFit === "model") {
+      const dimsY = cy + rl.dimsDy;
+      const w = textWidthM(rl.dimsText, rl.dimsFont);
+      rects.push({ x0: cx - w / 2, y0: dimsY - rl.dimsFont * 0.9, x1: cx + w / 2, y1: dimsY + rl.dimsFont * 0.3 });
+    }
+    return rects;
+  });
+  const hitsRoomLabel = (box: LabelRect) =>
+    roomLabelRects.some((b) => box.x0 < b.x1 + 0.05 && box.x1 > b.x0 - 0.05 && box.y0 < b.y1 + 0.05 && box.y1 > b.y0 - 0.05);
+  /* Element tags, for the same collision checks: the tag boxes a wall
+     dimension must not land on. Tags suppressed by a room-label collision
+     are still listed here, so a wall label is never drawn on top of where
+     a tag would have been. */
+  const elementTagRects: LabelRect[] = floorElements.flatMap((e) => {
+    const tag = planElementTag(e, labelSize);
+    if (!tag) return [];
+    const pos = elPosOf(e);
+    const w = e.widthM ?? 0.6, d = e.depthM ?? 0.6;
+    const tagW = Math.max(...tag.lines.map((l) => textWidthM(l, tag.font)));
+    const cy = pos.y + d / 2;
+    return [{
+      x0: pos.x + w / 2 - tagW / 2, x1: pos.x + w / 2 + tagW / 2,
+      y0: cy - tag.font * (tag.lines.length > 1 ? 1.0 : 0.8),
+      y1: cy + tag.font * (tag.lines.length > 1 ? 1.1 : 0.5),
+    }];
+  });
+  const hitsAnyLabel = (box: LabelRect) =>
+    [...roomLabelRects, ...elementTagRects,
+      ...(planFit === "plot" ? [{
+        x0: plotW / 2 - textWidthM(frontageLabel, labelSize) / 2,
+        x1: plotW / 2 + textWidthM(frontageLabel, labelSize) / 2,
+        y0: plotL + pad * 0.5 - labelSize * 0.8, y1: plotL + pad * 0.5 + labelSize * 0.3,
+      } as LabelRect] : [])].some((b) =>
+      box.x0 < b.x1 + 0.05 && box.x1 > b.x0 - 0.05 && box.y0 < b.y1 + 0.05 && box.y1 > b.y0 - 0.05);
 
   return (
     <div className="space-y-3">
@@ -417,10 +622,96 @@ export function StudioDivision({ data, invalidate, goTab }: {
           { label: "Elevations & section", onClick: () => jumpTo("studio-sheets") },
           { label: "Site plan", onClick: () => jumpTo("studio-sheets") },
           { label: "Render", onClick: () => jumpTo("studio-render") },
+          { label: "Furnished rooms", onClick: () => jumpTo("studio-furnished-rooms") },
+          { label: "Landscape", onClick: () => jumpTo("studio-landscape") },
+          { label: "Roof system", onClick: () => jumpTo("studio-roof-system") },
+          { label: "Material library", onClick: () => jumpTo("studio-material-library") },
+          { label: "ARCHSPHERE LIVE", onClick: () => jumpTo("studio-live") },
+          { label: "Intelligence & alternatives", onClick: () => jumpTo("studio-intelligence") },
+          { label: "Design intelligence", onClick: () => jumpTo("studio-design-intelligence") },
+          { label: "Workflow", onClick: () => jumpTo("workflow-journey") },
+          { label: "Reference library", onClick: () => jumpTo("studio-reference-board") },
           { label: "Drawing register", onClick: () => jumpTo("studio-sheets") },
           { label: "Revisions", onClick: () => jumpTo("studio-revisions") },
         ]},
       ]} />
+      {/* The picture comes first: the 3D view and its one primary action
+          sit at the top of Studio, before the drafting workbench — big
+          picture, one clear action, nothing buried. */}
+      {/* Phase 4 — Studio sections: the design canvas first in the
+          navigation (floor plan, then the 3D model at its centre), then
+          pictures, drawings, takeoff and revisions. */}
+      <SegmentedTabs label="Studio sections" active={section}
+        tabs={[
+          { id: "canvas", label: "Design canvas" },
+          { id: "model", label: "3D model" },
+          { id: "pictures", label: "Pictures & renders" },
+          { id: "reference", label: "Reference-to-Construction" },
+          { id: "library", label: "Reference library" },
+          { id: "drawings", label: "Drawings" },
+          { id: "takeoff", label: "Takeoff" },
+          { id: "revisions", label: "Revisions" },
+        ]}
+        onPick={(id) => {
+          setSection(id);
+          jumpTo(id === "canvas" ? "studio-plan" : id === "model" ? "studio-viewport"
+            : id === "pictures" ? "studio-render" : id === "reference" ? "reference-to-construction"
+            : id === "library" ? "studio-reference-board"
+            : id === "drawings" ? "studio-sheets"
+            : id === "takeoff" ? "studio-takeoff" : "studio-revisions");
+        }} />
+      <Panel id="studio-render" title="Beautiful pictures & 3D visualisation"
+        sub="The real model in seven light scenarios — morning to night — with exterior, interior and exploded presentation scenes, dusk windows that show the furnished rooms, a presentation-board export, the render queue and pictures at Draft to Ultra quality. A visualisation, not a photograph.">
+        <div className="mt-3">
+          <RenderView data={data} elements={elements} heroAction heightClass="h-[min(48dvh,420px)]" />
+        </div>
+        {rooms.length === 0 && (
+          <p className="mt-3 text-sm text-[var(--dim)]">Add a space or draw a wall and the render appears here.</p>
+        )}
+      </Panel>
+
+      {/* Master Directive Phase 5 — Immersive Experience / ARCHSPHERE
+          LIVE: presentation mode, design changes while viewing, and
+          collaborative review with the honest scope labelled. */}
+      <LivePanel data={data} elements={elements} invalidate={invalidate} />
+
+      {/* Master Directive Phase 6 — Intelligence and Ecosystem
+          Integration: alternatives evaluated against brief/budget/
+          light/cost, change preview with cost/drawing/schedule
+          effects before confirming, running BOQ delta, validation
+          gates, engineering status, Graph trail, site/construction/
+          twin connections — all inside Studio. */}
+      <StudioIntelligencePanel data={data} elements={elements} invalidate={invalidate} goTab={goTab} />
+
+      {/* Global Directive Phase 3 — Architectural and Design
+          Intelligence: Live Architectural Experience over the same
+          model, client comments become named tasks, the Phase 2
+          shared engines in Studio, and the STYLARC 7-step journey
+          over the real record. */}
+      <DesignIntelligencePanel data={data} invalidate={invalidate} goTab={goTab} />
+
+      {/* Global Directive Phase 6 — Building Lifecycle Intelligence:
+          lessons from real occupied buildings, in front of the
+          designer, so a future design learns from them. */}
+      <StudioLessonsPanel projectId={p.id} goTab={goTab} />
+
+      {/* Master Directive Phase 2 — Complete Architectural Design:
+          furnished interior architecture, landscape modelling, roof
+          systems and the visual material library, all on the model. */}
+      <FurnishedRoomsPanel data={data} />
+      <div className="grid items-start gap-3 xl:grid-cols-2">
+        <LandscapePanel data={data} invalidate={invalidate} />
+        <RoofSystemPanel data={data} invalidate={invalidate} />
+      </div>
+      <MaterialLibraryPanel data={data} invalidate={invalidate} />
+
+      {/* Six-phase workflow: brief → requirements → concepts → library →
+          hierarchy → versions → validation → live sessions → render queue →
+          ecosystem sync. One journey with the client steps above it. */}
+      <div id="studio-workflow">
+        <WorkflowPanel data={data} elements={elements} invalidate={invalidate} goTab={goTab} />
+      </div>
+
       <div className="grid items-start gap-3 xl:grid-cols-[240px_minmax(0,1fr)] 2xl:grid-cols-[260px_minmax(0,1fr)_320px]">
         <RailPanel className="order-2 xl:order-1" title="Model tree" sub="Double-click a view or sheet to open it. Placed and unplaced stay visible.">
           <RailSection label="Views">
@@ -435,12 +726,28 @@ export function StudioDivision({ data, invalidate, goTab }: {
             <TreeButton label="3D model" meta={rooms.length ? "PLACED" : "EMPTY"} onClick={() => jumpTo("studio-viewport")} onDoubleClick={() => jumpTo("studio-viewport")} />
             <TreeButton label="Shaded render" meta={rooms.length ? "PLACED" : "EMPTY"} onClick={() => jumpTo("studio-render")} onDoubleClick={() => jumpTo("studio-render")} />
           </RailSection>
-          <RailSection label={`Model · ${rooms.length} ${unitWord} · ${walls.length} walls`}>
-            {rooms.filter((r) => r.floor === floor).map((r) => (
-              <TreeButton key={r.id} active={selectedId === r.id} label={r.name}
-                meta={`${(r.width * r.length).toFixed(1)} M²${clashing.has(r.id) ? " · CLASH" : ""}`}
-                onClick={() => setSelectedId(r.id)}
-                onDoubleClick={() => { setSelectedId(r.id); jumpTo("studio-plan"); }} />
+          <RailSection label={`Building hierarchy · ${linear ? `Level ${floor}` : `${floorName(floor)} floor`} · ${rooms.filter((r) => r.floor === floor).length} ${unitWord} · ${elements.filter((e) => e.level === floor).length} elements · ${walls.filter((w) => w.level === floor).length} walls`}>
+            {rooms.filter((r) => r.floor === floor).map((r) => {
+              const roomElements = elements.filter((e) => e.level === floor && e.roomId === r.id);
+              return [
+                <TreeButton key={r.id} active={selectedId === r.id} label={r.name}
+                  meta={`${(r.width * r.length).toFixed(1)} M²${clashing.has(r.id) ? " · CLASH" : ""}`}
+                  badge={roomElements.length ? String(roomElements.length) : undefined}
+                  onClick={() => setSelectedId(r.id)}
+                  onDoubleClick={() => { setSelectedId(r.id); jumpTo("studio-plan"); }} />,
+                ...roomElements.map((e) => (
+                  <TreeButton key={`el${e.id}`} indent dim active={selectedElementId === e.id}
+                    label={e.name} meta={e.elementType.toUpperCase()}
+                    onClick={() => { setSelectedElementId(e.id); setSelectedId(r.id); }}
+                    onDoubleClick={() => { setSelectedElementId(e.id); jumpTo("studio-plan"); }} />
+                )),
+              ];
+            })}
+            {elements.filter((e) => e.level === floor && e.roomId == null).map((e) => (
+              <TreeButton key={`el${e.id}`} indent dim active={selectedElementId === e.id}
+                label={e.name} meta={`${e.elementType.toUpperCase()} · NO ROOM`}
+                onClick={() => setSelectedElementId(e.id)}
+                onDoubleClick={() => { setSelectedElementId(e.id); jumpTo("studio-plan"); }} />
             ))}
             {walls.filter((w) => w.level === floor).map((w) => (
               <TreeButton key={`bw${w.id}`} active={selectedWallId === w.id} label={w.name}
@@ -537,7 +844,44 @@ export function StudioDivision({ data, invalidate, goTab }: {
         <Panel className="order-3 xl:col-span-2 2xl:col-span-1" title="Properties"
           sub="Type on top, instance values below. Edit Type changes the shared values; the plan editor below changes this one instance.">
           <div className="mt-3">
-            {selected ? (
+            {selectedElement ? (
+              <>
+                <p className="text-xs font-semibold text-[var(--dim)]">
+                  Element · {selectedElement.elementType} · {selectedElement.discipline}
+                </p>
+                <p className="mt-1 text-sm font-bold">{selectedElement.name}</p>
+                <div className="mt-2">
+                  <InspectorRows rows={[
+                    ["Reference", selectedElement.reference || "Not recorded"],
+                    ["Level", linear ? `Level ${selectedElement.level}` : `${floorName(selectedElement.level)} floor`],
+                    ["Room", rooms.find((r) => r.id === selectedElement.roomId)?.name ?? "Not assigned"],
+                    ["Size", selectedElement.widthM ? `${selectedElement.widthM} × ${selectedElement.depthM ?? "—"} m${selectedElement.heightM ? ` · ${selectedElement.heightM} m high` : ""}` : "Size not recorded"],
+                    ["Position", selectedElement.xM != null ? `${selectedElement.xM}, ${selectedElement.yM} m on plan` : "Not placed on plan"],
+                    ["Material", selectedElement.material || "Not specified"],
+                    ["Status", selectedElement.status],
+                  ]} />
+                </div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button type="button" onClick={() => jumpTo("studio-elements")}
+                    className="min-h-10 rounded-md border border-[var(--border-strong)] px-3.5 text-xs font-bold hover:border-[var(--accent)]">
+                    Edit element ↓
+                  </button>
+                  <button type="button" onClick={() => jumpTo("studio-viewport")}
+                    className="min-h-10 rounded-md border border-[var(--border-strong)] px-3.5 text-xs font-bold hover:border-[var(--accent)]">
+                    Show in 3D model ↑
+                  </button>
+                  <button type="button" onClick={() => setSelectedElementId(null)}
+                    className="min-h-10 rounded-md border border-[var(--border-strong)] px-3.5 text-xs font-bold hover:border-[var(--accent)]">
+                    Clear element selection
+                  </button>
+                </div>
+                <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
+                  One element, every view: the plan, the 3D model, the schedule and the
+                  clash check all read this same record — move it in one place and the
+                  others follow.
+                </p>
+              </>
+            ) : selected ? (
               <>
                 <label className="block">
                   <span className="text-xs font-semibold text-[var(--dim)]">Type · {selected.name}</span>
@@ -727,6 +1071,14 @@ export function StudioDivision({ data, invalidate, goTab }: {
             className={`min-h-10 rounded-full px-3.5 text-xs font-bold ${measureMode ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)]"}`}>
             {measureMode ? "Measuring — tap two points" : "Measure"}
           </button>
+          <span className="text-xs font-semibold text-[var(--dim)]">Fit</span>
+          {(["model", "plot"] as const).map((f) => (
+            <button key={f} type="button" aria-pressed={planFit === f} onClick={() => setPlanFit(f)}
+              title={f === "model" ? "Zoom to the modelled building and its site elements, at a readable size" : "Show the whole plot"}
+              className={`min-h-10 rounded-full px-3 text-xs font-semibold ${planFit === f ? "bg-[var(--surface-3)] text-[var(--accent-soft)]" : "border border-[var(--border)] text-[var(--dim)]"}`}>
+              {f === "model" ? "Model" : "Whole plot"}
+            </button>
+          ))}
           <button type="button" aria-pressed={wallMode}
             onClick={() => { setWallMode((m) => !m); setWallStart(null); setWallPreview(null); setMeasureMode(false); setMeasurePts([]); }}
             className={`min-h-10 rounded-full px-3.5 text-xs font-bold ${wallMode ? "bg-[var(--accent)] text-[var(--on-accent)]" : "border border-[var(--border)]"}`}>
@@ -770,7 +1122,12 @@ export function StudioDivision({ data, invalidate, goTab }: {
 
         {/* Extra headroom above the plot so the dimension chain and its
             label are never clipped by the canvas edge. */}
-        <svg ref={svgRef} viewBox={`${-pad} ${-pad * 1.45} ${plotW + pad * 2} ${plotL + pad * 2.45}`}
+        {planFit === "model" && (
+          <p className="mt-2 text-xs text-[var(--dim)]">
+            Showing the modelled building and its driveway at a readable size — tap “Whole plot” for the full {plotW} × {plotL} m site.
+          </p>
+        )}
+        <svg ref={svgRef} viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`}
           onPointerDown={onPlanTap} onPointerMove={onPlanMove}
           className={`bg-drafting mx-auto mt-4 h-[52vh] w-full touch-none select-none rounded-xl sm:h-[68vh] ${wallMode ? "cursor-crosshair" : ""}`} role="img"
           aria-label={`Level ${floor} plan with ${floorRooms.length} spaces/components on a ${plotW} by ${plotL} metre place/corridor`}>
@@ -798,14 +1155,6 @@ export function StudioDivision({ data, invalidate, goTab }: {
                   fill={displayStyle === "wireframe" ? "transparent" : `${roomColor(r.kind)}${displayStyle === "xray" ? "40" : sel ? "e6" : "b3"}`}
                   stroke={bad ? "var(--danger)" : sel ? "var(--text)" : "var(--ink)"}
                   strokeWidth={bad || sel ? 0.14 : 0.06} rx={0.08} />
-                <text x={pos.x + r.width / 2} y={pos.y + r.length / 2 - labelSize * 0.15} textAnchor="middle"
-                  fill="var(--ink)" fontSize={Math.min(labelSize, (r.width * 1.75) / Math.max(6, r.name.length))} fontWeight={700} pointerEvents="none">
-                  {r.name.length > 18 ? `${r.name.slice(0, 17)}…` : r.name}
-                </text>
-                <text x={pos.x + r.width / 2} y={pos.y + r.length / 2 + labelSize * 1.05} textAnchor="middle"
-                  fill="rgba(23,25,29,0.75)" fontSize={Math.min(labelSize * 0.85, r.width * 0.14)} fontFamily="monospace" pointerEvents="none">
-                  {r.width}×{r.length} · {(r.width * r.length).toFixed(1)}m²
-                </text>
               </g>
             );
           })}
@@ -823,7 +1172,6 @@ export function StudioDivision({ data, invalidate, goTab }: {
           {showWalls && floorWalls.map((w) => {
             const len = wallLength(w);
             const sel = selectedWallId === w.id;
-            const midX = (w.x1M + w.x2M) / 2, midY = (w.y1M + w.y2M) / 2;
             return (
               <g key={`wall${w.id}`}
                 onPointerDown={(e) => { e.stopPropagation(); setSelectedWallId(w.id); setSelectedId(null); setSelectedElementId(null); }}
@@ -837,12 +1185,6 @@ export function StudioDivision({ data, invalidate, goTab }: {
                   stroke="rgba(23,25,29,0.7)" strokeWidth={0.03} strokeDasharray="0.25 0.18" />
                 <circle cx={w.x1M} cy={w.y1M} r={0.09} fill="var(--accent)" />
                 <circle cx={w.x2M} cy={w.y2M} r={0.09} fill="var(--accent)" />
-                {showDims && len >= 0.6 && (
-                  <text x={midX} y={midY - 0.22} textAnchor="middle" fill="var(--accent)"
-                    fontSize={labelSize * 0.85} fontFamily="monospace" fontWeight={700} pointerEvents="none">
-                    {len.toFixed(2)} m
-                  </text>
-                )}
               </g>
             );
           })}
@@ -882,16 +1224,113 @@ export function StudioDivision({ data, invalidate, goTab }: {
                   <path d={`M ${pos.x} ${pos.y + d} A ${w} ${w} 0 0 1 ${pos.x + w} ${pos.y + d - w}`}
                     fill="none" stroke="rgba(23,25,29,0.6)" strokeWidth={0.03} pointerEvents="none" />
                 )}
-                {e.elementType === "Note" && (
-                  <text x={pos.x} y={pos.y - labelSize * 0.25} fill="var(--accent)"
-                    fontSize={labelSize * 0.9} fontWeight={700} pointerEvents="none">
-                    {(e.spec || e.name).slice(0, 42)}
+              </g>
+            );
+          })}
+          {/* Wall lengths, element tags and notes, drawn with the room labels
+              below so no placed element ever covers them: the length labels
+              used to sit under furniture rects drawn after them. */}
+          {showDims && showWalls && floorWalls.map((w) => {
+            const len = wallLength(w);
+            if (len < 0.6) return null;
+            const midX = (w.x1M + w.x2M) / 2, midY = (w.y1M + w.y2M) / 2;
+            /* A wall length is supplementary — it is not drawn when it would
+               sit on a room name, an element tag or the frontage line. The
+               length stays in the wall editor below. */
+            const dimFont = Math.max(0.45, labelSize * 0.85);
+            const dimText = `${len.toFixed(2)} m`;
+            const dimBox = {
+              x0: midX - textWidthM(dimText, dimFont) / 2,
+              x1: midX + textWidthM(dimText, dimFont) / 2,
+              y0: midY - 0.22 - dimFont * 0.8, y1: midY - 0.22 + dimFont * 0.3,
+            };
+            if (hitsAnyLabel(dimBox)) return null;
+            return (
+              <text key={`wd${w.id}`} x={midX} y={midY - 0.22} textAnchor="middle" fill="var(--accent)"
+                fontSize={dimFont} fontFamily="monospace" fontWeight={700} pointerEvents="none">
+                {dimText}
+              </text>
+            );
+          })}
+          {showElements && floorElements.map((e) => {
+            const pos = elPosOf(e);
+            const w = e.widthM ?? 0.6, d = e.depthM ?? 0.6;
+            /* Element tag, fitted to the element — see planElementTag above.
+               A tag that would land on a room name or size line is not
+               drawn; the element keeps its name in the list below. */
+            const tag = planElementTag(e, labelSize);
+            if (e.elementType === "Note") {
+              /* Note text is cut to the plan's right edge instead of running
+                 off the canvas. */
+              const noteText = e.spec || e.name;
+              const noteFont = labelSize * 0.9;
+              const noteMaxChars = Math.max(8, Math.floor((vb.x + vb.w - pos.x) / (noteFont * 0.62)));
+              const noteShown = noteText.length > noteMaxChars
+                ? `${noteText.slice(0, noteMaxChars - 1)}…` : noteText;
+              return (
+                <text key={`nt${e.id}`} x={pos.x} y={pos.y - labelSize * 0.25} fill="var(--accent)"
+                  fontSize={noteFont} fontWeight={700} pointerEvents="none">
+                  {noteShown}
+                </text>
+              );
+            }
+            if (!tag) return null;
+            const tagW = Math.max(...tag.lines.map((l) => textWidthM(l, tag.font)));
+            const tagBox = {
+              x0: pos.x + w / 2 - tagW / 2, x1: pos.x + w / 2 + tagW / 2,
+              y0: pos.y + d / 2 - tag.font * (tag.lines.length > 1 ? 1.0 : 0.8),
+              y1: pos.y + d / 2 + tag.font * (tag.lines.length > 1 ? 1.1 : 0.5),
+            };
+            if (hitsRoomLabel(tagBox)) return null;
+            return (
+              <text key={`tg${e.id}`} x={pos.x + w / 2}
+                y={pos.y + d / 2 + (tag.lines.length > 1 ? -tag.font * 0.1 : tag.font * 0.32)}
+                textAnchor="middle"
+                fill="var(--ink)" fontSize={tag.font} fontWeight={700} pointerEvents="none">
+                {tag.lines.map((line, i) => (
+                  <tspan key={i} x={pos.x + w / 2} dy={i === 0 ? "0" : tag.font * 1.05}>{line}</tspan>
+                ))}
+              </text>
+            );
+          })}
+          {/* Room names and size lines, drawn last so placed furniture and
+              drawn walls never cover them: a sofa or counter drawn over a
+              room's centre used to hide the room's own name. This layer is
+              pointer-transparent, so taps still reach the room or element
+              underneath. */}
+          {showRooms && floorRooms.map((r) => {
+            const pos = posOf(r);
+            const cx = pos.x + r.width / 2, cy = pos.y + r.length / 2;
+            const rl = planRoomLabel(r.name, r.width, r.length, labelSize);
+            const { lines: nameLines, font: nameFont, vertical } = rl;
+            return (
+              <g key={`lbl${r.id}`} pointerEvents="none" aria-hidden="true">
+                {vertical ? (
+                  <text x={cx} y={cy} textAnchor="middle" dominantBaseline="central"
+                    fill="var(--ink)" fontSize={nameFont} fontWeight={700}
+                    transform={`rotate(-90 ${cx} ${cy})`}>
+                    {nameLines[0]}
+                  </text>
+                ) : nameLines.length === 1 ? (
+                  <text x={cx} y={cy + nameFont * 0.35} textAnchor="middle"
+                    fill="var(--ink)" fontSize={nameFont} fontWeight={700}>
+                    {nameLines[0]}
+                  </text>
+                ) : (
+                  <text x={cx} y={cy - nameFont * 0.15} textAnchor="middle"
+                    fill="var(--ink)" fontSize={nameFont} fontWeight={700}>
+                    <tspan x={cx} dy="0">{nameLines[0]}</tspan>
+                    <tspan x={cx} dy={nameFont * 1.05}>{nameLines[1]}</tspan>
                   </text>
                 )}
-                {w >= 0.55 && d >= 0.3 && e.elementType !== "Note" && (
-                  <text x={pos.x + w / 2} y={pos.y + d / 2 + labelSize * 0.32} textAnchor="middle"
-                    fill="var(--ink)" fontSize={Math.min(labelSize * 0.8, w * 0.22)} fontWeight={700} pointerEvents="none">
-                    {e.elementType === "Window" ? "WIN" : e.elementType === "Door" ? "D" : e.elementType.slice(0, 9).toUpperCase()}
+                {/* Room size line: model fit only. At whole-plot fit on a
+                    phone it shrinks to ~4 px — unreadable clutter that also
+                    crowds the room names. The size stays in the room list
+                    and inspector below. */}
+                {rl.showDims && planFit === "model" && (
+                  <text x={cx} y={cy + rl.dimsDy} textAnchor="middle"
+                    fill="rgba(23,25,29,0.75)" fontSize={rl.dimsFont} fontFamily="monospace">
+                    {rl.dimsText}
                   </text>
                 )}
               </g>
@@ -932,11 +1371,18 @@ export function StudioDivision({ data, invalidate, goTab }: {
               </text>
             </g>
           )}
-          <text x={plotW / 2} y={-pad * 0.3} textAnchor="middle" fill="var(--accent-soft)" fontSize={labelSize} fontFamily="monospace">
-            {data.site?.plotWidth ? `${plotW} m frontage${data.site.orientation ? ` · ${data.site.orientation}` : ""}` : "plot not recorded — 1 square = 1 m"}
-          </text>
+          {/* Frontage and the overall plot dimensions only describe the whole
+              plot, so they are drawn in whole-plot fit, never over the
+              zoomed-to-model plan. The frontage line sits below the plot,
+              where nothing else is drawn — at the top it collided with the
+              dimension chain's own label. */}
+          {planFit === "plot" && (
+            <text x={plotW / 2} y={plotL + pad * 0.5} textAnchor="middle" fill="var(--accent-soft)" fontSize={labelSize} fontFamily="monospace">
+              {frontageLabel}
+            </text>
+          )}
           {/* overall plan dimension chain */}
-          {showDims && (
+          {showDims && planFit === "plot" && (
             <g stroke="var(--accent-soft)" strokeWidth={0.04} pointerEvents="none">
               <line x1={0} y1={-pad * 0.62} x2={plotW} y2={-pad * 0.62} />
               <line x1={0} y1={-pad * 0.62 - 0.14} x2={0} y2={-pad * 0.62 + 0.14} />
@@ -1072,22 +1518,13 @@ export function StudioDivision({ data, invalidate, goTab }: {
         </div>
       </Panel>
 
-      <Panel id="studio-render" title="Beautiful pictures & 3D visualisation"
-        sub="The real model — rooms, drawn walls and placed elements — in day, dusk and night light with real materials (wood grain, marble veining, reflective glass) and geometric shadows. One tap on Make a beautiful picture renders a 2048px PNG to show a client or share on WhatsApp, recorded in Pictures made. Every picture is a visualisation of the design — never a photograph of a real built house and never approved construction work. For path-traced photoreal, export the OBJ and render it in Blender Cycles.">
-        <div className="mt-4">
-          <RenderView data={data} elements={elements} />
-        </div>
-        {rooms.length === 0 && (
-          <p className="mt-3 text-sm text-[var(--dim)]">Add a space or draw a wall and the render appears here.</p>
-        )}
-      </Panel>
-
       <div id="studio-elements" className="scroll-mt-3">
       <PlanElementsPanel data={data} floor={floor} elements={elements}
         selectedId={selectedElementId} onSelect={setSelectedElementId}
         invalidate={invalidate} recordHistory={recordHistory} />
       </div>
       <PlanSnapshotsPanel data={data} invalidate={invalidate} />
+      <ReferenceBoard projectId={p.id} projectName={p.name} />
 
       {rooms.length > 0 && (
         <div className="grid items-start gap-6 lg:grid-cols-2">
@@ -1107,10 +1544,10 @@ export function StudioDivision({ data, invalidate, goTab }: {
                           <button type="button" onClick={() => { setFloor(f); setSelectedId(r.id); }}
                             className="flex w-full items-center gap-2.5 py-2 text-left">
                             <span className="h-3 w-3 shrink-0 rounded-sm" style={{ background: roomColor(r.kind) }} aria-hidden />
-                            <span className="min-w-0 flex-1 break-words font-medium">{r.name}</span>
+                            <span className="min-w-0 grow basis-full break-words font-medium sm:basis-0">{r.name}</span>
                             <span className="hidden text-xs text-[var(--dim)] sm:block">{r.finish}</span>
                             <span className="font-mono text-xs text-[var(--dim)]">{r.width}×{r.length}</span>
-                            <span className="w-16 text-right font-mono text-[13px]">{(r.width * r.length).toFixed(1)} m²</span>
+                            <span className="min-w-16 shrink-0 whitespace-nowrap text-right font-mono text-[13px]">{(r.width * r.length).toFixed(1)} m²</span>
                           </button>
                         </li>
                       ))}
